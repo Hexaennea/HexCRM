@@ -1,0 +1,10 @@
+{
+  "files": [],
+  "references": [{ "path": "./client" }, { "path": "./server" }],
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./client/src/*"],
+      "@shared/*": ["./shared/*"]
+    }
+  }
+}

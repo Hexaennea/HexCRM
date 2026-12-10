@@ -1,0 +1,170 @@
+[
+  {
+    "id": "tw01",
+    "channel": "whatsapp",
+    "category": "Leads",
+    "name": "New lead – first hello",
+    "body": "Hi {{FirstName}} 👋\n\nThis is {{MyName}} from *{{MyCompany}}*. Thank you for your interest!\n\nI'd love to understand what {{Company}} is looking for and share how we can help. Would a quick 15-minute call this week work for you?\n\nRegards,\n{{MyName}}\n{{MyCompany}} | {{MyPhone}}"
+  },
+  {
+    "id": "tw02",
+    "channel": "whatsapp",
+    "category": "Leads",
+    "name": "Follow-up after call",
+    "body": "Hi {{FirstName}},\n\nThank you for your time on the call today. As discussed, I'll share the details shortly.\n\nIf you have any questions meanwhile, just reply here — happy to help. 🙂\n\n– {{MyName}}, {{MyCompany}}"
+  },
+  {
+    "id": "tw03",
+    "channel": "whatsapp",
+    "category": "Leads",
+    "name": "No response – gentle nudge",
+    "body": "Hi {{FirstName}}, just following up on my earlier message. 🙂\n\nIs this a good time to connect about {{Company}}'s requirements? If now isn't right, let me know a better time and I'll reach out then.\n\n– {{MyName}}, {{MyCompany}}"
+  },
+  {
+    "id": "tw04",
+    "channel": "whatsapp",
+    "category": "Meetings",
+    "name": "Meeting confirmation",
+    "body": "Hi {{FirstName}},\n\nConfirming our meeting:\n📌 *{{MeetingTitle}}*\n📅 {{MeetingDate}}\n⏰ {{MeetingTime}}\n📍 {{MeetingLocation}}\n\nLooking forward to it!\n– {{MyName}}, {{MyCompany}}"
+  },
+  {
+    "id": "tw05",
+    "channel": "whatsapp",
+    "category": "Meetings",
+    "name": "Meeting reminder",
+    "body": "Hi {{FirstName}}, a quick reminder about our meeting *{{MeetingTitle}}* on {{MeetingDate}} at {{MeetingTime}} ({{MeetingLocation}}).\n\nPlease let me know if you need to reschedule. 🙏\n– {{MyName}}"
+  },
+  {
+    "id": "tw06",
+    "channel": "whatsapp",
+    "category": "Deals",
+    "name": "Proposal follow-up",
+    "body": "Hi {{FirstName}},\n\nHope you had a chance to review our proposal for *{{DealName}}*. Happy to walk you through it or answer any questions.\n\nWould you like to schedule a quick call?\n– {{MyName}}, {{MyCompany}}"
+  },
+  {
+    "id": "tw15",
+    "channel": "whatsapp",
+    "category": "Proformas",
+    "name": "Proforma invoice shared",
+    "body": "Hi {{FirstName}},\n\nPlease find our proforma invoice *{{QuoteNumber}}* for {{QuoteSubject}} attached.\n\n💰 Amount: *{{QuoteTotal}}* (incl. GST)\n📅 Valid until: {{ValidUntil}}\n\nKindly arrange the advance payment to confirm the order — bank and UPI details are in the PDF.\n– {{MyName}}, {{MyCompany}}"
+  },
+  {
+    "id": "tw16",
+    "channel": "whatsapp",
+    "category": "Leads",
+    "name": "Tried calling you",
+    "body": "Hi {{FirstName}},\n\nI tried calling you today about your enquiry with {{MyCompany}} but couldn't get through.\n\nWhen would be a good time to talk? You can also reply here.\n– {{MyName}}, {{MyPhone}}"
+  },
+  {
+    "id": "tw07",
+    "channel": "whatsapp",
+    "category": "Quotes",
+    "name": "Quotation shared",
+    "body": "Hi {{FirstName}},\n\nPlease find our quotation *{{QuoteNumber}}* for {{QuoteSubject}}.\n\n💰 Total: *{{QuoteTotal}}* (incl. GST)\n📅 Valid until: {{ValidUntil}}\n\nI've sent the PDF to your email as well. Let me know if you'd like any changes.\n– {{MyName}}, {{MyCompany}}"
+  },
+  {
+    "id": "tw08",
+    "channel": "whatsapp",
+    "category": "Invoices",
+    "name": "Invoice sent",
+    "body": "Hi {{FirstName}},\n\nPlease find invoice *{{InvoiceNumber}}* dated {{InvoiceDate}} from {{MyCompany}}.\n\n🧾 Amount due: *{{BalanceDue}}*\n📅 Due by: *{{DueDate}}*\n\nYou can pay by UPI: *{{UPI}}*\nor bank transfer:\n{{BankDetails}}\n\nThe invoice PDF is attached / sent to your email. Thank you for your business! 🙏"
+  },
+  {
+    "id": "tw09",
+    "channel": "whatsapp",
+    "category": "Payments",
+    "name": "Payment reminder (before due date)",
+    "body": "Hi {{FirstName}}, a friendly reminder that invoice *{{InvoiceNumber}}* for *{{BalanceDue}}* is due on *{{DueDate}}*.\n\nUPI: {{UPI}}\n\nIf you've already paid, please ignore this message and share the reference so we can update our records. 🙏\n– {{MyName}}, {{MyCompany}}"
+  },
+  {
+    "id": "tw10",
+    "channel": "whatsapp",
+    "category": "Payments",
+    "name": "Payment overdue",
+    "body": "Hi {{FirstName}},\n\nOur records show invoice *{{InvoiceNumber}}* of *{{BalanceDue}}* is now {{DaysOverdue}} days past its due date ({{DueDate}}).\n\nCould you please arrange the payment at the earliest? UPI: {{UPI}}\n\nIf there's any issue with the invoice, just let me know.\n– {{MyName}}, {{MyCompany}}"
+  },
+  {
+    "id": "tw11",
+    "channel": "whatsapp",
+    "category": "Payments",
+    "name": "Payment received – thank you",
+    "body": "Hi {{FirstName}},\n\nWe've received your payment of *{{LastPaymentAmount}}* against invoice {{InvoiceNumber}}. ✅\n\nBalance due: {{BalanceDue}}\n\nThank you! 🙏\n– {{MyCompany}}"
+  },
+  {
+    "id": "tw12",
+    "channel": "whatsapp",
+    "category": "Deals",
+    "name": "Deal won – welcome aboard",
+    "body": "Hi {{FirstName}}, 🎉\n\nWelcome aboard! Thank you for choosing *{{MyCompany}}* for {{DealName}}.\n\nOur team will reach out shortly with the next steps for onboarding. I'm always a message away if you need anything.\n– {{MyName}}"
+  },
+  {
+    "id": "tw13",
+    "channel": "whatsapp",
+    "category": "Support",
+    "name": "Support case update",
+    "body": "Hi {{FirstName}},\n\nUpdate on your request *{{CaseNumber}}* – {{CaseSubject}}:\nStatus: *{{CaseStatus}}*\n\nWe'll keep you posted. Reply here if you have anything to add.\n– {{MyCompany}} Support"
+  },
+  {
+    "id": "tw14",
+    "channel": "whatsapp",
+    "category": "Greetings",
+    "name": "Festive greetings",
+    "body": "Dear {{FirstName}},\n\nWarm wishes to you and your family from all of us at *{{MyCompany}}* ✨\n\nThank you for your trust and partnership. Wishing you joy, health and success!\n\n– {{MyName}} & team {{MyCompany}}"
+  },
+  {
+    "id": "te01",
+    "channel": "email",
+    "category": "Leads",
+    "name": "Introduction email",
+    "subject": "{{MyCompany}} – following up on your enquiry",
+    "body": "Dear {{FirstName}},\n\nThank you for your interest in {{MyCompany}}. I'd be glad to understand {{Company}}'s requirements and share how we can help.\n\nWould you be available for a short call this week? Please let me know a convenient time.\n\nBest regards,\n{{MyName}}\n{{MyCompany}}\n{{MyPhone}} | {{MyWebsite}}"
+  },
+  {
+    "id": "te02",
+    "channel": "email",
+    "category": "Quotes",
+    "name": "Quotation email",
+    "subject": "Quotation {{QuoteNumber}} – {{QuoteSubject}}",
+    "body": "Dear {{FirstName}},\n\nPlease find attached our quotation {{QuoteNumber}} for {{QuoteSubject}}.\n\nTotal: {{QuoteTotal}} (inclusive of GST)\nValid until: {{ValidUntil}}\n\nI'd be happy to walk you through it or make any changes you need.\n\nBest regards,\n{{MyName}}\n{{MyCompany}} | {{MyPhone}}"
+  },
+  {
+    "id": "te03",
+    "channel": "email",
+    "category": "Invoices",
+    "name": "Invoice email",
+    "subject": "Invoice {{InvoiceNumber}} from {{MyCompany}}",
+    "body": "Dear {{FirstName}},\n\nPlease find attached invoice {{InvoiceNumber}} dated {{InvoiceDate}}.\n\nAmount due: {{BalanceDue}}\nDue date: {{DueDate}}\n\nPayment options:\nUPI: {{UPI}}\n{{BankDetails}}\n\nPlease share the payment reference once paid. Thank you for your business.\n\nRegards,\n{{MyName}}\n{{MyCompany}} | {{MyPhone}}"
+  },
+  {
+    "id": "te04",
+    "channel": "email",
+    "category": "Payments",
+    "name": "Payment reminder email",
+    "subject": "Reminder: invoice {{InvoiceNumber}} due {{DueDate}}",
+    "body": "Dear {{FirstName}},\n\nThis is a friendly reminder that invoice {{InvoiceNumber}} for {{BalanceDue}} is due on {{DueDate}}. A copy is attached for your reference.\n\nUPI: {{UPI}}\n{{BankDetails}}\n\nIf the payment has already been made, please ignore this email and share the reference.\n\nRegards,\n{{MyName}}\n{{MyCompany}}"
+  },
+  {
+    "id": "te05",
+    "channel": "email",
+    "category": "Payments",
+    "name": "Payment receipt",
+    "subject": "Payment received – invoice {{InvoiceNumber}}",
+    "body": "Dear {{FirstName}},\n\nWe have received your payment of {{LastPaymentAmount}} on {{LastPaymentDate}} against invoice {{InvoiceNumber}}.\n\nBalance due: {{BalanceDue}}\n\nThank you for the prompt payment.\n\nRegards,\n{{MyCompany}}"
+  },
+  {
+    "id": "te06",
+    "channel": "email",
+    "category": "Meetings",
+    "name": "Thank you after meeting",
+    "subject": "Thank you for your time, {{FirstName}}",
+    "body": "Dear {{FirstName}},\n\nThank you for meeting with us today. As discussed, here is a summary of the next steps:\n\n1. \n2. \n3. \n\nPlease feel free to reach out with any questions.\n\nBest regards,\n{{MyName}}\n{{MyCompany}}"
+  },
+  {
+    "id": "te07",
+    "channel": "email",
+    "category": "Support",
+    "name": "Support case resolved",
+    "subject": "Resolved: {{CaseNumber}} – {{CaseSubject}}",
+    "body": "Dear {{FirstName}},\n\nYour support request {{CaseNumber}} ({{CaseSubject}}) has been resolved.\n\nIf anything still isn't working as expected, simply reply to this email and we'll reopen it right away.\n\nRegards,\n{{MyCompany}} Support"
+  }
+]

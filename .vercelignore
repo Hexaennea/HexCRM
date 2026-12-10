@@ -1,0 +1,10 @@
+# Never upload secrets or local data to Vercel (used by `vercel deploy` from this folder)
+.env
+.env.*
+!.env.example
+data/
+node_modules/
+dist/
+tests/e2e/results/
+*.log
+HEXAENNEA-CRM (1).html

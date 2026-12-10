@@ -1,0 +1,144 @@
+/* Sign-in screen (src/auth/SignIn.tsx) and account dialogs (src/auth/session.ts). */
+
+/* ---------- layout: brand panel | form ---------- */
+.authPage {
+  min-height: 100vh; min-height: 100dvh;
+  display: grid; grid-template-columns: 1fr 1fr;
+  background: #fff;
+}
+
+/* ---------- left: brand panel ---------- */
+.authBrand {
+  position: relative; overflow: hidden; isolation: isolate;
+  display: flex; flex-direction: column; justify-content: space-between;
+  padding: 56px 36px 36px;
+  color: #fff;
+  background: linear-gradient(150deg, #2c0b2c 0%, #4a1250 34%, #6b1659 66%, #a3104f 100%);
+}
+.authDiamond {
+  position: absolute; z-index: -1; aspect-ratio: 1; rotate: 45deg;
+  border: 38px solid rgba(255, 255, 255, .07);
+  pointer-events: none;
+}
+.authDiamond.one { width: 340px; top: -92px; right: 24px; }
+.authDiamond.two { width: 380px; bottom: -200px; left: -110px; }
+.authEyebrow {
+  margin: 0; font-size: 13.5px; font-weight: 700; letter-spacing: .26em; text-transform: uppercase;
+  color: rgba(255, 255, 255, .78);
+}
+.authPitch { max-width: 520px; }
+.authPitch h2 { margin: 0 0 14px; font-size: 36px; font-weight: 900; letter-spacing: -.02em; line-height: 1.1; }
+.authTagline { margin: 0 0 40px; font-size: 17px; line-height: 1.5; color: rgba(255, 255, 255, .82); }
+.authPitch ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 24px; }
+.authPitch li { display: flex; align-items: flex-start; gap: 16px; }
+.authPitch li b { display: block; font-size: 16px; font-weight: 700; margin: 2px 0 4px; }
+.authPitch li span span { display: block; font-size: 14px; line-height: 1.45; color: rgba(255, 255, 255, .72); }
+.authFIcon {
+  flex: none; width: 42px; height: 42px; display: grid; place-items: center;
+  border-radius: 10px; background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .14);
+}
+.authFIcon svg { width: 20px; height: 20px; }
+.authCopy { margin: 0; font-size: 12.5px; color: rgba(255, 255, 255, .6); }
+
+/* ---------- right: form ---------- */
+.authMain { display: grid; place-items: center; padding: 48px 24px; }
+.authBox {
+  width: 100%; max-width: 384px;
+  animation: authIn var(--spring-t, .42s) var(--spring, cubic-bezier(.2, .8, .2, 1)) both;
+}
+@keyframes authIn { from { opacity: 0; transform: translateY(10px); } }
+.authLogo { display: block; width: 222px; max-width: 70%; height: auto; margin: 0 auto 40px; }
+.authHead { margin-bottom: 28px; }
+.authHead h1 { margin: 0 0 8px; font-size: 26px; font-weight: 900; letter-spacing: -.015em; line-height: 1.15; color: var(--ink); }
+.authHead p { margin: 0; font-size: 14.5px; line-height: 1.5; color: var(--ink3); }
+
+.authForm { display: grid; gap: 20px; }
+.authField { display: grid; gap: 8px; }
+.authLabelRow { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.authLabelRow label { font-size: 14px; font-weight: 700; color: var(--ink); }
+.authHint { font-size: 12.5px; color: var(--ink3); }
+
+.authInput { position: relative; }
+.authInput input { padding-left: 40px; height: 46px; border-radius: 8px; border-color: #d5dce7; font-size: 14.5px; }
+.authInput input:focus-visible { border-color: var(--pri); box-shadow: 0 0 0 3px var(--priSoft); }
+.authIcon {
+  position: absolute; left: 14px; top: 0; bottom: 0; display: grid; place-items: center;
+  color: var(--ink3); pointer-events: none;
+}
+.authIcon svg { width: 17px; height: 17px; }
+.authInput:focus-within .authIcon { color: var(--pri); }
+
+.authEye {
+  position: absolute; top: 0; right: 0; width: 46px; height: 46px;
+  display: grid; place-items: center; border: 0; background: transparent; cursor: pointer;
+  color: var(--ink3); border-radius: 0 8px 8px 0;
+}
+.authEye:hover { color: var(--ink); }
+.authEye:focus-visible { outline: 2px solid var(--pri); outline-offset: -5px; }
+.authEye svg { width: 18px; height: 18px; }
+
+.authLink {
+  border: 0; background: none; padding: 0; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 700; color: var(--pri);
+}
+.authLink:hover { text-decoration: underline; text-underline-offset: 3px; }
+.authLink:focus-visible { outline: 2px solid var(--pri); outline-offset: 3px; border-radius: 3px; }
+.authCenter { justify-self: center; }
+
+.authSubmit {
+  width: 100%; height: 46px; margin-top: 4px; border-radius: 8px;
+  font-size: 15px; font-weight: 700;
+  background: linear-gradient(90deg, #6b1a6e, #a3104f);
+  box-shadow: 0 6px 16px -8px rgba(134, 23, 111, .7);
+  transition: filter .15s ease, box-shadow .15s ease, transform .12s ease;
+}
+.authSubmit:hover { filter: brightness(1.07); background: linear-gradient(90deg, #6b1a6e, #a3104f); }
+.authSubmit:active:not(:disabled) { transform: scale(.985); }
+
+.authNote, .authError { margin: 0; border-radius: 8px; padding: 10px 12px; font-size: 13.5px; line-height: 1.45; }
+.authNote { color: #5b2a57; background: var(--priSoft); border: 1px solid #ecd0e4; }
+.authError { color: #a12626; background: #fdeeee; border: 1px solid #f6caca; }
+
+.authHelp {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  margin: 36px 0 0; font-size: 12.5px; color: var(--ink3); text-align: center;
+}
+.authHelp svg { width: 15px; height: 15px; flex: none; }
+
+/* ---------- narrow screens: form only ---------- */
+@media (max-width: 900px) {
+  .authPage { grid-template-columns: 1fr; }
+  .authBrand { display: none; }
+  .authMain {
+    background:
+      radial-gradient(900px 480px at 10% -10%, rgba(134, 23, 111, .10), transparent 60%),
+      #fff;
+  }
+  .authLogo { margin-bottom: 32px; }
+}
+@media (max-height: 700px) and (min-width: 901px) { .authPitch ul { gap: 16px; } .authTagline { margin-bottom: 24px; } }
+
+/* ---------- temporary password panel (dialogs) ---------- */
+.tempPw { display: grid; gap: 1px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--line); }
+.tempPw > div { display: flex; flex-direction: column; gap: 3px; padding: 10px 14px; background: #fafbfd; }
+.tempPw .muted { font-size: 12px; }
+.tempPw b { font-size: 14.5px; word-break: break-all; }
+.tempPw .pw { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 17px; letter-spacing: .04em; color: var(--pri); user-select: all; }
+
+/* signed-in user in the top bar */
+.who b { font-weight: 700; }
+.whoBtn { display: flex; align-items: center; gap: 8px; border: 1px solid transparent; background: none; padding: 4px 8px 4px 4px; border-radius: 999px; cursor: pointer; font: inherit; color: inherit; }
+.whoBtn:hover, .whoBtn[aria-expanded="true"] { background: var(--line2); border-color: var(--line); }
+.whoBtn:focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }
+.whoChev { width: 15px; height: 15px; color: var(--ink3); transition: transform .15s; }
+.whoBtn[aria-expanded="true"] .whoChev { transform: rotate(180deg); }
+.acctMenu { min-width: 250px; }
+.acctHead { padding: 8px 10px 6px; }
+.acctHead > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.acctHead b { font-size: 14.5px; }
+.acctHead span:not(.pill) { font-size: 12.5px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acctHead .pill { align-self: flex-start; margin-top: 3px; }
+.menu button.acctOut, .menu button.acctOut svg { color: #c0362c; }
+
+@media (prefers-reduced-motion: reduce) { .authBox { animation: authFade .2s ease both; } @keyframes authFade { from { opacity: 0; } } .authSubmit:active:not(:disabled) { transform: none; } }
+@media (prefers-contrast: more) { .authBrand p, .authPitch li span span { color: #fff; } }

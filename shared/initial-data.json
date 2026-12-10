@@ -1,0 +1,169 @@
+{
+  "settings": {
+    "company": "My Company",
+    "currency": "INR",
+    "users": [
+      "Admin"
+    ],
+    "roles": {
+      "Admin": "Admin"
+    },
+    "pipelines": [
+      {
+        "id": "standard",
+        "name": "Standard Sales",
+        "stages": [
+          {
+            "name": "Qualification",
+            "prob": 10
+          },
+          {
+            "name": "Needs Analysis",
+            "prob": 20
+          },
+          {
+            "name": "Value Proposition",
+            "prob": 40
+          },
+          {
+            "name": "Identify Decision Makers",
+            "prob": 60
+          },
+          {
+            "name": "Proposal/Price Quote",
+            "prob": 75
+          },
+          {
+            "name": "Negotiation/Review",
+            "prob": 90
+          }
+        ]
+      },
+      {
+        "id": "partner",
+        "name": "Partner / Channel Sales",
+        "stages": [
+          {
+            "name": "Partner Registered",
+            "prob": 10
+          },
+          {
+            "name": "Joint Discovery",
+            "prob": 30
+          },
+          {
+            "name": "Solution Proposed",
+            "prob": 60
+          },
+          {
+            "name": "Commercials Agreed",
+            "prob": 85
+          }
+        ]
+      }
+    ],
+    "targets": {},
+    "scoring": [
+      {
+        "module": "leads",
+        "field": "rating",
+        "op": "is",
+        "value": "Hot",
+        "points": 30
+      },
+      {
+        "module": "leads",
+        "field": "rating",
+        "op": "is",
+        "value": "Warm",
+        "points": 15
+      },
+      {
+        "module": "leads",
+        "field": "leadStatus",
+        "op": "is",
+        "value": "Pre-Qualified",
+        "points": 20
+      },
+      {
+        "module": "leads",
+        "field": "leadStatus",
+        "op": "is",
+        "value": "Contacted",
+        "points": 10
+      },
+      {
+        "module": "leads",
+        "field": "leadStatus",
+        "op": "is",
+        "value": "Junk Lead",
+        "points": -50
+      },
+      {
+        "module": "leads",
+        "field": "leadSource",
+        "op": "is",
+        "value": "Employee Referral",
+        "points": 15
+      },
+      {
+        "module": "leads",
+        "field": "leadSource",
+        "op": "is",
+        "value": "Web Form",
+        "points": 10
+      },
+      {
+        "module": "leads",
+        "field": "annualRevenue",
+        "op": ">",
+        "value": "100000000",
+        "points": 15
+      },
+      {
+        "module": "leads",
+        "field": "email",
+        "op": "is not empty",
+        "value": "",
+        "points": 5
+      },
+      {
+        "module": "deals",
+        "field": "type",
+        "op": "is",
+        "value": "Existing Business",
+        "points": 20
+      },
+      {
+        "module": "deals",
+        "field": "amount",
+        "op": ">",
+        "value": "2000000",
+        "points": 25
+      }
+    ],
+    "assign": {},
+    "customFields": {},
+    "invoiceTerms": "1. Payment is due within 30 days of the invoice date.\n2. Please mention the invoice number with your payment.\n3. Interest at 18% p.a. may apply to overdue amounts.",
+    "invoiceFooter": "Thank you for your business!"
+  },
+  "leads": [],
+  "contacts": [],
+  "accounts": [],
+  "deals": [],
+  "tasks": [],
+  "meetings": [],
+  "calls": [],
+  "products": [],
+  "quotes": [],
+  "proformas": [],
+  "invoices": [],
+  "campaigns": [],
+  "cases": [],
+  "notes": [],
+  "workflows": [],
+  "reports": [],
+  "templates": [],
+  "attachments": [],
+  "webforms": []
+}

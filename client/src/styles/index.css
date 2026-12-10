@@ -1,0 +1,33 @@
+/* Tailwind + shadcn/ui tokens. Preflight is off (see tailwind.config.ts), so
+   nothing here restyles the CRM; crm.css is loaded after this file. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* shadcn/ui theme variables, set to the HEXAENNEA palette from crm.css. */
+:root {
+  --background: 300 18% 96%;      /* --bg    #f6f3f7 */
+  --foreground: 217 29% 16%;      /* --ink   #1c2533 */
+  --card: 0 0% 100%;
+  --card-foreground: 217 29% 16%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 217 29% 16%;
+  --primary: 313 70% 31%;         /* --pri   #86176f */
+  --primary-foreground: 0 0% 100%;
+  --secondary: 319 58% 94%;       /* --priSoft #f7e8f2 */
+  --secondary-foreground: 313 70% 31%;
+  --muted: 216 33% 95%;
+  --muted-foreground: 216 13% 54%; /* --ink3 #7a8699 */
+  --accent: 319 58% 94%;
+  --accent-foreground: 313 70% 31%;
+  --destructive: 0 62% 54%;       /* #d23f3f */
+  --destructive-foreground: 0 0% 100%;
+  --border: 215 27% 91%;          /* --line  #e3e8ef */
+  --input: 215 27% 91%;
+  --ring: 313 70% 31%;
+  --radius: 0.5rem;
+}
+
+/* React mounts into #root; keep it out of the layout so the original
+   html/body/.app rules apply exactly as in the single-file page. */
+#root { display: contents; }
