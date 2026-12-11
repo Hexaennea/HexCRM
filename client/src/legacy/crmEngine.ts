@@ -999,7 +999,7 @@ function moduleHeader(m, extra = "") {
     ${extra}<span class="sp"></span>
     ${m === "leads" ? `<div class="seg"><button class="${S.leadMode !== "board" ? "on" : ""}" data-act="leadMode" data-v="list">${ic("list")}List</button><button class="${S.leadMode === "board" ? "on" : ""}" data-act="leadMode" data-v="board">${ic("kanban")}Board</button></div>` : ""}
     ${m === "deals" ? `<div class="seg"><button class="${S.dealMode === "kanban" ? "on" : ""}" data-act="dealMode" data-v="kanban">${ic("kanban")}Kanban</button><button class="${S.dealMode === "list" ? "on" : ""}" data-act="dealMode" data-v="list">${ic("list")}List</button></div>` : ""}
-    <button class="btn" data-act="bulkMenu" data-m="${m}">${ic("upload")}Import / Export ▾</button>
+    <button class="btn" data-act="bulkMenu" data-m="${m}">${ic(isManagerUp() ? "upload" : "download")}${isManagerUp() ? "Import / Export" : "Export"} ▾</button>
     ${m === "leads" && isManagerUp() ? `<button class="btn" data-act="autoAssign">${ic("automation")}Auto-assign</button>` : ""}
     <button class="btn" data-act="moduleMenu" data-m="${m}" aria-label="More actions">${ic("more")}</button>
     ${canTouch(m, null) ? `<button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>` : ""}
@@ -1045,7 +1045,7 @@ function renderListBody(m) {
     <div class="pager">${st.page * PER + 1}–${Math.min(rows.length, (st.page + 1) * PER)} of ${rows.length}
       <button class="iconBtn" data-act="page" data-m="${m}" data-d="-1" ${st.page ? "" : "disabled"} aria-label="Previous page">${ic("left")}</button>
       <button class="iconBtn" data-act="page" data-m="${m}" data-d="1" ${st.page < pages - 1 ? "" : "disabled"} aria-label="Next page">${ic("right")}</button></div>`
-      : `<div class="empty"><b>No ${esc(M.label.toLowerCase())} found</b>${vis(m).length ? "Try another view, search or filter." : `Create your first ${esc(M.one.toLowerCase())} or import them in bulk from Excel.`}<div style="margin-top:14px;display:flex;gap:8px;justify-content:center"><button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>${S.data[m].length || DOC_MODS.includes(m) ? "" : `<button class="btn" data-act="importCsv" data-m="${m}">${ic("upload")}Import from Excel</button>`}</div></div>`}
+      : `<div class="empty"><b>No ${esc(M.label.toLowerCase())} found</b>${vis(m).length ? "Try another view, search or filter." : `Create your first ${esc(M.one.toLowerCase())} or import them in bulk from Excel.`}<div style="margin-top:14px;display:flex;gap:8px;justify-content:center"><button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>${S.data[m].length || DOC_MODS.includes(m) || !isManagerUp() ? "" : `<button class="btn" data-act="importCsv" data-m="${m}">${ic("upload")}Import from Excel</button>`}</div></div>`}
   </div></div>`;
 }
 
@@ -1717,7 +1717,7 @@ const ACT = {
   massOwner: el => massUpdate(el.dataset.m, true),
   exportCsv: el => { const m = el.dataset.m; const st = lvState(m); const rows = el.dataset.sel ? S.data[m].filter(r => st.sel.has(r.id)) : listRows(m); exportRows(m, rows, "xlsx"); },
   importCsv: el => importCsv(el.dataset.m),
-  moduleMenu: el => { const m = el.dataset.m; showMenu(el, [...(DOC_MODS.includes(m) ? [] : [{ label: `Bulk import ${MODULES[m].label} (Excel / CSV)`, icon: "upload", fn: () => bulkImport(m) }]), { label: "Export this view to Excel", icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") }, "-", { label: "Select all in view", icon: "check", fn: () => { const st = lvState(m); listRows(m).forEach(r => st.sel.add(r.id)); if (m === "deals") S.dealMode = "list"; scheduleRender(); } }]); },
+  moduleMenu: el => { const m = el.dataset.m; showMenu(el, [...(DOC_MODS.includes(m) || !isManagerUp() ? [] : [{ label: `Bulk import ${MODULES[m].label} (Excel / CSV)`, icon: "upload", fn: () => bulkImport(m) }]), { label: "Export this view to Excel", icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") }, "-", { label: "Select all in view", icon: "check", fn: () => { const st = lvState(m); listRows(m).forEach(r => st.sel.add(r.id)); if (m === "deals") S.dealMode = "list"; scheduleRender(); } }]); },
   createMenu: el => showMenu(el, [...MOD_KEYS.map(m => ({ label: MODULES[m].one, icon: MODULES[m].icon, fn: () => openForm(m) }))]),
   recMenu: el => { const m = el.dataset.m, id = el.dataset.id; const r = byId(m, id); showMenu(el, [{ label: "Clone", icon: "copy", fn: () => { const c = clone(r); delete c.id; delete c.number; delete c.timeline; if (c.name) c.name += " (copy)"; else if (c.subject) c.subject += " (copy)"; openForm(m, null, c); } }, { label: "Edit", icon: "edit", fn: () => openForm(m, r) }, ...(isAdmin() ? ["-", { label: "Delete", icon: "trash", fn: () => { if (!guard()) return; confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” and its notes will be permanently removed.`, () => { deleteRecord(m, id); S.detail = null; toast(`${MODULES[m].one} deleted`); scheduleRender(); }); } }] : [])]); },
   dtab: el => { S.detail.tab = el.dataset.v; scheduleRender(); },
@@ -4965,7 +4965,7 @@ function cellIn(m, f, cell, ctx) {
 // ---------- the import wizard
 function importCsv(m) { bulkImport(m); }
 function bulkImport(m) {
-  if (!canTouch(m, null)) { toast(`Only Managers and Admins can import ${MODULES[m].label.toLowerCase()}.`, true); return; }
+  if (!isManagerUp()) { toast("Only Managers and Admins can import.", true); return; }
   if (!guard()) return;
   const M = MODULES[m];
   if (DOC_MODS.includes(m)) { toast(`${M.label} have line items, so they can't be bulk imported — create them from the ${M.one} form`, true); return; }
@@ -5135,7 +5135,7 @@ async function bulkRun(ready) {
 function bulkMenu(el, m) {
   const st = lvState(m); const sel = st.sel.size;
   showMenu(el, [
-    ...(DOC_MODS.includes(m) ? [] : [{ label: "Bulk import from Excel / CSV…", icon: "upload", fn: () => bulkImport(m) }, { label: "Download blank template (Excel)", icon: "download", fn: () => downloadTemplate(m, "xlsx") }, { label: "Download blank template (CSV)", icon: "download", fn: () => downloadTemplate(m, "csv") }, "-"]),
+    ...(DOC_MODS.includes(m) || !isManagerUp() ? [] : [{ label: "Bulk import from Excel / CSV…", icon: "upload", fn: () => bulkImport(m) }, { label: "Download blank template (Excel)", icon: "download", fn: () => downloadTemplate(m, "xlsx") }, { label: "Download blank template (CSV)", icon: "download", fn: () => downloadTemplate(m, "csv") }, "-"]),
     { label: `Export this view to Excel (${listRows(m).length})`, icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") },
     { label: "Export this view to CSV", icon: "download", fn: () => exportRows(m, listRows(m), "csv") },
     ...(sel ? [{ label: `Export ${sel} selected to Excel`, icon: "download", fn: () => exportRows(m, S.data[m].filter(r => st.sel.has(r.id)), "xlsx") }] : []),
@@ -5146,7 +5146,7 @@ function bulkCard() {
   return `<div class="card" style="margin-top:14px"><div class="cardH"><h3>${ic("upload")} Bulk import & export</h3></div><div class="cardB">
     <p class="hint" style="margin-top:0">Add or update hundreds of records at once. Download a template, fill it in Excel or Google Sheets, and upload it — every row is checked before anything is saved.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select id="bkMod" style="width:auto">${opts}</select>
-      <button class="btn pri" data-act="bkGo" data-v="import">${ic("upload")}Bulk import…</button><button class="btn" data-act="bkGo" data-v="tplx">${ic("download")}Excel template</button><button class="btn" data-act="bkGo" data-v="tplc">CSV template</button><button class="btn" data-act="bkGo" data-v="expx">${ic("download")}Export all to Excel</button></div></div></div>`;
+      ${isManagerUp() ? `<button class="btn pri" data-act="bkGo" data-v="import">${ic("upload")}Bulk import…</button>` : ""}<button class="btn" data-act="bkGo" data-v="tplx">${ic("download")}Excel template</button><button class="btn" data-act="bkGo" data-v="tplc">CSV template</button><button class="btn" data-act="bkGo" data-v="expx">${ic("download")}Export all to Excel</button></div></div></div>`;
 }
 Object.assign(ACT, {
   bulkMenu: el => bulkMenu(el, el.dataset.m),
