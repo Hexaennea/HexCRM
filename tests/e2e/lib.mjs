@@ -95,15 +95,13 @@ export async function realPeople() {
   return (data ?? []).filter(m => !QA_EMAILS.includes(m.email)).map(m => m.email);
 }
 
-/** Removes everything the suite created: all records, files and the test people. */
+/**
+ * Removes only the test people (the reserved example.com QA emails).
+ * It never deletes CRM records, stored files or settings: those are only ever deleted by a
+ * person, in the app, one at a time.
+ */
 export async function cleanup() {
-  // children before parents; line items and payments go with their document
-  await service.from("record_history").delete().neq("module", "");
-  for (const t of Object.values(TABLES).reverse()) await service.from(t).delete().neq("id", "");
-  const { data: objs } = await service.storage.from("attachments").list("", { limit: 1000 });
-  if (objs?.length) await service.storage.from("attachments").remove(objs.map(o => o.name));
   await service.from("members").delete().in("email", QA_EMAILS);
-  await service.from("setup_claims").delete().eq("id", 1);
   const { data: us } = await service.auth.admin.listUsers({ perPage: 200 });
   for (const u of us.users) if (QA_EMAILS.includes(u.email)) await service.auth.admin.deleteUser(u.id);
 }

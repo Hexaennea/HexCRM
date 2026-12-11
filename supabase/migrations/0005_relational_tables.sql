@@ -875,19 +875,12 @@ create table if not exists private.copy_issues (
   at timestamptz not null default now(), col text, id text, problem text
 );
 
--- Copies every record from public.records into the new tables. reset = true empties the new
--- tables first (use it right before switching the app over, to pick up recent changes).
+-- Copies every record from public.records into the new tables (first install only; it never
+-- empties a table, and 0012 drops it once the copy is done).
 create or replace function private.copy_from_records(reset boolean default false) returns table (col text, copied int, failed int)
 language plpgsql security definer set search_path = '' as $$
 declare m private.crm_modules; r record; ok int; bad int;
 begin
-  if reset then
-    delete from public.record_history;
-    for m in select * from private.crm_modules order by load_order desc loop
-      execute format('delete from public.%I', m.tbl);
-    end loop;
-    delete from public.app_settings;
-  end if;
   delete from private.copy_issues;
 
   insert into public.app_settings (id, doc)

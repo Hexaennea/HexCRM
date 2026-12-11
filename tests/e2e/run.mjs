@@ -7,8 +7,9 @@
 //   npm run test:e2e:watch           watch it happen in a visible browser (add SLOWMO=200 for slower)
 //
 // It drives the real app in a headless Chrome/Edge against the Supabase project in .env.
-// It refuses to run if that project has any team member who isn't a test person,
-// because it starts and ends by deleting all CRM data.
+// It refuses to run if that project has any team member who isn't a test person.
+// It never deletes CRM data: afterwards it removes only the QA test people, so records
+// the tests created stay until someone deletes them by hand. Use an empty test project.
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";

@@ -688,7 +688,7 @@ function saveRecord(m, rec, isNew, opts = {}) {
   return rec;
 }
 function deleteRecord(m, id) {
-  if (!guard()) return;
+  if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return;
   Store.del(m, id);
   // clean up notes attached to the record
   S.data.notes.filter(n => n.module === m && n.recordId === id).forEach(n => Store.del("notes", n.id));
@@ -1016,7 +1016,7 @@ function renderListBody(m) {
       <button class="btn sm" data-act="massUpdate" data-m="${m}">${ic("edit")}Mass update</button>
       <button class="btn sm" data-act="massOwner" data-m="${m}">Change owner</button>
       <button class="btn sm" data-act="exportCsv" data-m="${m}" data-sel="1">${ic("download")}Export to Excel</button>
-      <button class="btn sm danger" data-act="massDelete" data-m="${m}">${ic("trash")}Delete</button>
+      ${isAdmin() ? `<button class="btn sm danger" data-act="massDelete" data-m="${m}">${ic("trash")}Delete</button>` : ""}
       <button class="btn sm ghost" data-act="clearSel" data-m="${m}">Clear</button></div>` : "";
   return `<div class="lv">${renderFilters(m)}<div class="card">
     <div class="lvBar"><input class="q" placeholder="Search ${esc(M.label.toLowerCase())}…" value="${esc(st.q)}" data-input="lvq" data-m="${m}" data-keep="lvq-${m}">
@@ -1077,7 +1077,7 @@ function renderRelated(pm, rec, child) {
     const notes = relRows("notes", pm, id);
     return `<div class="card sec" id="rel-notes"><div class="cardH"><h3>Notes</h3><span class="pill">${notes.length}</span></div><div class="cardB">
       <div class="noteBox"><textarea id="noteText" placeholder="Add a note…" data-keep="note"></textarea><button class="btn pri" data-act="addNote" data-m="${pm}" data-id="${id}">Save</button></div>
-      ${notes.map(n => `<div class="note"><div class="h">${avatar(n.by)}<b style="color:var(--ink)">${esc(n.by)}</b><span>${esc(fmtAgo(n.at))}</span><span class="sp"></span><button class="iconBtn" data-act="delNote" data-id="${n.id}" aria-label="Delete note">${ic("trash")}</button></div><div style="margin:6px 0 0 36px;white-space:pre-wrap">${esc(n.text)}</div></div>`).join("") || `<div class="muted" style="padding:6px 0">No notes yet.</div>`}
+      ${notes.map(n => `<div class="note"><div class="h">${avatar(n.by)}<b style="color:var(--ink)">${esc(n.by)}</b><span>${esc(fmtAgo(n.at))}</span><span class="sp"></span>${isAdmin() ? `<button class="iconBtn" data-act="delNote" data-id="${n.id}" aria-label="Delete note">${ic("trash")}</button>` : ""}</div><div style="margin:6px 0 0 36px;white-space:pre-wrap">${esc(n.text)}</div></div>`).join("") || `<div class="muted" style="padding:6px 0">No notes yet.</div>`}
     </div></div>`;
   }
   if (child === "activities") {
@@ -1467,7 +1467,7 @@ function renderReports() {
     <div class="rp"><div class="card rlist" style="padding:6px">${folders.map(f => `<div class="grp">${esc(f)}</div>${all.filter(r => r.folder === f).map(r => `<a class="${r.id === rp.id ? "on" : ""}" data-act="pickReport" data-v="${r.id}">${esc(r.name)}</a>`).join("")}`).join("")}</div>
     <div><div class="card" style="margin-bottom:14px"><div class="cardH"><h3>${esc(rp.name)}</h3><span class="sp"></span>
       <span class="muted" style="font-size:12.5px">${esc(MODULES[rp.module]?.label || "")} · grouped by ${esc(groupLabel(rp))} · ${esc(measureLabel(rp))}</span>
-      ${rp.custom ? `<button class="btn sm" data-act="editReport" data-v="${rp.id}">${ic("edit")}Edit</button><button class="iconBtn" data-act="delReport" data-v="${rp.id}" aria-label="Delete report">${ic("trash")}</button>` : ""}
+      ${rp.custom ? `<button class="btn sm" data-act="editReport" data-v="${rp.id}">${ic("edit")}Edit</button>${isAdmin() ? `<button class="iconBtn" data-act="delReport" data-v="${rp.id}" aria-label="Delete report">${ic("trash")}</button>` : ""}` : ""}
       <button class="btn sm" data-act="exportReport" data-v="${rp.id}">${ic("download")}Export</button></div>
       <div class="cardB">${chart}</div></div>
       <div class="card"><div class="tblWrap"><table class="t"><thead><tr><th class="nos">${esc(groupLabel(rp))}</th><th class="nos num">Records</th>${rp.measure === "count" ? "" : `<th class="nos num">${esc(measureLabel(rp))}</th>`}<th class="nos num">Share</th></tr></thead><tbody>
@@ -1513,7 +1513,7 @@ function renderWorkflows() {
       const acts = (w.actions || []).map(a => a.type === "task" ? `create task <code>${esc(a.subject)}</code> due in ${a.dueDays || 0} day(s), priority ${esc(a.priority || "Normal")}` : `set <code>${esc(fieldOf(w.module, a.field)?.l || a.field)}</code> to <code>${esc(a.value)}</code>`).join("; then ");
       return `<div class="wf"><label class="sw" title="${w.active ? "Active" : "Inactive"}"><input type="checkbox" data-change="wfToggle" data-id="${w.id}" ${w.active ? "checked" : ""}><span></span></label>
         <div class="body"><div class="t">${esc(w.name)}</div><div class="rule">When a <b>${esc(MODULES[w.module]?.one || w.module)}</b> ${esc(TRIG[w.trigger] || w.trigger)} and ${c} → ${acts || "<i>no actions</i>"}</div></div>
-        <button class="btn sm" data-act="editWf" data-id="${w.id}">${ic("edit")}Edit</button><button class="iconBtn" data-act="delWf" data-id="${w.id}" aria-label="Delete rule">${ic("trash")}</button></div>`;
+        <button class="btn sm" data-act="editWf" data-id="${w.id}">${ic("edit")}Edit</button>${isAdmin() ? `<button class="iconBtn" data-act="delWf" data-id="${w.id}" aria-label="Delete rule">${ic("trash")}</button>` : ""}</div>`;
     }).join("") || `<div class="empty"><b>No workflow rules yet</b>Create one to automate follow-ups.</div>`}</div>
     <p class="hint" style="margin-top:12px">Rules run in the browser when a record is saved. On edits, a rule fires only when its condition newly becomes true, so it won't repeat on every save.</p>`;
 }
@@ -1590,6 +1590,8 @@ function convertLead(id) {
     S.data.notes.filter(n => n.module === "leads" && n.recordId === id).forEach(n => Store.put("notes", { ...n, module: "contacts", recordId: c.id }));
     S.data.proformas.filter(p => p.leadId === id).forEach(p => Store.put("proformas", { ...p, accountId: p.accountId || accId, contactId: p.contactId || c.id, leadId: "" }));
     ["tasks", "meetings", "calls"].forEach(am => S.data[am].filter(r => r.relatedModule === "leads" && r.relatedId === id).forEach(r => Store.put(am, { ...r, relatedModule: "contacts", relatedId: c.id })));
+    // marked Converted first: the database lets a non-Admin remove a lead only once it is converted
+    Store.put("leads", { ...L, leadStatus: "Converted" });
     Store.del("leads", id);
     closeModal(); toast("Lead converted"); openRecord("contacts", c.id);
   };
@@ -1691,14 +1693,14 @@ const ACT = {
   page: el => { const st = lvState(el.dataset.m); st.page = Math.max(0, st.page + +el.dataset.d); scheduleRender(); },
   clearFlt: el => { lvState(el.dataset.m).flt = {}; scheduleRender(); },
   clearSel: el => { lvState(el.dataset.m).sel.clear(); scheduleRender(); },
-  massDelete: el => { const m = el.dataset.m; const st = lvState(m); if (!guard()) return; confirmBox(`Delete ${st.sel.size} ${MODULES[m].label.toLowerCase()}?`, "This permanently removes the selected records and their notes.", () => { [...st.sel].forEach(id => deleteRecord(m, id)); toast(`Deleted ${st.sel.size} records`); st.sel.clear(); }); },
+  massDelete: el => { const m = el.dataset.m; const st = lvState(m); if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; confirmBox(`Delete ${st.sel.size} ${MODULES[m].label.toLowerCase()}?`, "This permanently removes the selected records and their notes.", () => { [...st.sel].forEach(id => deleteRecord(m, id)); toast(`Deleted ${st.sel.size} records`); st.sel.clear(); }); },
   massUpdate: el => massUpdate(el.dataset.m),
   massOwner: el => massUpdate(el.dataset.m, true),
   exportCsv: el => { const m = el.dataset.m; const st = lvState(m); const rows = el.dataset.sel ? S.data[m].filter(r => st.sel.has(r.id)) : listRows(m); exportRows(m, rows, "xlsx"); },
   importCsv: el => importCsv(el.dataset.m),
   moduleMenu: el => { const m = el.dataset.m; showMenu(el, [...(DOC_MODS.includes(m) ? [] : [{ label: `Bulk import ${MODULES[m].label} (Excel / CSV)`, icon: "upload", fn: () => bulkImport(m) }]), { label: "Export this view to Excel", icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") }, "-", { label: "Select all in view", icon: "check", fn: () => { const st = lvState(m); listRows(m).forEach(r => st.sel.add(r.id)); if (m === "deals") S.dealMode = "list"; scheduleRender(); } }]); },
   createMenu: el => showMenu(el, [...MOD_KEYS.map(m => ({ label: MODULES[m].one, icon: MODULES[m].icon, fn: () => openForm(m) }))]),
-  recMenu: el => { const m = el.dataset.m, id = el.dataset.id; const r = byId(m, id); showMenu(el, [{ label: "Clone", icon: "copy", fn: () => { const c = clone(r); delete c.id; delete c.number; delete c.timeline; if (c.name) c.name += " (copy)"; else if (c.subject) c.subject += " (copy)"; openForm(m, null, c); } }, { label: "Edit", icon: "edit", fn: () => openForm(m, r) }, "-", { label: "Delete", icon: "trash", fn: () => { if (!guard()) return; confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” and its notes will be permanently removed.`, () => { deleteRecord(m, id); S.detail = null; toast(`${MODULES[m].one} deleted`); scheduleRender(); }); } }]); },
+  recMenu: el => { const m = el.dataset.m, id = el.dataset.id; const r = byId(m, id); showMenu(el, [{ label: "Clone", icon: "copy", fn: () => { const c = clone(r); delete c.id; delete c.number; delete c.timeline; if (c.name) c.name += " (copy)"; else if (c.subject) c.subject += " (copy)"; openForm(m, null, c); } }, { label: "Edit", icon: "edit", fn: () => openForm(m, r) }, ...(isAdmin() ? ["-", { label: "Delete", icon: "trash", fn: () => { if (!guard()) return; confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” and its notes will be permanently removed.`, () => { deleteRecord(m, id); S.detail = null; toast(`${MODULES[m].one} deleted`); scheduleRender(); }); } }] : [])]); },
   dtab: el => { S.detail.tab = el.dataset.v; scheduleRender(); },
   jump: el => { if (S.detail.tab !== "overview") { S.detail.tab = "overview"; render(); } $("#" + el.dataset.v)?.scrollIntoView({ behavior: "smooth", block: "start" }); },
   relNew: el => {
@@ -1708,7 +1710,7 @@ const ACT = {
     openForm(child, null, pre);
   },
   addNote: el => { const t = $("#noteText").value.trim(); if (!t) { $("#noteText").focus(); return; } if (!guard()) return; $("#noteText").value = ""; Store.put("notes", { id: uid("not"), module: el.dataset.m, recordId: el.dataset.id, text: t, by: S.me, at: nowStr() }); toast("Note added"); },
-  delNote: el => { if (!guard()) return; confirmBox("Delete note?", "This note will be permanently removed.", () => Store.del("notes", el.dataset.id)); },
+  delNote: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; confirmBox("Delete note?", "This note will be permanently removed.", () => Store.del("notes", el.dataset.id)); },
   convertLead: el => convertLead(el.dataset.id),
   quoteToInvoice: el => quoteToInvoice(el.dataset.id),
   markPaid: el => { const r = byId("invoices", el.dataset.id); saveRecord("invoices", { ...clone(r), status: "Paid" }, false); toast("Invoice marked as paid"); },
@@ -1718,11 +1720,11 @@ const ACT = {
   pickReport: el => { S.report = el.dataset.v; scheduleRender(); },
   newReport: () => reportForm(),
   editReport: el => reportForm(byId("reports", el.dataset.v)),
-  delReport: el => { if (!guard()) return; confirmBox("Delete report?", "This saved report will be removed.", () => { Store.del("reports", el.dataset.v); S.report = "b_pipeline"; }); },
+  delReport: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; confirmBox("Delete report?", "This saved report will be removed.", () => { Store.del("reports", el.dataset.v); S.report = "b_pipeline"; }); },
   exportReport: el => { const rp = [...BUILTIN_REPORTS, ...S.data.reports].find(r => r.id === el.dataset.v); const res = runReport(rp); offerDownload(`${rp.name.replace(/[^\w]+/g, "-")}.csv`, [[groupLabel(rp), "Records", measureLabel(rp)].map(csvEsc).join(","), ...res.rows.map(([k, v, n]) => [monthLabel(k), n, v].map(csvEsc).join(","))].join("\r\n"), "text/csv"); },
   newWf: () => wfForm(),
   editWf: el => wfForm(byId("workflows", el.dataset.id)),
-  delWf: el => { if (!guard()) return; confirmBox("Delete workflow rule?", "The rule will stop running and be removed.", () => Store.del("workflows", el.dataset.id)); },
+  delWf: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; confirmBox("Delete workflow rule?", "The rule will stop running and be removed.", () => Store.del("workflows", el.dataset.id)); },
   saveCo: () => { if (!guard()) return; S.settings.company = $("#setCo").value.trim(); S.settings.currency = $("#setCur").value; Store.saveSettings(); toast("Settings saved"); },
   addUser: () => { if (!guard()) return; const n = $("#newUser").value.trim(); if (!n) return; if ((S.settings.users || []).includes(n)) { toast("That user already exists", true); return; } S.settings.users = [...(S.settings.users || []), n]; Store.saveSettings(); toast("User added"); },
   delUser: el => { if (!guard()) return; const u = el.dataset.v; confirmBox(`Remove ${u}?`, "Their records keep their owner name; they just won't appear in owner lists.", () => { S.settings.users = S.settings.users.filter(x => x !== u); if (S.me === u) { S.me = S.settings.users[0]; } Store.saveSettings(); }, "Remove"); },
@@ -3396,7 +3398,7 @@ function renderTemplates() {
   const cards = list.map(t => {
     const text = vals ? fillTemplate(t.body, vals) : t.body;
     return `<div class="card tpl"><div class="cardH"><span class="pill ${t.channel === "whatsapp" ? "green" : "blue"}">${esc(t.category || "General")}</span><h3>${esc(t.name)}</h3><span class="sp"></span>
-      <button class="btn sm pri" data-act="tplCopy" data-id="${t.id}">${ic("copy")}Copy</button>${isManagerUp() ? `<button class="iconBtn" data-act="tplEdit" data-id="${t.id}" aria-label="Edit template">${ic("edit")}</button><button class="iconBtn" data-act="tplDel" data-id="${t.id}" aria-label="Delete template">${ic("trash")}</button>` : ""}</div>
+      <button class="btn sm pri" data-act="tplCopy" data-id="${t.id}">${ic("copy")}Copy</button>${isManagerUp() ? `<button class="iconBtn" data-act="tplEdit" data-id="${t.id}" aria-label="Edit template">${ic("edit")}</button>${isAdmin() ? `<button class="iconBtn" data-act="tplDel" data-id="${t.id}" aria-label="Delete template">${ic("trash")}</button>` : ""}` : ""}</div>
       ${t.subject ? `<div class="tplSub"><span class="muted">Subject:</span> ${vals ? esc(fillTemplate(t.subject, vals)) : hiMerge(t.subject)}</div>` : ""}
       <div class="tplBody ${t.channel === "whatsapp" ? "wa" : ""}">${vals ? esc(text).replace(/\*([^*\n]+)\*/g, "<b>$1</b>") : hiMerge(text)}</div></div>`;
   }).join("");
@@ -3587,7 +3589,7 @@ function renderPayments(r) {
     <span class="muted" style="font-size:12.5px">Paid ${money(paidOf(r))} · Balance ${money(Math.max(0, balanceOf(r)))}</span>
     ${invStatus(r) !== "Paid" && r.status !== "Cancelled" ? `<button class="btn sm" data-act="recordPayment" data-id="${r.id}">${ic("plus")}Record payment</button>` : ""}</div>
     ${ps.length ? `<div class="tblWrap"><table class="t"><thead><tr><th class="nos">Date</th><th class="nos num">Amount</th><th class="nos">Mode</th><th class="nos">Reference</th><th class="nos">Recorded by</th><th class="nos"></th></tr></thead><tbody>
-    ${ps.map(([p, i]) => `<tr><td>${esc(fmtDate(p.date))}</td><td class="num"><b>${money(p.amount)}</b></td><td>${pill(p.mode)}</td><td>${esc(p.ref || "—")}</td><td>${ownerChip(p.by)}</td><td><button class="iconBtn" data-act="delPayment" data-id="${r.id}" data-i="${i}" aria-label="Delete payment">${ic("trash")}</button></td></tr>`).join("")}</tbody></table></div>` : `<div class="cardB muted">No payments recorded yet.</div>`}</div>`;
+    ${ps.map(([p, i]) => `<tr><td>${esc(fmtDate(p.date))}</td><td class="num"><b>${money(p.amount)}</b></td><td>${pill(p.mode)}</td><td>${esc(p.ref || "—")}</td><td>${ownerChip(p.by)}</td><td>${isAdmin() ? `<button class="iconBtn" data-act="delPayment" data-id="${r.id}" data-i="${i}" aria-label="Delete payment">${ic("trash")}</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="cardB muted">No payments recorded yet.</div>`}</div>`;
 }
 const PAY_MODES = ["UPI", "Bank transfer (NEFT/RTGS/IMPS)", "Cash", "Cheque", "Card", "Other"];
 async function downloadDocPdf(m, id) {
@@ -3638,7 +3640,7 @@ function renderAttachments(pm, rec) {
   const can = S.mode === "demo" || S.assetsOk;
   return `<div class="card sec" id="rel-attachments"><div class="cardH"><h3>Attachments</h3><span class="pill">${list.length}</span><span class="sp"></span>
     ${can ? `<label class="btn sm">${ic("upload")}Attach file<input type="file" hidden multiple data-change="attUpload" data-m="${pm}" data-id="${rec.id}"></label>` : `<span class="muted" style="font-size:12px">Only editors can attach files</span>`}</div>
-    ${list.length ? `<div class="mini cardB">${list.map(a => `<div class="row">${ic(/^image\//.test(a.type) ? "eye" : "file")}<span class="sp">${window.HEX_SIGN ? `<a data-act="openAtt" data-id="${a.id}">${esc(a.name)}</a>` : `<a href="${esc(safeLink(a.url) || "/_blob/" + encodeURIComponent(a.assetId || ""))}" target="_blank" rel="noopener">${esc(a.name)}</a>`}<br><small class="muted">${fmtSize(a.size)} · ${esc(a.by)} · ${esc(fmtAgo(a.at))}</small></span><button class="iconBtn" data-act="delAtt" data-id="${a.id}" aria-label="Delete file">${ic("trash")}</button></div>`).join("")}</div>`
+    ${list.length ? `<div class="mini cardB">${list.map(a => `<div class="row">${ic(/^image\//.test(a.type) ? "eye" : "file")}<span class="sp">${window.HEX_SIGN ? `<a data-act="openAtt" data-id="${a.id}">${esc(a.name)}</a>` : `<a href="${esc(safeLink(a.url) || "/_blob/" + encodeURIComponent(a.assetId || ""))}" target="_blank" rel="noopener">${esc(a.name)}</a>`}<br><small class="muted">${fmtSize(a.size)} · ${esc(a.by)} · ${esc(fmtAgo(a.at))}</small></span>${isAdmin() ? `<button class="iconBtn" data-act="delAtt" data-id="${a.id}" aria-label="Delete file">${ic("trash")}</button>` : ""}</div>`).join("")}</div>`
       : `<div class="cardB muted">No files yet. Attach PDFs, images, CSV or text files (up to 20 MB each) — signed POs, KYC documents, proposals.</div>`}</div>`;
 }
 async function uploadAttachments(el) {
@@ -3763,7 +3765,7 @@ function renderWebForms() {
     <div class="card">${forms.map(f => {
       const subs = S.data.leads.filter(l => l.webFormId === f.id).length;
       return `<div class="wf">${ic("form")}<div class="body"><div class="t">${esc(f.name)}</div><div class="rule">${(f.fields || []).length} fields · lead source <code>${esc(f.source || "Web Form")}</code>${f.campaignId ? ` · campaign <code>${esc(lookupName("campaigns", f.campaignId))}</code>` : ""} · ${subs} lead${subs === 1 ? "" : "s"} captured</div></div>
-        <button class="btn sm" data-act="wfTest" data-id="${f.id}">${ic("eye")}Preview & test</button><button class="btn sm" data-act="wfEmbed" data-id="${f.id}">${ic("copy")}Embed code</button>${canEditAuto() ? `<button class="btn sm" data-act="wfEditForm" data-id="${f.id}">${ic("edit")}Edit</button><button class="iconBtn" data-act="wfDelForm" data-id="${f.id}" aria-label="Delete form">${ic("trash")}</button>` : ""}</div>`;
+        <button class="btn sm" data-act="wfTest" data-id="${f.id}">${ic("eye")}Preview & test</button><button class="btn sm" data-act="wfEmbed" data-id="${f.id}">${ic("copy")}Embed code</button>${canEditAuto() ? `<button class="btn sm" data-act="wfEditForm" data-id="${f.id}">${ic("edit")}Edit</button>${isAdmin() ? `<button class="iconBtn" data-act="wfDelForm" data-id="${f.id}" aria-label="Delete form">${ic("trash")}</button>` : ""}` : ""}</div>`;
     }).join("") || `<div class="empty"><b>No web forms yet</b>Create a “Contact us” form for your website in a minute.</div>`}</div>`;
 }
 function webFormForm(existing) {
@@ -4065,7 +4067,7 @@ function setPipelines() {
     <div class="card">${pipelines().map(p => { const n = S.data.deals.filter(d => pipeIdOf(d) === p.id); const open = n.filter(isOpenDeal); return `<div class="wf">${ic("deals")}<div class="body"><div class="t">${esc(p.name)} ${p.id === pipelines()[0].id ? `<span class="pill">Default</span>` : ""}</div>
       <div class="pipeStages">${p.stages.map((x, i) => `<span class="pill" style="background:${STAGE_PALETTE[i % STAGE_PALETTE.length]}22;color:${STAGE_PALETTE[i % STAGE_PALETTE.length]}">${esc(x.name)} · ${Number(x.prob) || 0}%</span>`).join("<span class='muted'>›</span>")}<span class="muted">›</span>${pill("Closed Won")}${pill("Closed Lost")}</div>
       <div class="rule" style="margin-top:6px">${n.length} deals · ${open.length} open worth ${money(open.reduce((s, d) => s + (Number(d.amount) || 0), 0), 1)}</div></div>
-      ${can ? `<button class="btn sm" data-act="editPipe" data-id="${esc(p.id)}">${ic("edit")}Edit</button>${pipelines().length > 1 ? `<button class="iconBtn" data-act="delPipe" data-id="${esc(p.id)}" aria-label="Delete pipeline">${ic("trash")}</button>` : ""}` : ""}</div>`; }).join("")}</div>`;
+      ${can ? `<button class="btn sm" data-act="editPipe" data-id="${esc(p.id)}">${ic("edit")}Edit</button>${pipelines().length > 1 && isAdmin() ? `<button class="iconBtn" data-act="delPipe" data-id="${esc(p.id)}" aria-label="Delete pipeline">${ic("trash")}</button>` : ""}` : ""}</div>`; }).join("")}</div>`;
 }
 function pipeForm(pid) {
   if (!guard() || !needRole(isManagerUp)) return;
@@ -4202,13 +4204,13 @@ Object.assign(ACT, {
   docPreview: el => docPreview(el.dataset.m, el.dataset.id),
   docPdf: el => downloadDocPdf(el.dataset.m, el.dataset.id),
   recordPayment: el => recordPayment(el.dataset.id),
-  delPayment: el => { const r = byId("invoices", el.dataset.id); if (!r || !guard() || !needRole(isManagerUp, "Only Managers and Admins can delete payments.")) return; const i = +el.dataset.i; const p = r.payments[i]; confirmBox("Delete payment?", `${esc(money(p.amount))} on ${esc(fmtDate(p.date))} will be removed and the balance updated.`, () => { const rec = clone(r); rec.payments.splice(i, 1); if (rec.status === "Paid" || rec.status === "Partially Paid") rec.status = rec.payments.length ? "Partially Paid" : "Sent"; rec.timeline = [...(rec.timeline || []), tlEntry(`Payment of ${money(p.amount)} deleted`)]; saveRecord("invoices", rec, false, { force: true }); }); },
+  delPayment: el => { const r = byId("invoices", el.dataset.id); if (!r || !guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; const i = +el.dataset.i; const p = r.payments[i]; confirmBox("Delete payment?", `${esc(money(p.amount))} on ${esc(fmtDate(p.date))} will be removed and the balance updated.`, () => { const rec = clone(r); rec.payments.splice(i, 1); if (rec.status === "Paid" || rec.status === "Partially Paid") rec.status = rec.payments.length ? "Partially Paid" : "Sent"; rec.timeline = [...(rec.timeline || []), tlEntry(`Payment of ${money(p.amount)} deleted`)]; saveRecord("invoices", rec, false, { force: true }); }); },
   markPaid: el => { const r = byId("invoices", el.dataset.id); const bal = balanceOf(r); const rec = clone(r); if (bal > 0) rec.payments = [...(rec.payments || []), { amount: bal, date: todayStr(), mode: "Other", ref: "Marked as paid", by: S.me, at: nowStr() }]; rec.status = "Paid"; saveRecord("invoices", rec, false, { force: true }); toast("Invoice marked as paid"); },
-  delAtt: el => deleteAttachment(el.dataset.id),
+  delAtt: el => { if (!needRole(isAdmin, "Only an Admin can delete.")) return; deleteAttachment(el.dataset.id); },
   tplTab: el => { S.tplTab = el.dataset.v; scheduleRender(); },
   tplNew: () => templateForm(),
   tplEdit: el => templateForm(byId("templates", el.dataset.id)),
-  tplDel: el => { if (!guard() || !needRole(isManagerUp)) return; const t = byId("templates", el.dataset.id); confirmBox("Delete template?", `“${esc(t.name)}” will be removed for everyone.`, () => Store.del("templates", t.id)); },
+  tplDel: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; const t = byId("templates", el.dataset.id); confirmBox("Delete template?", `“${esc(t.name)}” will be removed for everyone.`, () => Store.del("templates", t.id)); },
   tplCopy: el => { const t = byId("templates", el.dataset.id); const rec = S.tplCtx ? byId(S.tplCtx.m, S.tplCtx.id) : null; const vals = rec ? mergeValues(S.tplCtx.m, rec) : null; const body = vals ? fillTemplate(t.body, vals) : t.body; const sub = t.subject ? (vals ? fillTemplate(t.subject, vals) : t.subject) : ""; copyText(t.channel === "email" && sub ? `Subject: ${sub}\n\n${body}` : body, t.channel === "whatsapp" ? "Copied — paste it into WhatsApp" : "Copied — paste it into your email"); },
   tplSeed: async () => { if (!guard()) return; const have = new Set(S.data.templates.map(t => t.id)); for (const t of DEFAULT_TEMPLATES) if (!have.has(t.id)) await Store.put("templates", { ...t, createdAt: nowStr(), updatedAt: nowStr(), owner: S.me }); toast("Starter templates added"); },
   autoTab: el => { S.autoTab = el.dataset.v; scheduleRender(); },
@@ -4217,7 +4219,7 @@ Object.assign(ACT, {
   editScoring: el => scoringForm(el.dataset.m),
   wfNewForm: () => webFormForm(),
   wfEditForm: el => webFormForm(byId("webforms", el.dataset.id)),
-  wfDelForm: el => { if (!guard() || !needRole(isManagerUp)) return; const f = byId("webforms", el.dataset.id); confirmBox("Delete web form?", `“${esc(f.name)}” stops accepting submissions. Leads already captured stay.`, () => Store.del("webforms", f.id)); },
+  wfDelForm: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; const f = byId("webforms", el.dataset.id); confirmBox("Delete web form?", `“${esc(f.name)}” stops accepting submissions. Leads already captured stay.`, () => Store.del("webforms", f.id)); },
   wfTest: el => webFormTest(el.dataset.id),
   wfEmbed: el => webFormEmbed(el.dataset.id),
   setTab: el => { S.setTab = el.dataset.v; scheduleRender(); },
@@ -4227,7 +4229,7 @@ Object.assign(ACT, {
   addUser: () => { if (!guard() || !needRole(isAdmin)) return; const n = $("#newUser").value.trim(); if (!n) return; if ((S.settings.users || []).includes(n)) { toast("That user already exists", true); return; } S.settings.users = [...(S.settings.users || []), n]; S.settings.roles = { ...(S.settings.roles || {}), [n]: $("#newRole").value }; Store.saveSettings(); toast("User added"); },
   delUser: el => { if (!guard() || !needRole(isAdmin)) return; const u = el.dataset.v; confirmBox(`Remove ${esc(u)}?`, "Their records keep their owner name; they just won't appear in owner lists or rotations.", async () => { if (window.HEX_DELUSER) { try { await window.HEX_DELUSER(u); } catch (e) { toast(`Couldn't remove ${u}: ${e.message || e}`, true); return; } } S.settings.users = S.settings.users.filter(x => x !== u); const r = { ...(S.settings.roles || {}) }; delete r[u]; S.settings.roles = r; if (S.me === u) S.me = S.settings.users[0]; Store.saveSettings(); }, "Remove"); },
   editPipe: el => pipeForm(el.dataset.id),
-  delPipe: el => { if (!guard() || !needRole(isManagerUp)) return; const p = pipeById(el.dataset.id); const deals = S.data.deals.filter(d => pipeIdOf(d) === p.id); const dest = pipelines().find(x => x.id !== p.id); confirmBox(`Delete “${esc(p.name)}”?`, `${deals.length} deal(s) will move to “${esc(dest.name)}” (open deals go to its first stage).`, () => { S.settings.pipelines = pipelines().filter(x => x.id !== p.id); Store.saveSettings(); deals.forEach(d => saveRecord("deals", { ...clone(d), pipelineId: dest.id, stage: isOpenDeal(d) ? dest.stages[0].name : d.stage }, false)); if (S.pipe === p.id) S.pipe = dest.id; }); },
+  delPipe: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; const p = pipeById(el.dataset.id); const deals = S.data.deals.filter(d => pipeIdOf(d) === p.id); const dest = pipelines().find(x => x.id !== p.id); confirmBox(`Delete “${esc(p.name)}”?`, `${deals.length} deal(s) will move to “${esc(dest.name)}” (open deals go to its first stage).`, () => { S.settings.pipelines = pipelines().filter(x => x.id !== p.id); Store.saveSettings(); deals.forEach(d => saveRecord("deals", { ...clone(d), pipelineId: dest.id, stage: isOpenDeal(d) ? dest.stages[0].name : d.stage }, false)); if (S.pipe === p.id) S.pipe = dest.id; }); },
   cfNew: () => cfForm(S.cfMod || "leads"),
   cfEdit: el => cfForm(S.cfMod || "leads", +el.dataset.i),
   cfDel: el => { if (!guard() || !needRole(isAdmin)) return; const m = S.cfMod || "leads"; const all = clone((S.settings.customFields || {})[m] || []); const f = all[+el.dataset.i]; confirmBox(`Delete field “${esc(f.l)}”?`, "The field disappears from forms and lists. Values already saved stay in the records and come back if you re-create a field with the same name.", () => { all.splice(+el.dataset.i, 1); S.settings.customFields = { ...(S.settings.customFields || {}), [m]: all }; applyCustomFields(); Store.saveSettings(); }); },
@@ -4246,7 +4248,7 @@ ACT.recMenu = el => {
   _recMenu(el);
 };
 const _massDelete = ACT.massDelete;
-ACT.massDelete = el => { const st = lvState(el.dataset.m); if (!isManagerUp() && [...st.sel].some(id => !canTouch(el.dataset.m, byId(el.dataset.m, id)))) { toast("You can only delete your own records.", true); return; } _massDelete(el); };
+ACT.massDelete = el => { if (!needRole(isAdmin, "Only an Admin can delete.")) return; _massDelete(el); };
 Object.assign(CHANGE, {
   setPipe: el => { S.pipe = el.value; scheduleRender(); },
   attUpload: el => uploadAttachments(el),

@@ -19,7 +19,6 @@ that need Supabase's secret key. It deploys to **Vercel**.
 | `npm run build` | Typecheck, build the React app to `dist/client` and the API to `dist/server` |
 | `npm start` | Serve the built app and API from one Node server (any Node host) |
 | `npm run db:migrate` | Apply `supabase/migrations/*.sql` to the database in `SUPABASE_DB_URL` |
-| `npm run db:recopy` | One-off: copy the old `records` table into the module tables again (see *Data* below) |
 | `npm run typecheck` | TypeScript checks only |
 
 ## Supabase settings
@@ -145,13 +144,13 @@ shared/                       default settings and the 23 starter templates (see
   still decides what each person sees.
 - Each browser loads what it may see, then follows changes through Supabase Realtime.
 - Attachments go to the private `attachments` bucket and open through short-lived signed links.
-- The old single `public.records` table is no longer used; it is kept untouched as a backup.
+- The old single `public.records` table is no longer used. It is an old, frozen copy: never copy it
+  back over the module tables (the copy function was removed in migration 0012 for that reason).
   `npx tsx --env-file=.env tests/adapter-check.ts` checks the data layer against the live database
   with QA records it deletes afterwards.
 
-**Switching an existing database over** (once, when upgrading from the `records` version):
-`npm run db:migrate`, then `npm run db:recopy` right before `npm run deploy`. The recopy empties the
-new tables and copies everything again from `records`, so changes made in the old app are carried over.
+**No bulk deletes.** Nothing in this project empties a table or deletes data in bulk. Records are
+deleted only by a person in the app, one at a time. Only an **Admin** sees Delete buttons, and the database enforces it (migration 0013); the one exception is a lead removed by converting it to a contact. The e2e suite removes only its QA test people.
 
 **People and roles.** `public.members` is the team: name, email, role, active, and whether the
 person still has a temporary password. The settings' team list and roles are copied from it by a
