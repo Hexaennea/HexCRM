@@ -10,6 +10,7 @@
    ===================================================================== */
 import INITIAL_DATA from "@shared/initial-data.json";
 import DEFAULT_TEMPLATES_DATA from "@shared/default-templates.json";
+import { renderInvoiceHtml, ensureInvoiceStyles, fitInvoicePreview, invoicePdfBytes, invMoney, placeOfSupply, splitTerms } from "../invoice/invoiceTemplate";
 const SAMPLE = INITIAL_DATA;
 "use strict";
 /* =====================================================================
@@ -352,7 +353,7 @@ const MODULES = {
     label: "Products", one: "Product", icon: "products",
     title: r => r.name || "(no name)", sub: r => [r.code, money(r.unitPrice)].filter(Boolean).join(" · "),
     fields: [
-      F("name", "Product Name", "text", { req: 1, sec: "Product Information", w: 1 }), F("code", "Product Code"),
+      F("name", "Product Name", "text", { req: 1, sec: "Product Information", w: 1 }), F("code", "Product Code"), F("hsn", "HSN / SAC Code"),
       F("category", "Product Category", "select", { o: ["Software", "Hardware", "Service", "Subscription", "Training", "Other"] }),
       F("unitPrice", "Unit Price", "currency", { req: 1 }), F("taxPct", "Tax / GST (%)", "percent", { def: 18 }),
       F("qtyInStock", "Qty in Stock", "number"), F("manufacturer", "Manufacturer / Vendor"),
@@ -470,7 +471,7 @@ const fieldOf = (m, k) => MODULES[m].fields.find(f => f.k === k) ||
 // ---------- global state
 const S = {
   data: Object.fromEntries(COLLECTIONS.map(c => [c, []])),
-  settings: { company: "My Company", currency: "INR", users: ["Me"] },
+  settings: { company: "HEXAENNEA TECHNOLOGY & SOLUTIONS PRIVATE LIMITED", currency: "INR", users: ["Me"] },
   me: "Me",
   mode: "loading",           // loading | db | demo
   readOnly: false,
@@ -496,7 +497,7 @@ function lineTotals(r) {
   const sub = items.reduce((s, it) => s + lineAmt(it), 0);
   const disc = r.discType === "%" ? sub * (Number(r.discount) || 0) / 100 : (Number(r.discount) || 0);
   const taxable = sub - disc;
-  const tax = taxable * (Number(r.taxPct) || 0) / 100;
+  const tax = r.noGst ? 0 : taxable * (Number(r.taxPct) || 0) / 100;
   const adj = Number(r.adjustment) || 0;
   return { gross: r2(gross), sub: r2(sub), disc: r2(disc), taxable: r2(taxable), tax: r2(tax), adj, total: r2(taxable + tax + adj), saved: r2(gross - sub + disc) };
 }
@@ -623,14 +624,32 @@ function connectDb(db) {
     }, err => { console.warn("snapshot error", c, err); S.loaded.add(c); done(); if (err.code === "revoked") { S.readOnly = true; renderBanner(); } scheduleRender(); });
   }
   db.doc("config/settings").onSnapshot(snap => {
-    if (snap.exists) { S.settings = { ...S.settings, ...clone(snap.data()) }; ensureMe(); applyCustomFields(); }
+    if (snap.exists) { S.settings = applyCompanyDefaults({ ...S.settings, ...clone(snap.data()) }); ensureMe(); applyCustomFields(); }
     S.loaded.add("settings"); scheduleRender();
   }, err => { console.warn(err); S.loaded.add("settings"); scheduleRender(); });
+}
+// Hexaennea company details (from the INV-2026-0127 invoice): fill any that are blank or still the placeholder
+const COMPANY_DEFAULTS = {
+  company: "HEXAENNEA TECHNOLOGY & SOLUTIONS PRIVATE LIMITED",
+  legalName: "HEXAENNEA TECHNOLOGY & SOLUTIONS PRIVATE LIMITED",
+  gstin: "33AAECH0682E2ZX",
+  street: "No.136, 7, Shyamala Towers Arcot Road,", city: "Chennai", state: "Tamil Nadu", zip: "600093", country: "India",
+  bankName: "IDFC FIRST", accountName: "HEXAENNEA TECHNOLOGY & SOLUTIONS PRIVATE LIMITED", accountNo: "10165894880", ifsc: "IDFB0080133", branch: "CHENNAI - ARUMBAKKAM",
+  invoiceTerms: ["The above pricing is based on contract. From next year onwards, subscription charges will be applicable.", "Responsibility for boarding and lodging of the Hexaennea personnel will lie with the Client post Implementation.", "PO & payment to be raised in the name of ''Hexaennea Technology & Solutions Pvt Ltd.''", "Payment to be made within 7 days of invoice raised.", "A detailed Scope of Work to be shared and agreed before project finalization.", "A detailed implementation plan to be shared post as is and to be process study is concluded.", "100% Advance Payment is Mandatory.", "The billing cycle would be Monthly in Advance.", "18% GST is applicable as per the Government Regulations.", "Hexaennea Technology will keep the highest level of data confidentiality of the client"].map((t, i) => `${i + 1}. ${t}`).join("\n"),
+  invoiceFooter: "",
+};
+const OLD_DEFAULT_TERMS = "1. Payment is due within 30 days of the invoice date.\n2. Please mention the invoice number with your payment.\n3. Interest at 18% p.a. may apply to overdue amounts.";
+function applyCompanyDefaults(st) {
+  for (const [k, v] of Object.entries(COMPANY_DEFAULTS)) {
+    if (k === "invoiceFooter") { if (st.invoiceFooter == null || st.invoiceFooter === "Thank you for your business!") st.invoiceFooter = v; continue; }
+    if (!String(st[k] ?? "").trim() || (k === "company" && st[k] === "My Company") || (k === "invoiceTerms" && st[k] === OLD_DEFAULT_TERMS)) st[k] = v;
+  }
+  return st;
 }
 function startDemo() {
   S.mode = "demo";
   const sd = clone(SAMPLE);
-  S.settings = sd.settings; applyCustomFields();
+  S.settings = applyCompanyDefaults(sd.settings); applyCustomFields();
   for (const c of COLLECTIONS) S.data[c] = sd[c] || [];
   if (!S.data.templates.length) S.data.templates = clone(DEFAULT_TEMPLATES);
   COLLECTIONS.forEach(c => S.loaded.add(c)); S.loaded.add("settings");
@@ -674,7 +693,7 @@ function saveRecord(m, rec, isNew, opts = {}) {
       const b = f.t === "related" ? relatedLabel(rec) : plainVal(m, rec, f.k);
       if (String(a ?? "") !== String(b ?? "")) changes.push(f.t === "textarea" ? `${f.l} updated` : `${f.l} changed to "${b === "" ? "—" : b}"`);
     }
-    if (["quotes", "proformas", "invoices"].includes(m)) { if (JSON.stringify(old?.items) !== JSON.stringify(rec.items) || old?.taxPct !== rec.taxPct || old?.adjustment !== rec.adjustment || old?.discount !== rec.discount || old?.discType !== rec.discType) changes.push(`Items & pricing updated — total ${money(lineTotals(rec).total)}`); }
+    if (["quotes", "proformas", "invoices"].includes(m)) { if (JSON.stringify(old?.items) !== JSON.stringify(rec.items) || old?.taxPct !== rec.taxPct || !!old?.noGst !== !!rec.noGst || old?.adjustment !== rec.adjustment || old?.discount !== rec.discount || old?.discType !== rec.discType) changes.push(`Items & pricing updated — total ${money(lineTotals(rec).total)}`); }
     if (old && JSON.stringify(old.phones || []) !== JSON.stringify(rec.phones || []) && !changes.some(c => c.startsWith("More Phone"))) changes.push("Phone numbers updated");
     if (!changes.length && !opts.force) return rec;
     rec.timeline = [...(old?.timeline || []), ...changes.map(tlEntry)].slice(-60);
@@ -1011,7 +1030,7 @@ function renderListBody(m) {
   [...st.sel].forEach(id => { if (!byId(m, id)) st.sel.delete(id); });
   const allSel = pageRows.length && pageRows.every(r => st.sel.has(r.id));
   const th = M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent", "score"].includes(f.t); const on = st.sort[0] === k; return `<th class="${n ? "num" : ""}" data-act="sort" data-m="${m}" data-k="${k}">${esc(colLabel(m, k))} ${on ? (st.sort[1] > 0 ? "▲" : "▼") : ""}</th>`; }).join("");
-  const body = pageRows.map(r => `<tr class="${st.sel.has(r.id) ? "sel" : ""}"><td class="cb"><input type="checkbox" data-change="selRow" data-m="${m}" data-id="${r.id}" ${st.sel.has(r.id) ? "checked" : ""} aria-label="Select"></td>${M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent"].includes(f.t); return `<td class="${n ? "num" : ""}">${k === M.cols[0] ? `<div class="nameCell">${cellVal(m, r, k)}${rowActs(m, r)}</div>` : cellVal(m, r, k)}</td>`; }).join("")}</tr>`).join("");
+  const body = pageRows.map(r => `<tr class="${st.sel.has(r.id) ? "sel" : ""}" data-row="${m}:${r.id}"><td class="cb"><input type="checkbox" data-change="selRow" data-m="${m}" data-id="${r.id}" ${st.sel.has(r.id) ? "checked" : ""} aria-label="Select"></td>${M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent"].includes(f.t); return `<td class="${n ? "num" : ""}">${k === M.cols[0] ? `<div class="nameCell">${cellVal(m, r, k)}${rowActs(m, r)}</div>` : cellVal(m, r, k)}</td>`; }).join("")}</tr>`).join("");
   const mass = st.sel.size ? `<div class="massbar">${st.sel.size} selected <span style="flex:1"></span>
       <button class="btn sm" data-act="massUpdate" data-m="${m}">${ic("edit")}Mass update</button>
       <button class="btn sm" data-act="massOwner" data-m="${m}">Change owner</button>
@@ -1095,7 +1114,7 @@ function renderRelated(pm, rec, child) {
   const canNew = !!key && !(child === "quotes" && pm === "products");
   return `<div class="card sec" id="rel-${child}"><div class="cardH"><h3>${esc(CM.label)}</h3><span class="pill">${rows.length}</span><span class="sp"></span>
     ${canNew ? `<button class="btn sm" data-act="relNew" data-child="${child}" data-pm="${pm}" data-id="${id}">${ic("plus")}New ${esc(CM.one)}</button>` : ""}</div>
-    ${rows.length ? `<div class="tblWrap"><table class="t"><thead><tr>${cols.map(k => `<th class="nos">${esc(colLabel(child, k))}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${cols.map(k => `<td>${showVal(child, r, k)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : `<div class="cardB muted">No ${esc(CM.label.toLowerCase())} yet.</div>`}</div>`;
+    ${rows.length ? `<div class="tblWrap"><table class="t"><thead><tr>${cols.map(k => `<th class="nos">${esc(colLabel(child, k))}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr data-row="${child}:${r.id}">${cols.map(k => `<td>${showVal(child, r, k)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : `<div class="cardB muted">No ${esc(CM.label.toLowerCase())} yet.</div>`}</div>`;
 }
 function sectionsOf(m) {
   const out = []; let cur = null;
@@ -1238,7 +1257,7 @@ function openForm(m, rec, prefill = {}) {
     <div class="mf"><button class="btn" data-act="closeModal">Cancel</button>${isNew ? `<button class="btn" id="saveNew">Save and New</button>` : ""}<button class="btn pri" id="saveRec">Save</button></div>`);
   const form = $("#recForm");
   modalState.items = data.items ? clone(data.items) : null;
-  modalState.taxPct = data.taxPct; modalState.adjustment = data.adjustment; modalState.discount = data.discount; modalState.discType = data.discType ?? "%";
+  modalState.taxPct = data.taxPct; modalState.noGst = !!data.noGst; modalState.adjustment = data.adjustment; modalState.discount = data.discount; modalState.discType = data.discType ?? "%";
   form_phonesWire();
   if (modalState.items) renderItemsEditor();
   // related-to picker
@@ -1252,7 +1271,7 @@ function openForm(m, rec, prefill = {}) {
     if (m === "deals" && k === "pipelineId") { const st = $("#f_stage"); const pid = e.target.value; st.innerHTML = stagesFor(pid).map(([o]) => `<option>${esc(o)}</option>`).join(""); const p = $("#f_probability"); if (p) p.value = stageProb(st.value, pid); }
     if (m === "proformas" && k === "leadId") { const L = byId("leads", e.target.value); if (L && !$("#f_subject").value) $("#f_subject").value = `Proforma for ${L.company || MODULES.leads.title(L)}`; }
     if (DOC_MODS.includes(m) && k === "dealId") { const dl = byId("deals", e.target.value); if (dl) { if (dl.accountId) $("#f_accountId").value = dl.accountId; if (dl.contactId) $("#f_contactId").value = dl.contactId; } }
-    if (m === "invoices" && k === "quoteId") { const q = byId("quotes", e.target.value); if (q) { ["accountId", "contactId", "dealId"].forEach(x => { if (q[x]) $("#f_" + x).value = q[x]; }); if (!$("#f_subject").value) $("#f_subject").value = q.subject; modalState.items = clone(q.items || []); modalState.taxPct = q.taxPct; renderItemsEditor(); } }
+    if (m === "invoices" && k === "quoteId") { const q = byId("quotes", e.target.value); if (q) { ["accountId", "contactId", "dealId"].forEach(x => { if (q[x]) $("#f_" + x).value = q[x]; }); if (!$("#f_subject").value) $("#f_subject").value = q.subject; modalState.items = clone(q.items || []); modalState.taxPct = q.taxPct; modalState.noGst = !!q.noGst; renderItemsEditor(); } }
     if (["contacts", "deals", "quotes", "invoices", "cases"].includes(m) && k === "contactId") { const c = byId("contacts", e.target.value); const a = $("#f_accountId"); if (c && c.accountId && a && !a.value) a.value = c.accountId; }
   });
   const submit = andNew => {
@@ -1268,7 +1287,7 @@ function openForm(m, rec, prefill = {}) {
       else if (f.t === "email" && val && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) msg = "Enter a valid email address";
       if (msg) { bad = true; const box = form.querySelector(`[data-fi="${f.k}"]`); box?.classList.add("err"); box?.insertAdjacentHTML("beforeend", `<span class="em">${esc(msg)}</span>`); }
     }
-    if (modalState.items) { out.items = modalState.items.filter(it => it.productId || (it.name || "").trim()); out.taxPct = Number(modalState.taxPct) || 0; out.adjustment = Number(modalState.adjustment) || 0; out.discount = Number(modalState.discount) || 0; out.discType = modalState.discType === "%" ? "%" : "amt"; }
+    if (modalState.items) { out.items = modalState.items.filter(it => it.productId || (it.name || "").trim()); out.taxPct = Number(modalState.taxPct) || 0; out.noGst = !!modalState.noGst; out.adjustment = Number(modalState.adjustment) || 0; out.discount = Number(modalState.discount) || 0; out.discType = modalState.discType === "%" ? "%" : "amt"; }
     if (m === "proformas" && !out.accountId && !out.leadId) { bad = true; toast("Choose an account or a lead for this proforma", true); }
     if (bad) { const e1 = form.querySelector(".fi.err"); if (e1 && e1.closest("details")) e1.closest("details").open = true; form.querySelector(".fi.err input, .fi.err select")?.focus(); return; }
     if (isNew && ["leads", "contacts", "accounts"].includes(m) && !modalState.dupOk) {
@@ -1596,7 +1615,7 @@ function convertLead(id) {
 }
 function quoteToInvoice(id) {
   const q = byId("quotes", id); if (!q || !guard()) return;
-  openForm("invoices", null, { subject: q.subject, quoteId: q.id, dealId: q.dealId, accountId: q.accountId, contactId: q.contactId, items: clone(q.items || []), taxPct: q.taxPct, adjustment: q.adjustment, discount: q.discount, discType: q.discType, terms: q.terms, owner: q.owner });
+  openForm("invoices", null, { subject: q.subject, quoteId: q.id, dealId: q.dealId, accountId: q.accountId, contactId: q.contactId, items: clone(q.items || []), taxPct: q.taxPct, noGst: !!q.noGst, adjustment: q.adjustment, discount: q.discount, discType: q.discType, terms: q.terms, owner: q.owner });
 }
 function dealOutcome(id) {
   const d = byId("deals", id); if (!d || !guard()) return;
@@ -1746,6 +1765,9 @@ function wire() {
     const ie = e.target.closest("[data-ie]"); if (ie && !e.target.closest("a")) { startInlineEdit(ie); return; }
     const a = e.target.closest("[data-act]"); if (a && ACT[a.dataset.act]) { e.preventDefault(); ACT[a.dataset.act](a, e); return; }
     const op = e.target.closest("[data-open]"); if (op) { e.preventDefault(); const [m, id] = op.dataset.open.split(":"); if (!$("#modal").hidden) closeModal(); $("#sres").hidden = true; $("#gsearch").value = ""; openRecord(m, id); return; }
+    // a click anywhere on a list row opens that record (checkbox, buttons and links keep their own job; selecting text does not open)
+    const row = e.target.closest("tr[data-row]");
+    if (row && !e.target.closest("td.cb, input, select, textarea, button, label, a") && !String(getSelection() || "").trim()) { const [m, id] = row.dataset.row.split(":"); if (byId(m, id)) { openRecord(m, id); return; } }
     if (!e.target.closest(".search")) $("#sres").hidden = true;
   });
   document.addEventListener("change", e => { const el = e.target.closest("[data-change]"); if (el && CHANGE[el.dataset.change]) CHANGE[el.dataset.change](el, e); });
@@ -3065,97 +3087,7 @@ module.exports = QRCode;
   };
   return { QRCode: __req('index'), ECL: __req('QRErrorCorrectLevel') };
 })();
-/* =====================================================================
-   HEX CRM — tiny PDF writer (no libraries) + quote/invoice layout
-   Uses the 14 standard PDF fonts (Helvetica), vector shapes and JPEG images.
-   ===================================================================== */
-const PDF_W = 595.28, PDF_H = 841.89; // A4 in points
-const _measureCtx = (() => { try { return document.createElement("canvas").getContext("2d"); } catch (e) { return null; } })();
-function pdfSafe(str) {
-  return String(str ?? "").replace(/₹/g, "Rs.").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-")
-    .replace(/…/g, "...").replace(/•/g, "-").replace(/ /g, " ").replace(/[^\x0a\x20-\x7e\xa0-\xff]/g, "?");
-}
-class PdfDoc {
-  constructor() { this.pages = []; this.images = []; this.addPage(); }
-  addPage() { this.cur = []; this.pages.push(this.cur); }
-  width(str, size, bold) {
-    str = pdfSafe(str);
-    if (!_measureCtx) return str.length * size * 0.5;
-    _measureCtx.font = `${bold ? "bold " : ""}100px Helvetica, Arial, "Liberation Sans", sans-serif`;
-    return _measureCtx.measureText(str).width / 100 * size;
-  }
-  _rgb(c) { c = c || [0, 0, 0]; return c.map(v => (v / 255).toFixed(3)).join(" "); }
-  text(x, y, str, o = {}) {
-    const size = o.size || 10, bold = !!o.bold; str = pdfSafe(str);
-    let tx = x; const w = this.width(str, size, bold);
-    if (o.align === "right") tx = x - w; else if (o.align === "center") tx = x - w / 2;
-    const esc = str.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
-    this.cur.push(`BT /${bold ? "F2" : "F1"} ${size} Tf ${this._rgb(o.color)} rg ${tx.toFixed(2)} ${(PDF_H - y).toFixed(2)} Td (${esc}) Tj ET`);
-    return w;
-  }
-  // wraps text into lines that fit maxW; returns the lines
-  wrap(str, size, maxW, bold) {
-    const out = [];
-    for (const para of pdfSafe(str).split("\n")) {
-      let line = "";
-      for (const word of para.split(/\s+/)) {
-        const t = line ? line + " " + word : word;
-        if (this.width(t, size, bold) > maxW && line) { out.push(line); line = word; } else line = t;
-      }
-      out.push(line);
-    }
-    return out;
-  }
-  rect(x, y, w, h, o = {}) {
-    const ops = [];
-    if (o.fill) ops.push(`${this._rgb(o.fill)} rg`);
-    if (o.stroke) ops.push(`${this._rgb(o.stroke)} RG ${(o.lw || 0.6)} w`);
-    ops.push(`${x.toFixed(2)} ${(PDF_H - y - h).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re ${o.fill && o.stroke ? "B" : o.fill ? "f" : "S"}`);
-    this.cur.push(ops.join(" "));
-  }
-  line(x1, y1, x2, y2, o = {}) { this.cur.push(`${this._rgb(o.color || [200, 205, 215])} RG ${o.lw || 0.6} w ${x1.toFixed(2)} ${(PDF_H - y1).toFixed(2)} m ${x2.toFixed(2)} ${(PDF_H - y2).toFixed(2)} l S`); }
-  // JPEG image from a data URL; returns false if it can't be used
-  image(dataUrl, x, y, w, h) {
-    const m = /^data:image\/jpeg;base64,(.+)$/.exec(dataUrl || ""); if (!m) return false;
-    const name = "Im" + (this.images.length + 1);
-    this.images.push({ name, bin: atob(m[1]), pw: this._imgW || 100, ph: this._imgH || 100 });
-    this.cur.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${(PDF_H - y - h).toFixed(2)} cm /${name} Do Q`);
-    return true;
-  }
-  qr(text, x, y, size) {
-    try {
-      const q = new QRLib.QRCode(-1, QRLib.ECL.M); q.addData(text); q.make();
-      const n = q.getModuleCount(), cell = size / n; const ops = ["0 0 0 rg"];
-      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) ops.push(`${(x + c * cell).toFixed(2)} ${(PDF_H - y - (r + 1) * cell).toFixed(2)} ${(cell + 0.05).toFixed(2)} ${(cell + 0.05).toFixed(2)} re`);
-      ops.push("f"); this.cur.push(ops.join("\n")); return true;
-    } catch (e) { console.warn("QR failed", e); return false; }
-  }
-  output() {
-    const objs = []; const add = s => { objs.push(s); return objs.length; };
-    const catalogId = add(null), pagesId = add(null);
-    const f1 = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
-    const f2 = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
-    const imgRefs = this.images.map(im => `/${im.name} ${add(`<< /Type /XObject /Subtype /Image /Width ${im.pw} /Height ${im.ph} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.bin.length} >>\nstream\n${im.bin}\nendstream`)} 0 R`).join(" ");
-    const pageIds = [];
-    for (const ops of this.pages) {
-      const content = ops.join("\n");
-      const cId = add(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
-      pageIds.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PDF_W} ${PDF_H}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> /XObject << ${imgRefs} >> >> /Contents ${cId} 0 R >>`));
-    }
-    objs[catalogId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
-    objs[pagesId - 1] = `<< /Type /Pages /Kids [${pageIds.map(i => i + " 0 R").join(" ")}] /Count ${pageIds.length} >>`;
-    let out = "%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"; const offs = [];
-    objs.forEach((o, i) => { offs.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
-    const xref = out.length;
-    out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map(o => String(o).padStart(10, "0") + " 00000 n \n").join("");
-    out += `trailer\n<< /Size ${objs.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xref}\n%%EOF`;
-    const bytes = new Uint8Array(out.length); for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 255;
-    return bytes;
-  }
-}
-
-// ---------- helpers for money in PDFs and words
-function pdfMoney(n) { return (S.settings.currency === "INR" ? "Rs. " : (S.settings.currency || "") + " ") + new Intl.NumberFormat(CUR_LOCALE[S.settings.currency] || "en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(n) || 0); }
+// ---------- helpers for invoice words and GST
 function amountInWords(n) {
   n = Math.round((Number(n) || 0) * 100) / 100;
   const rupees = Math.floor(n), paise = Math.round((n - rupees) * 100);
@@ -3174,7 +3106,7 @@ function amountInWords(n) {
 }
 // CGST+SGST when seller and buyer are in the same state, otherwise IGST
 function gstSplit(r) {
-  const t = lineTotals(r); const rate = Number(r.taxPct) || 0;
+  const t = lineTotals(r); const rate = r.noGst ? 0 : Number(r.taxPct) || 0;
   const acc = byId("accounts", r.accountId) || byId("leads", r.leadId);
   const mine = String(S.settings.state || "").trim().toLowerCase(); const theirs = String(acc?.state || "").trim().toLowerCase();
   const intra = !theirs || !mine || mine === theirs;
@@ -3186,113 +3118,63 @@ function upiLink(r) {
   return `upi://pay?pa=${upi.replace(/[^\w.@-]/g, "")}&pn=${encodeURIComponent(S.settings.legalName || S.settings.company || "")}&am=${amt}&cu=INR&tn=${encodeURIComponent((r.number || "") + " payment")}`;
 }
 
-// ---------- quote / invoice PDF
-async function logoJpeg() {
-  const src = brandLogoSrc(); if (!src) return null;
-  return new Promise(res => {
-    const img = new Image();
-    img.onload = () => {
-      const iw = img.width || 960, ih = img.height || 116; const scale = /^data:image\/svg/.test(src) ? 1200 / iw : Math.min(1, 600 / iw); const w = Math.max(1, Math.round(iw * scale)), h = Math.max(1, Math.round(ih * scale));
-      const c = document.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d");
-      g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
-      res({ url: c.toDataURL("image/jpeg", 0.92), w, h });
-    };
-    img.onerror = () => res(null); img.src = src;
-  });
+// ---------- quote / invoice: data for the fixed HTML/CSS template (client/src/invoice)
+const ddmmyyyy = s => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || "")); return m ? `${m[3]}/${m[2]}/${m[1]}` : (s || ""); };
+function upiQrSvg(r) {
+  const link = upiLink(r); if (!link || balanceOf(r) <= 0) return "";
+  try { const q = new QRLib.QRCode(-1, QRLib.ECL.M); q.addData(link); q.make(); const n = q.getModuleCount(); let p = ""; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) p += `M${x} ${y}h1v1h-1z`; return `<svg viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges"><path d="${p}" fill="#000"/></svg>`; } catch (e) { return ""; }
 }
-async function buildDocPdf(m, r) {
+function invoiceData(m, r) {
   const isInv = m === "invoices", isPro = m === "proformas"; const st = S.settings; const t = lineTotals(r); const g = gstSplit(r);
   const lead = byId("leads", r.leadId);
   const acc = byId("accounts", r.accountId) || (lead ? { name: lead.company || MODULES.leads.title(lead), street: lead.street, city: lead.city, state: lead.state, zip: lead.zip } : null);
-  const con = byId("contacts", r.contactId) || (lead && !r.accountId ? null : null); const conEmail = con?.email || lead?.email || "";
-  const doc = new PdfDoc(); const L = 40, R = PDF_W - 40; const ACC = [122, 20, 102], INK = [28, 37, 51], MUTED = [110, 120, 138], LINE = [222, 227, 235];
-  let y = 40;
-  // header: logo + company block (left), title block (right)
-  const logo = await logoJpeg(); let lx = L;
-  if (logo) { let w = Math.min(210, logo.w * 46 / logo.h); const h = w * logo.h / logo.w; doc._imgW = logo.w; doc._imgH = logo.h; if (doc.image(logo.url, L, y, w, h)) lx = L; y += h + 10; }
-  doc.text(L, y + 12, st.legalName || st.company || "", { size: 14, bold: true, color: INK }); y += 18;
-  const addr = [st.street, [st.city, st.state, st.zip].filter(Boolean).join(", "), st.country].filter(Boolean);
-  addr.forEach(a => { doc.text(L, y + 10, a, { size: 9, color: MUTED }); y += 12; });
-  const ids = [st.gstin && "GSTIN: " + st.gstin, st.pan && "PAN: " + st.pan].filter(Boolean).join("   ");
-  if (ids) { doc.text(L, y + 10, ids, { size: 9, color: MUTED }); y += 12; }
-  const cont = [st.phone, st.email, st.website].filter(Boolean).join("  |  ");
-  if (cont) { doc.text(L, y + 10, cont, { size: 9, color: MUTED }); y += 12; }
-  let ry = 40;
-  doc.text(R, ry + 20, isInv ? "TAX INVOICE" : isPro ? "PROFORMA INVOICE" : "QUOTATION", { size: 20, bold: true, color: ACC, align: "right" }); ry += 34;
-  const meta = isInv ? [["Invoice #", r.number], ["Invoice date", fmtDate(r.invoiceDate)], ["Due date", fmtDate(r.dueDate)], ["Status", invStatus(r)]]
-    : isPro ? [["Proforma #", r.number], ["Date", fmtDate(r.piDate || String(r.createdAt || "").slice(0, 10))], ["Valid until", fmtDate(r.validUntil)]]
-    : [["Quote #", r.number], ["Date", fmtDate(String(r.createdAt || "").slice(0, 10))], ["Valid until", fmtDate(r.validUntil)]];
-  meta.forEach(([k, v]) => { doc.text(R - 110, ry + 10, k, { size: 9, color: MUTED, align: "right" }); doc.text(R, ry + 10, v || "-", { size: 9, bold: true, color: INK, align: "right" }); ry += 13; });
-  y = Math.max(y, ry) + 14;
-  doc.line(L, y, R, y, { color: LINE }); y += 14;
-  // bill to + place of supply
-  doc.text(L, y + 9, isInv || isPro ? "BILL TO" : "PREPARED FOR", { size: 8, bold: true, color: MUTED });
-  doc.text(330, y + 9, "DETAILS", { size: 8, bold: true, color: MUTED }); y += 14;
-  let by = y;
-  const billLines = [[acc?.name || "", true], [con ? MODULES.contacts.title(con) : "", false], [acc?.street || "", false], [[acc?.city, acc?.state, acc?.zip].filter(Boolean).join(", "), false], [acc?.gstin ? "GSTIN: " + acc.gstin : "", false], [conEmail, false]].filter(x => x[0]);
-  billLines.forEach(([txt, b]) => { doc.text(L, by + 10, txt, { size: b ? 11 : 9, bold: b, color: INK }); by += b ? 15 : 12; });
-  let dy = y; const details = [["Subject", r.subject], ["Place of supply", g.place], ["Deal", lookupName("deals", r.dealId)], isInv && r.quoteId ? ["Quote ref.", byId("quotes", r.quoteId)?.number] : null].filter(x => x && x[1]);
-  details.forEach(([k, v]) => { doc.text(330, dy + 10, k + ":", { size: 9, color: MUTED }); const lines = doc.wrap(v, 9, R - 420); lines.forEach((ln, i) => doc.text(420, dy + 10 + i * 11, ln, { size: 9, color: INK })); dy += 12 + (lines.length - 1) * 11; });
-  y = Math.max(by, dy) + 16;
-  // items table
-  const cols = [[L, "#", "left", 22], [L + 22, "Item & description", "left", 0], [R - 250, "Qty", "right"], [R - 175, "Rate", "right"], [R - 95, "Discount", "right"], [R, "Amount", "right"]];
-  const header = () => { doc.rect(L, y, R - L, 20, { fill: [246, 236, 243] }); cols.forEach(([x, h, al]) => doc.text(al === "right" ? x - 6 : x + 6, y + 13.5, h, { size: 8.5, bold: true, color: INK, align: al })); y += 20; };
-  header();
-  (r.items || []).forEach((it, i) => {
-    const p = byId("products", it.productId); const name = itemName(it) + (it.note ? ` — ${it.note}` : ""); const code = p?.code ? `Code: ${p.code}` : "";
-    const lines = doc.wrap(name, 9.5, R - 270 - (L + 28));
-    const rowH = Math.max(22, 10 + lines.length * 12 + (code ? 11 : 0));
-    if (y + rowH > PDF_H - 160) { doc.addPage(); y = 40; header(); }
-    const amt = lineAmt(it); const dsc = lineDisc(it);
-    doc.text(L + 6, y + 14, String(i + 1), { size: 9, color: MUTED });
-    lines.forEach((ln, k) => doc.text(L + 28, y + 14 + k * 12, ln, { size: 9.5, color: INK }));
-    if (code) doc.text(L + 28, y + 14 + lines.length * 12, code, { size: 8, color: MUTED });
-    doc.text(R - 256, y + 14, num(it.qty), { size: 9.5, align: "right", color: INK });
-    doc.text(R - 181, y + 14, pdfMoney(it.price).replace(/^Rs\. /, ""), { size: 9.5, align: "right", color: INK });
-    doc.text(R - 101, y + 14, dsc ? pdfMoney(dsc).replace(/^Rs\. /, "") + (it.discType === "%" ? ` (${num(it.discount)}%)` : "") : "-", { size: it.discType === "%" && dsc ? 8.5 : 9.5, align: "right", color: INK });
-    doc.text(R - 6, y + 14, pdfMoney(amt).replace(/^Rs\. /, ""), { size: 9.5, bold: true, align: "right", color: INK });
-    y += rowH; doc.line(L, y, R, y, { color: LINE });
-  });
-  if (y > PDF_H - 300) { doc.addPage(); y = 40; }
-  // totals
-  y += 10; const tx = R - 210; let ty = y;
-  const trow = (k, v, o = {}) => { doc.text(tx, ty + 11, k, { size: o.big ? 11 : 9.5, bold: !!o.big, color: o.big ? INK : MUTED }); doc.text(R - 6, ty + 11, v, { size: o.big ? 11 : 9.5, bold: true, align: "right", color: o.color || INK }); ty += o.big ? 18 : 14; };
-  trow("Sub total", pdfMoney(t.sub));
-  if (t.disc) { trow(`Discount${r.discType === "%" ? ` (${num(r.discount)}%)` : ""}`, "- " + pdfMoney(t.disc), { color: [31, 157, 97] }); trow("Taxable value", pdfMoney(t.taxable)); }
-  if (g.intra) { trow(`CGST (${g.rate / 2}%)`, pdfMoney(g.cgst)); trow(`SGST (${g.rate / 2}%)`, pdfMoney(g.sgst)); } else trow(`IGST (${g.rate}%)`, pdfMoney(g.igst));
-  if (t.adj) trow("Adjustment", pdfMoney(t.adj));
-  doc.line(tx, ty + 2, R, ty + 2, { color: INK, lw: 1 }); ty += 6;
-  trow("Total", pdfMoney(t.total), { big: true });
-  if (isInv) { const paid = paidOf(r); if (paid) trow("Paid", "- " + pdfMoney(paid), { color: [31, 157, 97] }); doc.rect(tx - 8, ty + 1, R - tx + 8, 22, { fill: [247, 232, 242] }); ty += 4; trow("Balance due", pdfMoney(Math.max(0, balanceOf(r))), { big: true, color: ACC }); }
-  // amount in words (left of totals)
-  doc.text(L, y + 11, "Amount in words", { size: 8, bold: true, color: MUTED });
-  doc.wrap(amountInWords(t.total), 9.5, tx - L - 30).forEach((ln, i) => doc.text(L, y + 25 + i * 12, ln, { size: 9.5, bold: true, color: INK }));
-  y = Math.max(ty, y + 60) + 18;
-  // payment details + UPI QR
-  if ((isInv || isPro) && (st.bankName || st.upiId)) {
-    if (y > PDF_H - 170) { doc.addPage(); y = 40; }
-    doc.rect(L, y, R - L, 112, { stroke: LINE });
-    doc.text(L + 12, y + 18, "PAYMENT DETAILS", { size: 8, bold: true, color: MUTED });
-    let py = y + 34;
-    [["Bank", st.bankName], ["Account name", st.accountName || st.legalName || st.company], ["Account no.", st.accountNo], ["IFSC", st.ifsc], ["Branch", st.branch], ["UPI ID", st.upiId]].filter(x => x[1]).forEach(([k, v]) => { doc.text(L + 12, py, k, { size: 9, color: MUTED }); doc.text(L + 100, py, v, { size: 9, bold: true, color: INK }); py += 13; });
-    const link = upiLink(r);
-    if (link && balanceOf(r) > 0) { doc.qr(link, R - 100, y + 10, 88); doc.text(R - 56, y + 108, "Scan to pay with UPI", { size: 7, color: MUTED, align: "center" }); }
-    y += 126;
-  }
-  // terms + signature
-  const terms = r.terms || st.invoiceTerms;
-  if (terms) {
-    if (y > PDF_H - 120) { doc.addPage(); y = 40; }
-    doc.text(L, y + 9, "TERMS & CONDITIONS", { size: 8, bold: true, color: MUTED }); y += 14;
-    doc.wrap(terms, 9, R - L - 200).forEach(ln => { doc.text(L, y + 10, ln, { size: 9, color: INK }); y += 12; });
-  }
-  const sy = Math.max(y + 20, PDF_H - 110);
-  doc.text(R, sy, "For " + (st.legalName || st.company || ""), { size: 9, bold: true, color: INK, align: "right" });
-  doc.line(R - 160, sy + 40, R, sy + 40, { color: MUTED });
-  doc.text(R, sy + 52, "Authorised signatory", { size: 8.5, color: MUTED, align: "right" });
-  doc.text(PDF_W / 2, PDF_H - 24, st.invoiceFooter || "This is a computer-generated document.", { size: 8, color: MUTED, align: "center" });
-  return doc.output();
+  const con = byId("contacts", r.contactId);
+  const conName = con ? MODULES.contacts.title(con) : lead ? MODULES.leads.title(lead) : "";
+  const phone = con?.mobile || con?.phone || lead?.mobile || lead?.phone || acc?.phone || "";
+  const email = con?.email || lead?.email || acc?.email || "";
+  const billName = acc?.name || conName;
+  const lines = [];
+  if (acc?.name && conName && conName !== acc.name) lines.push({ value: conName });
+  const addr = [acc?.street, [acc?.city, acc?.state, acc?.zip].filter(Boolean).join(", ")].filter(Boolean).join(", ");
+  if (addr) lines.push({ value: addr });
+  if (acc?.gstin) lines.push({ label: "GSTIN", value: acc.gstin });
+  if (phone) lines.push({ label: "Ph", value: phone });
+  if (email) lines.push({ value: email });
+  const pos = r.noGst ? "" : placeOfSupply(g.place); if (pos) lines.push({ label: "Place of Supply", value: pos });
+  const items = (r.items || []).map(it => { const p = byId("products", it.productId); return { name: itemName(it), note: it.note || "", hsn: it.hsn || p?.hsn || "", rate: Number(it.price) || 0, qty: Number(it.qty) || 0, amount: lineAmt(it) }; });
+  const totals = [];
+  if (t.disc) totals.push({ label: "Sub Total", value: invMoney(t.sub) }, { label: `Discount${r.discType === "%" ? ` (${num(r.discount)}%)` : ""}`, value: "- " + invMoney(t.disc) });
+  if (!r.noGst) totals.push({ label: "Taxable Amount", value: invMoney(t.taxable) });
+  if (t.tax) { if (g.intra) totals.push({ label: `CGST @ ${num(g.rate / 2)}%`, value: invMoney(g.cgst) }, { label: `SGST @ ${num(g.rate / 2)}%`, value: invMoney(g.sgst) }); else totals.push({ label: `IGST @ ${num(g.rate)}%`, value: invMoney(g.igst) }); }
+  if (t.adj) totals.push({ label: "Adjustment", value: invMoney(t.adj) });
+  const after = [];
+  if (isInv) { const paid = paidOf(r); if (paid) after.push({ label: "Amount Paid", value: invMoney(paid) }, { label: "Balance Due", value: invMoney(Math.max(0, balanceOf(r))) }); }
+  const meta = isInv ? [["Invoice #", r.number, true], ["Invoice Date", ddmmyyyy(r.invoiceDate), true], ["Due Date", ddmmyyyy(r.dueDate), false]]
+    : isPro ? [["Proforma #", r.number, true], ["Date", ddmmyyyy(r.piDate || String(r.createdAt || "").slice(0, 10)), true], ["Valid Until", ddmmyyyy(r.validUntil), false]]
+    : [["Quote #", r.number, true], ["Date", ddmmyyyy(String(r.createdAt || "").slice(0, 10)), true], ["Valid Until", ddmmyyyy(r.validUntil), false]];
+  const bank = (isInv || isPro) ? [["Account Name", st.accountName || st.legalName || st.company], ["Bank Name", st.bankName], ["Account Number", st.accountNo], ["IFSC Code", st.ifsc], ["Branch", st.branch], ["UPI ID", st.upiId]].filter(x => x[1] && (x[0] !== "Account Name" || st.bankName || st.accountNo)).map(([label, value]) => ({ label, value })) : [];
+  return {
+    title: isInv ? (r.noGst ? "INVOICE" : "TAX INVOICE") : isPro ? "PROFORMA INVOICE" : "QUOTATION",
+    copyLabel: isInv || isPro ? "ORIGINAL FOR RECIPIENT" : "",
+    meta,
+    seller: {
+      name: st.legalName || st.company || "",
+      gstin: st.gstin || "",
+      address: [st.street, [st.city, st.state && st.state.toUpperCase(), st.zip].filter(Boolean).join(", ")].filter(Boolean),
+      contact: [st.phone, st.email].filter(Boolean).join(" · "),
+      logo: brandLogoSrc(),
+      signature: st.signature || "",
+    },
+    billTo: { name: billName, lines },
+    items, totalQty: items.reduce((s, it) => s + it.qty, 0),
+    amountInWords: amountInWords(t.total),
+    totals, total: invMoney(t.total), after,
+    bank, upiQr: isInv || isPro ? upiQrSvg(r) : "",
+    terms: splitTerms(r.terms || st.invoiceTerms || ""),
+    footer: st.invoiceFooter || "",
+  };
 }
+async function buildDocPdf(m, r) { return invoicePdfBytes(invoiceData(m, r)); }
 function bytesToB64(bytes) { let s = ""; const CH = 0x8000; for (let i = 0; i < bytes.length; i += CH) s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH)); return btoa(s); }
 const docFileName = (m, r) => `${(r.number || docWord(m))}${r.subject ? " - " + r.subject : ""}`.replace(/[^\w\- .]+/g, "-").replace(/-+/g, "-").slice(0, 80) + ".pdf";
 
@@ -3592,35 +3474,33 @@ function renderPayments(r) {
 const PAY_MODES = ["UPI", "Bank transfer (NEFT/RTGS/IMPS)", "Cash", "Cheque", "Card", "Other"];
 async function downloadDocPdf(m, id) {
   const r = byId(m, id); if (!r) return;
+  toast("Preparing PDF…");
   let bytes; try { bytes = await buildDocPdf(m, r); } catch (e) { console.error(e); toast("Couldn't build the PDF", true); return; }
-  let dl = null; try { dl = window.claude?.use ? await window.claude.use("downloads") : null; } catch (e) { dl = null; }
-  if (dl) { try { await dl.save({ filename: docFileName(m, r), data: new Blob([bytes], { type: "application/pdf" }) }); return; } catch (e) { if (e && /declin|cancel|abort/i.test(String(e.code || e.message))) return; console.warn(e); } }
-  toast("Downloads aren't available in this view — use Send ▸ Email with PDF instead", true);
+  if (await saveFile(docFileName(m, r), new Blob([bytes], { type: "application/pdf" }), "application/pdf")) toast("PDF downloaded");
+}
+// shares the PDF file through the device's share sheet (WhatsApp, Mail, Drive…); falls back to a download
+async function shareDocPdf(m, id) {
+  const r = byId(m, id); if (!r) return;
+  let file; try { file = await sharePdfFile(m, id); } catch (e) { console.error(e); toast("Couldn't build the PDF", true); return; }
+  const canShare = (() => { try { return !!(navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { return false; } })();
+  if (canShare) {
+    try { await navigator.share({ files: [file], title: file.name, text: `${docWord(m)} ${r.number || ""}` }); logMessage(m, id, `📤 ${docWord(m)} PDF shared · ${r.number || ""}`); return; }
+    catch (e) { if (e && e.name === "AbortError") return; console.warn(e); }
+  }
+  if (window.HEX_SHARE_PDF) {
+    try { const url = await window.HEX_SHARE_PDF(file); if (url && await copyText(url)) { toast("Share link copied — valid for 30 days"); return; } } catch (e) { console.warn(e); }
+  }
+  if (await saveFile(file.name, file, "application/pdf")) toast("Sharing isn't available on this device — the PDF was downloaded instead");
 }
 function docPreview(m, id) {
   const r = byId(m, id); if (!r) return;
-  const st = S.settings; const t = lineTotals(r); const g = gstSplit(r); const isInv = m === "invoices", isPro = m === "proformas";
-  const lead = byId("leads", r.leadId);
-  const acc = byId("accounts", r.accountId) || (lead ? { name: lead.company || MODULES.leads.title(lead), street: lead.street, city: lead.city, state: lead.state, zip: lead.zip } : null); const con = byId("contacts", r.contactId);
-  const link = isInv || isPro ? upiLink(r) : "";
-  let qrSvg = "";
-  if (link && balanceOf(r) > 0) { try { const q = new QRLib.QRCode(-1, QRLib.ECL.M); q.addData(link); q.make(); const n = q.getModuleCount(); let p = ""; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) p += `M${x} ${y}h1v1h-1z`; qrSvg = `<svg viewBox="0 0 ${n} ${n}" width="96" height="96" shape-rendering="crispEdges"><path d="${p}" fill="#000"/></svg>`; } catch (e) { } }
-  const html = `<div class="docp">
-    <div class="dpH"><div><img src="${esc(brandLogoSrc())}" alt="" style="max-height:46px;max-width:220px;display:block;margin-bottom:8px"><b style="font-size:16px">${esc(st.legalName || st.company || "")}</b>
-      <div class="muted">${esc([st.street, [st.city, st.state, st.zip].filter(Boolean).join(", ")].filter(Boolean).join(" · "))}</div>
-      <div class="muted">${esc([st.gstin && "GSTIN " + st.gstin, st.phone, st.email].filter(Boolean).join(" · "))}</div></div>
-      <div style="text-align:right"><div class="dpT">${isInv ? "TAX INVOICE" : isPro ? "PROFORMA INVOICE" : "QUOTATION"}</div><div><b>${esc(r.number || "")}</b></div>
-      <div class="muted">${isInv ? `Date ${esc(fmtDate(r.invoiceDate))} · Due ${esc(fmtDate(r.dueDate))}` : `Valid until ${esc(fmtDate(r.validUntil))}`}</div>${isInv ? `<div style="margin-top:4px">${pill(invStatus(r))}</div>` : ""}</div></div>
-    <div class="dpB"><div><div class="lab">${isInv || isPro ? "Bill to" : "Prepared for"}</div><b>${esc(acc?.name || "")}</b><div>${esc(con ? MODULES.contacts.title(con) : "")}</div><div class="muted">${esc([acc?.street, [acc?.city, acc?.state, acc?.zip].filter(Boolean).join(", ")].filter(Boolean).join(" · "))}</div>${acc?.gstin ? `<div class="muted">GSTIN ${esc(acc.gstin)}</div>` : ""}</div>
-      <div><div class="lab">Details</div><div>${esc(r.subject || "")}</div><div class="muted">Place of supply: ${esc(g.place || "—")}</div></div></div>
-    ${renderItemsView(m, r).replace(/<button[^>]*data-act="edit"[^>]*>.*?<\/button>/, "")}
-    ${(isInv || isPro) && (st.bankName || st.upiId) ? `<div class="dpPay"><div><div class="lab">Payment details</div>${[["Bank", st.bankName], ["A/c name", st.accountName || st.legalName || st.company], ["A/c no.", st.accountNo], ["IFSC", st.ifsc], ["UPI", st.upiId]].filter(x => x[1]).map(([k, v]) => `<div><span class="muted" style="display:inline-block;width:80px">${k}</span><b>${esc(v)}</b></div>`).join("")}</div>${qrSvg ? `<div style="text-align:center">${qrSvg}<div class="muted" style="font-size:11px">Scan to pay with UPI</div></div>` : ""}</div>` : ""}
-    ${(r.terms || st.invoiceTerms) ? `<div class="lab" style="margin-top:12px">Terms & conditions</div><div style="white-space:pre-wrap;font-size:12.5px">${esc(r.terms || st.invoiceTerms)}</div>` : ""}
-  </div>`;
-  openModal(`<div class="mh"><h2>${esc(MODULES[m].one)} preview</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
-    <div class="mb" style="padding-top:14px;background:#f4eff5">${html}</div>
-    <div class="mf"><button class="btn" id="pvPdf">${ic("download")}Download PDF</button><button class="btn" id="pvMail">${ic("mail")}Email with PDF</button><button class="btn wa" id="pvWa">${ic("whatsapp")}Send on WhatsApp</button></div>`);
+  ensureInvoiceStyles();
+  openModal(`<div class="mh"><h2>${esc(MODULES[m].one)} preview</h2>${m === "invoices" ? pill(invStatus(r)) : ""}<span class="sp"></span><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
+    <div class="mb" style="padding-top:14px"><div class="hxPreview" id="pvDoc">${renderInvoiceHtml(invoiceData(m, r))}</div></div>
+    <div class="mf"><button class="btn pri" id="pvPdf">${ic("download")}Download PDF</button><button class="btn" id="pvShare">${ic("send")}Share PDF</button><span style="flex:1"></span><button class="btn" id="pvMail">${ic("mail")}Email with PDF</button><button class="btn wa" id="pvWa">${ic("whatsapp")}Send on WhatsApp</button></div>`);
+  fitInvoicePreview($("#pvDoc"));
   $("#pvPdf").onclick = () => downloadDocPdf(m, id);
+  $("#pvShare").onclick = () => shareDocPdf(m, id);
   $("#pvWa").onclick = () => { closeModal(); waDoc(m, id); };
   $("#pvMail").onclick = () => { closeModal(); openEmail(m, id, { pdf: true }); };
 }
@@ -4032,6 +3912,8 @@ function setCompany() {
       ${inp("company", "Display name (shown in the app)")}${inp("legalName", "Legal name (on invoices)", "e.g. Hexaennea Technologies Pvt Ltd")}
       <div class="fi w"><label>Logo (PNG or JPG, used on PDFs)</label><div style="display:flex;align-items:center;gap:12px"><img src="${esc(brandLogoSrc())}" alt="Logo" style="max-height:48px;max-width:220px;border:1px solid var(--line);border-radius:6px;padding:4px;background:#fff">${st.logo ? "" : `<span class="muted" style="font-size:12px">HEXAENNEA logo (default)</span>`}
         ${isAdmin() ? `<label class="btn sm">${ic("upload")}${st.logo ? "Replace" : "Upload"}<input type="file" hidden accept="image/png,image/jpeg,image/webp" data-change="logoUpload"></label>${st.logo ? `<button class="btn sm ghost" data-act="logoRemove">Remove</button>` : ""}` : ""}</div></div>
+      <div class="fi w"><label>Authorised signature (PNG with a clear or white background, shown on invoices)</label><div style="display:flex;align-items:center;gap:12px">${st.signature ? `<img src="${esc(st.signature)}" alt="Signature" style="max-height:48px;max-width:220px;border:1px solid var(--line);border-radius:6px;padding:4px;background:#fff">` : `<span class="muted" style="font-size:12px">No signature yet — invoices show a blank space to sign</span>`}
+        ${isAdmin() ? `<label class="btn sm">${ic("upload")}${st.signature ? "Replace" : "Upload"}<input type="file" hidden accept="image/png,image/jpeg,image/webp" data-change="signatureUpload"></label>${st.signature ? `<button class="btn sm ghost" data-act="signatureRemove">Remove</button>` : ""}` : ""}</div></div>
       ${inp("street", "Address", "", "w")}${inp("city", "City")}
       <div class="fi"><label>State (decides CGST/SGST vs IGST)</label><select data-sk="state" ${dis}><option value=""></option>${IN_STATES.map(x => `<option ${x === st.state ? "selected" : ""}>${x}</option>`).join("")}</select></div>
       ${inp("zip", "PIN code")}${inp("country", "Country", "India")}${inp("phone", "Phone")}${inp("email", "Email")}${inp("website", "Website")}
@@ -4223,6 +4105,7 @@ Object.assign(ACT, {
   setTab: el => { S.setTab = el.dataset.v; scheduleRender(); },
   saveCompany: () => { if (!guard() || !needRole(isAdmin)) return; $$("[data-sk]").forEach(el => { S.settings[el.dataset.sk] = el.value.trim(); }); Store.saveSettings(); toast("Settings saved"); },
   logoRemove: () => { if (!guard() || !needRole(isAdmin)) return; S.settings.logo = ""; Store.saveSettings(); },
+  signatureRemove: () => { if (!guard() || !needRole(isAdmin)) return; S.settings.signature = ""; Store.saveSettings(); },
   sampleInvoice: () => { const inv = vis("invoices")[0]; if (!inv) { toast("Create an invoice first", true); return; } $$("[data-sk]").forEach(el => { S.settings[el.dataset.sk] = el.value.trim(); }); docPreview("invoices", inv.id); },
   addUser: () => { if (!guard() || !needRole(isAdmin)) return; const n = $("#newUser").value.trim(); if (!n) return; if ((S.settings.users || []).includes(n)) { toast("That user already exists", true); return; } S.settings.users = [...(S.settings.users || []), n]; S.settings.roles = { ...(S.settings.roles || {}), [n]: $("#newRole").value }; Store.saveSettings(); toast("User added"); },
   delUser: el => { if (!guard() || !needRole(isAdmin)) return; const u = el.dataset.v; confirmBox(`Remove ${esc(u)}?`, "Their records keep their owner name; they just won't appear in owner lists or rotations.", async () => { if (window.HEX_DELUSER) { try { await window.HEX_DELUSER(u); } catch (e) { toast(`Couldn't remove ${u}: ${e.message || e}`, true); return; } } S.settings.users = S.settings.users.filter(x => x !== u); const r = { ...(S.settings.roles || {}) }; delete r[u]; S.settings.roles = r; if (S.me === u) S.me = S.settings.users[0]; Store.saveSettings(); }, "Remove"); },
@@ -4255,6 +4138,7 @@ Object.assign(CHANGE, {
   cfMod: el => { S.cfMod = el.value; scheduleRender(); },
   fcKey: el => { S.fcKey = el.value; scheduleRender(); },
   logoUpload: async el => { const f = el.files[0]; el.value = ""; if (!f || !guard() || !needRole(isAdmin)) return; try { S.settings.logo = await readLogo(f); Store.saveSettings(); toast("Logo updated"); } catch (e) { toast("That image couldn't be read", true); } },
+  signatureUpload: async el => { const f = el.files[0]; el.value = ""; if (!f || !guard() || !needRole(isAdmin)) return; try { S.settings.signature = await readLogo(f); Store.saveSettings(); toast("Signature updated"); } catch (e) { toast("That image couldn't be read", true); } },
 });
 // check whether this viewer can upload files (editors only) once the page connects
 async function checkAssets() { if (S.mode !== "db") return; const a = await getAssets(); S.assetsOk = !!a; scheduleRender(); }
@@ -4537,7 +4421,7 @@ function renderItemsEditor() {
   const dSel = (v, attrs) => `<select class="dt" ${attrs}><option value="%" ${v === "%" ? "selected" : ""}>%</option><option value="amt" ${v !== "%" ? "selected" : ""}>₹</option></select>`;
   box.innerHTML = `<div class="calcHead">${ic("calc")}<b>Items & pricing calculator</b><span class="muted">Pick products or type custom items · discount per line in % or ₹ · overall discount before GST</span></div>
     <div class="tblWrap"><table class="items calc"><thead><tr><th>Item</th><th class="r" style="width:74px">Qty</th><th class="r" style="width:118px">Rate (₹)</th><th class="r" style="width:150px">Discount</th><th class="r" style="width:120px">Amount</th><th style="width:34px"></th></tr></thead><tbody>
-    ${items.map((it, i) => { const custom = !it.productId && it.name != null; return `<tr><td><select data-it="${i}" data-f="productId">${prodOpts(it.productId, custom)}</select>${custom ? `<input data-it="${i}" data-f="name" class="cname" placeholder="Item name, e.g. Installation charges" value="${esc(it.name || "")}">` : ""}</td>
+    ${items.map((it, i) => { const custom = !it.productId && it.name != null; return `<tr><td><select data-it="${i}" data-f="productId">${prodOpts(it.productId, custom)}</select>${custom ? `<input data-it="${i}" data-f="name" class="cname" placeholder="Item name, e.g. Installation charges" value="${esc(it.name || "")}">` : ""}<input data-it="${i}" data-f="note" class="cname inote" placeholder="Description on invoice (optional), e.g. Validity: 1 Year" value="${esc(it.note || "")}"></td>
       <td><input type="number" min="0" step="any" class="r" data-it="${i}" data-f="qty" value="${esc(it.qty)}"></td>
       <td><input type="number" step="any" class="r" data-it="${i}" data-f="price" value="${esc(it.price)}"></td>
       <td><div class="dwrap"><input type="number" min="0" step="any" class="r" data-it="${i}" data-f="discount" value="${esc(it.discount || 0)}">${dSel(it.discType, `data-it="${i}" data-f="discType"`)}</div></td>
@@ -4548,20 +4432,21 @@ function renderItemsEditor() {
     <div class="calcGrid">
       <div class="calcBox"><div class="lab">Adjust the price</div>
         <div class="crow"><span>Overall discount</span><div class="dwrap"><input type="number" min="0" step="any" class="r" id="tDisc" value="${esc(ms.discount ?? 0)}">${dSel(ms.discType ?? "%", `id="tDiscT"`)}</div></div>
-        <div class="crow"><span>GST (%)</span><select id="tTax">${[0, 5, 12, 18, 28].map(x => `<option ${Number(ms.taxPct ?? 18) === x ? "selected" : ""}>${x}</option>`).join("")}${![0, 5, 12, 18, 28].includes(Number(ms.taxPct ?? 18)) ? `<option selected>${esc(ms.taxPct)}</option>` : ""}</select></div>
-        <div class="crow"><span>Adjustment / round-off (₹)</span><input type="number" step="any" class="r" id="tAdj" value="${esc(ms.adjustment ?? 0)}"></div>
-        <div class="crow target"><span>Customer's final price (incl. GST)</span><div class="dwrap"><input type="number" min="0" step="any" class="r" id="tTarget" placeholder="₹ incl. GST"><button type="button" class="btn sm" id="tApply">Apply</button></div></div>
+        <div class="crow"><label class="gstChk" for="tGstOn"><input type="checkbox" id="tGstOn" ${ms.noGst ? "" : "checked"}><span>Apply GST</span></label></div>
+        <div class="crow" id="tTaxRow" ${ms.noGst ? "hidden" : ""}><span>GST (%)</span><select id="tTax">${[0, 5, 12, 18, 28].map(x => `<option ${Number(ms.taxPct ?? 18) === x ? "selected" : ""}>${x}</option>`).join("")}${![0, 5, 12, 18, 28].includes(Number(ms.taxPct ?? 18)) ? `<option selected>${esc(ms.taxPct)}</option>` : ""}</select></div>
+        <div class="crow target"><span>Customer's final price${ms.noGst ? "" : " (incl. GST)"}</span><div class="dwrap"><input type="number" min="0" step="any" class="r" id="tTarget" placeholder="₹${ms.noGst ? "" : " incl. GST"}"><button type="button" class="btn sm" id="tApply">Apply</button></div></div>
         <div class="hint" id="tHint" style="margin:2px 0 0">Type the all-in price the customer agreed to — the overall discount is worked out for you.</div>
       </div>
-      <div class="totals calcTot"><div><span>Gross (qty × rate)</span><span id="tGross"></span></div><div><span>Line discounts</span><span id="tLine"></span></div><div><span>Sub total</span><span id="tSub"></span></div>
-        <div><span>Overall discount</span><span id="tDiscA"></span></div><div><span>Taxable value</span><span id="tTaxable"></span></div><div><span>GST</span><span id="tGst"></span></div><div id="tAdjRow"><span>Adjustment</span><span id="tAdjA"></span></div>
+      <div class="totals calcTot"><div id="tLines" class="tLines"></div>
+        <div><span>Discount</span><span id="tDiscA"></span></div><div id="tTaxableRow" ${ms.noGst ? "hidden" : ""}><span>Taxable value</span><span id="tTaxable"></span></div><div id="tGstRow" ${ms.noGst ? "hidden" : ""}><span>GST</span><span id="tGst"></span></div><div id="tAdjRow"><span>Adjustment</span><span id="tAdjA"></span></div>
         <div class="gt"><span>Grand total</span><span id="tGt"></span></div><div class="save" id="tSave"></div></div>
     </div>`;
   const recalc = () => {
     items.forEach((it, i) => { const c = $("#amt" + i); if (c) { c.textContent = money(lineAmt(it)); const q = Number(it.qty) || 0; $("#unit" + i).textContent = q > 1 && lineDisc(it) ? `${money(lineAmt(it) / q)} / unit` : ""; } });
-    const t = lineTotals({ items, taxPct: ms.taxPct ?? 18, adjustment: ms.adjustment, discount: ms.discount, discType: ms.discType });
-    $("#tGross").textContent = money(t.gross); $("#tLine").textContent = "− " + money(t.gross - t.sub); $("#tSub").textContent = money(t.sub);
-    $("#tDiscA").textContent = "− " + money(t.disc); $("#tTaxable").textContent = money(t.taxable); $("#tGst").textContent = money(t.tax);
+    const t = lineTotals({ items, taxPct: ms.taxPct ?? 18, noGst: ms.noGst, adjustment: ms.adjustment, discount: ms.discount, discType: ms.discType });
+    // one row per product (qty x rate), then a single discount = line discounts + overall discount
+    $("#tLines").innerHTML = items.length ? items.map((it, i) => { const nm = (it.productId ? itemName(it) : (it.name || "").trim()) || `Item ${i + 1}`; const q = Number(it.qty) || 0; return `<div><span>${esc(nm)}${q !== 1 ? ` <span class="muted">× ${num(q)}</span>` : ""}</span><span>${money(lineGross(it))}</span></div>`; }).join("") : `<div class="muted"><span>No items yet</span><span>${money(0)}</span></div>`;
+    $("#tDiscA").textContent = "− " + money(r2(t.gross - t.sub + t.disc)); $("#tTaxable").textContent = money(t.taxable); $("#tGst").textContent = money(t.tax);
     $("#tAdjA").textContent = money(t.adj); $("#tAdjRow").hidden = !t.adj; $("#tGt").textContent = money(t.total);
     $("#tSave").innerHTML = t.saved > 0 && t.gross > 0 ? `🎉 Customer saves <b>${money(t.saved)}</b> (${(t.saved / t.gross * 100).toFixed(1)}% off list)` : "";
   };
@@ -4570,8 +4455,8 @@ function renderItemsEditor() {
   box.oninput = e => {
     const el = e.target;
     if (el.id === "tDisc") ms.discount = Number(el.value) || 0;
-    else if (el.id === "tAdj") ms.adjustment = Number(el.value) || 0;
     else if (el.dataset.it != null && el.dataset.f === "name") items[+el.dataset.it].name = el.value;
+    else if (el.dataset.it != null && el.dataset.f === "note") { items[+el.dataset.it].note = el.value; return; }
     else if (el.dataset.it != null && !["productId", "discType"].includes(el.dataset.f)) items[+el.dataset.it][el.dataset.f] = Number(el.value) || 0;
     else return;
     recalc();
@@ -4587,19 +4472,19 @@ function renderItemsEditor() {
     if (el.dataset.f === "discType") { items[+el.dataset.it].discType = el.value === "%" ? "%" : "amt"; recalc(); }
     if (el.id === "tDiscT") { ms.discType = el.value === "%" ? "%" : "amt"; recalc(); }
     if (el.id === "tTax") { ms.taxPct = Number(el.value) || 0; recalc(); }
+    if (el.id === "tGstOn") { ms.noGst = !el.checked; renderItemsEditor(); }
   };
   box.onclick = e => {
     if (e.target.closest("#addLine")) { items.push({ productId: "", qty: 1, price: 0, discount: 0, discType: "%" }); renderItemsEditor(); return; }
     if (e.target.closest("#addCustom")) { items.push({ productId: "", name: "", qty: 1, price: 0, discount: 0, discType: "%" }); renderItemsEditor(); box.querySelector(`[data-it="${items.length - 1}"][data-f="name"]`)?.focus(); return; }
     if (e.target.closest("#tApply")) {
       const target = Number($("#tTarget").value); if (!(target > 0)) { toast("Type the final price first", true); return; }
-      const t = lineTotals({ items, taxPct: ms.taxPct, adjustment: 0, discount: 0 });
-      const taxable = target / (1 + (Number(ms.taxPct) || 0) / 100);
-      const disc = Math.round(t.sub - taxable);
+      const t = lineTotals({ items, taxPct: ms.taxPct, noGst: ms.noGst, adjustment: 0, discount: 0 });
+      const taxable = target / (1 + (ms.noGst ? 0 : Number(ms.taxPct) || 0) / 100);
+      const disc = Math.round((t.sub - taxable) * 100) / 100;
       if (disc < 0) { toast(`That's above the list total (${money(t.total)}) — lower the price or raise a rate`, true); return; }
-      const t2 = lineTotals({ items, taxPct: ms.taxPct, adjustment: 0, discount: disc, discType: "amt" });
-      ms.discType = "amt"; ms.discount = disc; ms.adjustment = Math.round((target - t2.total) * 100) / 100;
-      renderItemsEditor(); toast(`Overall discount ${money(disc)}${Math.abs(ms.adjustment) >= 1 ? ` + round-off ${money(ms.adjustment)}` : ""} → ${money(target)}`);
+      ms.discType = "amt"; ms.discount = disc; ms.adjustment = 0;
+      renderItemsEditor(); toast(`Overall discount ${money(disc)} → ${money(lineTotals({ items, taxPct: ms.taxPct, noGst: ms.noGst, discount: disc, discType: "amt" }).total)}`);
       return;
     }
     const d = e.target.closest("[data-itdel]"); if (d) { items.splice(+d.dataset.itdel, 1); renderItemsEditor(); }
@@ -4614,10 +4499,10 @@ function renderItemsView(m, r) {
   const tax = g.intra ? `<div><span>CGST (${g.rate / 2}%)</span><span>${money(g.cgst)}</span></div><div><span>SGST (${g.rate / 2}%)</span><span>${money(g.sgst)}</span></div>` : `<div><span>IGST (${g.rate}%)</span><span>${money(g.igst)}</span></div>`;
   const paid = paidOf(r);
   const title = (MODULES[m].fields.find(f => f.t === "items") || {}).l || "Items";
-  return `<div class="card sec"><div class="cardH"><h3>${esc(title)}</h3><span class="muted" style="font-size:12px">${g.intra ? "Same-state supply · CGST + SGST" : `Inter-state supply to ${esc(g.place)} · IGST`}</span><span class="sp"></span><button class="btn sm" data-act="edit" data-m="${m}" data-id="${r.id}">${ic("calc")}Edit items & pricing</button></div><div class="cardB">
+  return `<div class="card sec"><div class="cardH"><h3>${esc(title)}</h3><span class="muted" style="font-size:12px">${r.noGst ? "Without GST" : g.intra ? "Same-state supply · CGST + SGST" : `Inter-state supply to ${esc(g.place)} · IGST`}</span><span class="sp"></span><button class="btn sm" data-act="edit" data-m="${m}" data-id="${r.id}">${ic("calc")}Edit items & pricing</button></div><div class="cardB">
     <table class="items"><thead><tr><th>#</th><th>Item</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Discount</th><th class="r">Amount</th></tr></thead><tbody>${rows || `<tr><td colspan="6" class="muted">No items</td></tr>`}</tbody></table>
     <div style="display:flex;gap:20px;align-items:flex-end;flex-wrap:wrap"><div class="hint" style="flex:1;min-width:220px"><b style="color:var(--ink2)">Amount in words:</b><br>${esc(amountInWords(t.total))}${t.saved > 0 ? `<div style="margin-top:8px;color:var(--ok)">Customer saves ${money(t.saved)} on list price</div>` : ""}</div>
-    <div class="totals"><div><span>Sub total</span><span>${money(t.sub)}</span></div>${t.disc ? `<div style="color:var(--ok)"><span>Discount${r.discType === "%" ? ` (${num(r.discount)}%)` : ""}</span><span>− ${money(t.disc)}</span></div><div><span>Taxable value</span><span>${money(t.taxable)}</span></div>` : ""}${tax}${t.adj ? `<div><span>Adjustment</span><span>${money(t.adj)}</span></div>` : ""}<div class="gt"><span>Grand total</span><span>${money(t.total)}</span></div>
+    <div class="totals"><div class="tLines">${(r.items || []).map((it, i) => { const q = Number(it.qty) || 0; return `<div><span>${esc(itemName(it) || `Item ${i + 1}`)}${q !== 1 ? ` <span class="muted">× ${num(q)}</span>` : ""}</span><span>${money(lineGross(it))}</span></div>`; }).join("")}</div>${t.gross - t.taxable > 0.004 ? `<div style="color:var(--ok)"><span>Discount</span><span>− ${money(r2(t.gross - t.taxable))}</span></div>` : ""}${r.noGst ? "" : `<div><span>Taxable value</span><span>${money(t.taxable)}</span></div>${tax}`}${t.adj ? `<div><span>Adjustment</span><span>${money(t.adj)}</span></div>` : ""}<div class="gt"><span>Grand total</span><span>${money(t.total)}</span></div>
     ${isInv ? `${paid ? `<div style="color:var(--ok)"><span>Received</span><span>− ${money(paid)}</span></div>` : ""}<div class="bal"><span>Balance due</span><span>${money(Math.max(0, balanceOf(r)))}</span></div>` : ""}</div></div>
     ${isInv && paid > 0 && balanceOf(r) > 0.5 ? payBar(r) : ""}</div></div>`;
 }
@@ -4731,7 +4616,7 @@ function newProforma(leadId) {
 function proformaToInvoice(id) {
   const p = byId("proformas", id); if (!p || !guard()) return;
   if (!p.accountId) { toast("Convert the lead into an account first — invoices need an account", true); return; }
-  openForm("invoices", null, { subject: p.subject, proformaId: p.id, dealId: p.dealId, accountId: p.accountId, contactId: p.contactId, items: clone(p.items || []), taxPct: p.taxPct, adjustment: p.adjustment, discount: p.discount, discType: p.discType, terms: S.settings.invoiceTerms || "", owner: p.owner, __afterSave: "proforma:" + p.id });
+  openForm("invoices", null, { subject: p.subject, proformaId: p.id, dealId: p.dealId, accountId: p.accountId, contactId: p.contactId, items: clone(p.items || []), taxPct: p.taxPct, noGst: !!p.noGst, adjustment: p.adjustment, discount: p.discount, discType: p.discType, terms: S.settings.invoiceTerms || "", owner: p.owner, __afterSave: "proforma:" + p.id });
 }
 
 // ---------- pop-up reminders (tasks, lead follow-ups, meetings)
