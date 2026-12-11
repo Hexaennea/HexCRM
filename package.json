@@ -15,6 +15,7 @@
     "typecheck": "tsc -p client/tsconfig.json --noEmit && tsc -p server/tsconfig.json --noEmit",
     "start": "node --env-file-if-exists=.env dist/server/index.js",
     "db:migrate": "node --env-file-if-exists=.env scripts/db-migrate.mjs",
+    "db:recopy": "node --env-file-if-exists=.env scripts/db-recopy.mjs",
     "test:e2e": "npm run build && node --env-file-if-exists=.env tests/e2e/run.mjs",
     "test:e2e:watch": "npm run build && node --env-file-if-exists=.env tests/e2e/run.mjs --watch",
     "vercel:env": "node scripts/vercel-env.mjs",

@@ -1,5 +1,5 @@
 // Sign-in, first-run setup, team members and passwords.
-import { USERS, api, signedInClient, newPage, signIn, typeInto, text, w, go, act, member, settings, count, anon } from "../lib.mjs";
+import { USERS, api, signedInClient, newPage, signIn, typeInto, text, w, go, act, member, settings, count, anon, readDocs, accountAction, pickCombo, comboValue } from "../lib.mjs";
 
 export default [
   {
@@ -42,22 +42,33 @@ export default [
     steps: ["Call the setup endpoint again"], expected: "Refused (409); setup screen no longer offered",
     async run(t) {
       const r = await api(null, "setup", { name: "X", email: "hexigo.qa.extra@example.com", password: "12345678" });
-      t.check(r.status === 409, "second setup refused");
+      t.check(r.status === 409 || r.status === 403, `second setup refused (${r.status})`); // 403 when a SETUP_CODE is set
       t.check((await api(null, "setup")).body.needed === false, "setup no longer needed");
     },
   },
   {
     id: "AUTH-05", module: "Team", title: "Admin adds a Sales Rep in Settings → Users & roles",
-    steps: ["Settings → Users & roles", "Enter name, email, role Sales Rep", "Invite"], expected: "Dialog shows a temporary password; rep listed in the team",
+    steps: ["Settings → Users & roles", "Enter name, email, role Sales Rep", "Invite without languages", "Tick Tamil and English, pick Tamil Nadu, Invite"], expected: "Languages and state asked for; then a temporary password; rep listed with languages and state",
     async run(t) {
       await go(t.A, "settings"); await act(t.A, { act: "setTab", v: "users" });
       await t.A.type("#newUser", USERS.rep.name); await t.A.type("#newEmail", USERS.rep.email); await t.A.select("#newRole", "Sales Rep");
+      await t.A.click('[data-act="inviteUser"]'); await w(600);
+      t.check((await text(t.A, "#toast")).includes("languages"), "a Sales Rep needs languages and a state");
+      const kept = await t.A.$eval("#newUser", e => e.value).catch(() => "");
+      t.check(kept === USERS.rep.name, `typed name still there after the message (${JSON.stringify(kept)})`);
+      if (kept !== USERS.rep.name) { await typeInto(t.A, "#newUser", USERS.rep.name); await typeInto(t.A, "#newEmail", USERS.rep.email); await t.A.select("#newRole", "Sales Rep"); }
+      await pickCombo(t.A, "newLangs", ["Tam", "Engl"]);
+      await pickCombo(t.A, "newStates", ["tamil"]);
+      t.check(await comboValue(t.A, "newLangs") === "English|Tamil" && await comboValue(t.A, "newStates") === "Tamil Nadu", "picked by typing part of the name");
       await t.A.click('[data-act="inviteUser"]'); await w(4000);
+      if (!(await t.A.$("#tpw"))) t.check(false, `invite message: ${await text(t.A, "#toast")}`);
       t.state.repTemp = await t.A.$eval("#tpw", e => e.textContent).catch(() => null);
       t.check(/^[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/.test(t.state.repTemp ?? ""), "temporary password shown");
       await t.A.evaluate(() => document.querySelector('#modal .mf [data-act="closeModal"]')?.click()); await w(1500);
       t.check((await text(t.A)).includes(USERS.rep.name), "rep in the list");
-      t.check((await member(USERS.rep.name))?.role === "Sales Rep", "saved as Sales Rep");
+      const m = await member(USERS.rep.name);
+      t.check(m?.role === "Sales Rep", "saved as Sales Rep");
+      t.check(JSON.stringify(m?.languages) === '["English","Tamil"]' && JSON.stringify(m?.states) === '["Tamil Nadu"]', `languages and states saved (${m?.languages} · ${m?.states})`);
     },
   },
   {
@@ -85,7 +96,7 @@ export default [
     steps: ["Sign in with the temporary password"], expected: "\"Choose your password\" screen; the database returns no records",
     async run(t) {
       const tmp = await signedInClient(USERS.mgr.email, t.state.mgrTemp);
-      const { data } = await tmp.from("records").select("id").limit(5);
+      const data = [...await readDocs(tmp, "leads"), ...await readDocs(tmp, "config")];
       t.check((data ?? []).length === 0, "no data with a temporary password");
       await typeInto(t.R, "#password", t.state.repTemp); await t.R.click("button[type=submit]"); await w(3000);
       t.check((await text(t.R)).includes("Choose your password"), "choose-password screen");
@@ -110,10 +121,10 @@ export default [
   },
   {
     id: "AUTH-10", module: "Sign-in", title: "Change own password from the top bar",
-    steps: ["Top bar → Password", "Wrong current password", "Correct current password"], expected: "Wrong one refused; then \"Password changed\"; new password works",
+    steps: ["Top bar → your name → Change password", "Wrong current password", "Correct current password"], expected: "Wrong one refused; then \"Password changed\"; new password works",
     async run(t) {
       await t.R.bringToFront();
-      await t.R.evaluate(() => document.querySelector('[data-act="changePw"]')?.click()); await w(600);
+      await accountAction(t.R, "pw");
       await t.R.type("#cpwCur", "wrong-password"); await t.R.type("#cpwNew", "qa-Rep-pass-2"); await t.R.type("#cpwNew2", "qa-Rep-pass-2");
       await t.R.click("#cpwSave"); await w(1500);
       const msg = await t.R.$eval("#cpwErr", e => e.textContent).catch(() => "(no dialog)");
@@ -155,7 +166,7 @@ export default [
     steps: ["Query the database and files without signing in"], expected: "No records, no files, admin API refused",
     async run(t) {
       const a = anon();
-      t.check(((await a.from("records").select("id")).data ?? []).length === 0, "no records");
+      t.check(!!(await a.rpc("crm_docs", { p_col: "leads" })).error && ((await a.from("leads").select("id")).data ?? []).length === 0, "no records");
       t.check(((await a.from("members").select("name")).data ?? []).length === 0, "no team list");
       t.check((await api(null, "members", { name: "X", email: "x@example.com" })).status === 401, "admin API needs sign-in");
     },

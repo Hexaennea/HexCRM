@@ -33,7 +33,8 @@
 - **Access control:**
   - Admin actions check the role on the server.
   - Roles and team membership can't be written from the browser.
-  - Row-level security isolates Sales Reps' records.
+  - Row-level security isolates Sales Reps' records. Each module table has its own rules; line items, payments, notes and files follow the record they belong to.
+  - The data functions (`crm_docs`, `crm_put`, `crm_put_many`, `crm_delete`) run with the caller's rights, so those rules apply to them too.
   - Signed-out visitors get nothing.
 - **Injection:** all queries are parameterised. Collection names and IDs are pattern-checked by the database.
 - **Tokens and sessions:**
@@ -53,7 +54,7 @@
 - **Session storage:** the login session is kept in browser storage, which is Supabase's default. The CSP and the escaping fixes are the protection against script injection.
 - **Rate limit on Vercel:** it counts per running copy of the server function. Supabase's own sign-in limits back it up.
 - **Public web-form endpoint (`/api/web-form`):** anyone can post to it, as with any website form. It only creates leads for forms that exist, keeps only that form's fields (length-capped), rejects bad emails and numbers, drops posts that fill the hidden spam field, and allows 5 posts a minute per address (per running copy). A determined spammer could still add junk leads; add a CAPTCHA if that happens.
-- **Record history:** a Sales Rep can still edit the history text on their own records. The `updated_by` column, which the database sets itself, is the reliable record of who changed what.
+- **Record history:** since the move to per-module tables ([0005](supabase/migrations/0005_relational_tables.sql)) the timeline is the `record_history` table, which nobody can edit or delete from the app; entries go only when their record is deleted. The "by" text of a new entry is still written by the browser. The `updated_by` column, which the database sets itself, is the reliable record of who last changed a row.
 - **Not verifiable from code:** these are Supabase dashboard settings, listed below.
 
 ## Before going live

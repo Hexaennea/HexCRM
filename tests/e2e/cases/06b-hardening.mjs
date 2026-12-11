@@ -1,6 +1,6 @@
 // Security audit regression tests (fixes of 2026-12-09): files, shared data, stored XSS,
 // security headers, document numbers, rate limits.
-import { USERS, BASE, api, service, w, go, act, realAct, openRecord, rows, doc, settings, text, closeModal } from "../lib.mjs";
+import { USERS, BASE, api, service, w, go, act, realAct, openRecord, rows, doc, settings, text, closeModal, put, del } from "../lib.mjs";
 
 const BUCKET = "attachments";
 const XSS = `<img src=x onerror="window.__xss=1">`;
@@ -35,19 +35,19 @@ export default [
       "Open Products as QA Rep"],
     expected: "All refused; no Create button on Products; rep can still save an own report",
     async run(t) {
-      const rep = t.clients.rep.from("records");
+      const rep = t.clients.rep;
       const prod = (await rows("products"))[0];
-      await rep.update({ doc: { ...prod.doc, unitPrice: 1 } }).eq("col", "products").eq("id", prod.id);
+      await put(rep, "products", prod.id, { ...prod.doc, unitPrice: 1 });
       t.check((await doc("products", prod.id))?.unitPrice === prod.doc.unitPrice, "product price unchanged");
       const camp = (await rows("campaigns"))[0];
-      await rep.delete().eq("col", "campaigns").eq("id", camp.id);
+      await del(rep, "campaigns", camp.id);
       t.check(!!(await doc("campaigns", camp.id)), "campaign not deleted");
       const rpt = (await rows("reports"))[0];
-      await rep.update({ doc: { ...rpt.doc, name: "Hijacked" } }).eq("col", "reports").eq("id", rpt.id);
+      await put(rep, "reports", rpt.id, { ...rpt.doc, name: "Hijacked" });
       t.check((await doc("reports", rpt.id))?.name === rpt.doc.name, "Admin's report unchanged");
-      t.check(!!(await rep.insert({ col: "zzz", id: "x1", doc: { owner: USERS.rep.name } })).error, "unknown collection refused");
-      t.check(!!(await rep.insert({ col: "config", id: "other", doc: {} })).error, "other config documents refused");
-      t.check(!(await rep.insert({ col: "reports", id: "qa-rep-report", doc: { id: "qa-rep-report", name: "Mine", owner: USERS.rep.name } })).error, "own report saved");
+      t.check(!!(await put(rep, "zzz", "x1", { owner: USERS.rep.name })), "unknown collection refused");
+      t.check(!!(await put(rep, "config", "other", {})), "other config documents refused");
+      t.check(!(await put(rep, "reports", "qa-rep-report", { name: "Mine", owner: USERS.rep.name })), "own report saved");
       await t.R.bringToFront(); await go(t.R, "products");
       t.check(!(await t.R.$('#content [data-act="create"][data-m="products"]')), "no Create button for the rep");
     },
@@ -57,9 +57,9 @@ export default [
     steps: ["As QA Rep: add a note to the Admin's lead, then to an own lead"], expected: "First refused, second saved",
     async run(t) {
       const adminLead = (await rows("leads")).find(r => r.doc.owner === USERS.admin.name);
-      const rep = t.clients.rep.from("records");
-      t.check(!!(await rep.insert({ col: "notes", id: "qa-n1", doc: { id: "qa-n1", module: "leads", recordId: adminLead.id, text: "x", owner: USERS.rep.name } })).error, "note on someone else's lead refused");
-      t.check(!(await rep.insert({ col: "notes", id: "qa-n2", doc: { id: "qa-n2", module: "leads", recordId: t.state.repLead, text: "ok", owner: USERS.rep.name } })).error, "note on own lead saved");
+      const rep = t.clients.rep;
+      t.check(!!(await put(rep, "notes", "qa-n1", { module: "leads", recordId: adminLead.id, text: "x", by: USERS.rep.name })), "note on someone else's lead refused");
+      t.check(!(await put(rep, "notes", "qa-n2", { module: "leads", recordId: t.state.repLead, text: "ok", by: USERS.rep.name })), "note on own lead saved");
     },
   },
   {
@@ -68,12 +68,12 @@ export default [
       "Admin opens Automation, Settings → Pipelines, and clicks the attachment"],
     expected: "Shown as text; no element or script injected; the link doesn't run",
     async run(t) {
-      const mgr = t.clients.mgr.from("records");
-      t.check(!(await mgr.insert({ col: "workflows", id: "qa-xss-wf", doc: { id: "qa-xss-wf", name: "XSS rule", module: "leads", trigger: XSS, active: false, actions: [], conds: [] } })).error, "manager saved the workflow");
+      const mgr = t.clients.mgr;
+      t.check(!(await put(mgr, "workflows", "qa-xss-wf", { name: "XSS rule", module: "leads", trigger: XSS, active: false, actions: [], conds: [] })), "manager saved the workflow");
       const s = await settings();
-      await mgr.update({ doc: { ...s, pipelines: [...s.pipelines, { id: "qa-xss", name: "XSS pipe", stages: [{ name: "New", prob: XSS }, { name: "Closed Won", prob: 100 }, { name: "Closed Lost", prob: 0 }] }] } }).eq("col", "config").eq("id", "settings");
+      await put(mgr, "config", "settings", { ...s, pipelines: [...s.pipelines, { id: "qa-xss", name: "XSS pipe", stages: [{ name: "New", prob: XSS }, { name: "Closed Won", prob: 100 }, { name: "Closed Lost", prob: 0 }] }] });
       t.check(((await settings())?.pipelines ?? []).some(p => p.id === "qa-xss"), "manager saved the pipeline");
-      t.check(!(await t.clients.rep.from("records").insert({ col: "attachments", id: "qa-xss-att", doc: { id: "qa-xss-att", module: "leads", recordId: t.state.repLead, name: "Signed_PO.pdf", type: "application/pdf", size: 1, owner: USERS.rep.name, url: "javascript:window.__xss=1" } })).error, "rep saved the attachment");
+      t.check(!(await put(t.clients.rep, "attachments", "qa-xss-att", { module: "leads", recordId: t.state.repLead, name: "Signed_PO.pdf", type: "application/pdf", size: 1, by: USERS.rep.name, url: "javascript:window.__xss=1" })), "rep saved the attachment");
       const A = t.A; await A.bringToFront(); await w(1500);
       const injected = () => A.evaluate(() => ({ ran: !!window.__xss, el: !!document.querySelector('#content img[src="x"], #modal img[src="x"]') }));
       await go(A, "automation");
@@ -88,9 +88,10 @@ export default [
       t.check(A.url().startsWith(BASE), "Admin still on the CRM");
       await closeModal(A);
       // tidy up
-      await service.from("records").delete().in("id", ["qa-xss-wf", "qa-xss-att"]);
+      await service.from("workflows").delete().eq("id", "qa-xss-wf");
+      await service.from("attachments").delete().eq("id", "qa-xss-att");
       const s2 = await settings();
-      await t.clients.admin.from("records").update({ doc: { ...s2, pipelines: s2.pipelines.filter(p => p.id !== "qa-xss") } }).eq("col", "config").eq("id", "settings");
+      await put(t.clients.admin, "config", "settings", { ...s2, pipelines: s2.pipelines.filter(p => p.id !== "qa-xss") });
     },
   },
   {
@@ -115,13 +116,13 @@ export default [
     expected: "Rep's invoice gets the next free number; negative quantity refused",
     async run(t) {
       const taken = (await rows("invoices")).map(r => r.doc.number).filter(Boolean);
-      const rep = t.clients.rep.from("records");
+      const rep = t.clients.rep;
       const d = { id: "qa-inv-dup", subject: "Dup", owner: USERS.rep.name, number: taken[0], items: [{ qty: 1, price: 10 }] };
-      t.check(!(await rep.insert({ col: "invoices", id: d.id, doc: d })).error, "rep's invoice saved");
+      t.check(!(await put(rep, "invoices", d.id, d)), "rep's invoice saved");
       const got = (await doc("invoices", d.id))?.number;
       t.check(!!got && !taken.includes(got), `renumbered ${taken[0]} → ${got}`);
-      const neg = await rep.insert({ col: "invoices", id: "qa-inv-neg", doc: { ...d, id: "qa-inv-neg", number: "", items: [{ qty: -5, price: 10 }] } });
-      t.check(!!neg.error, "negative quantity refused");
+      const neg = await put(rep, "invoices", "qa-inv-neg", { ...d, number: "", items: [{ qty: -5, price: 10 }] });
+      t.check(!!neg, "negative quantity refused");
     },
   },
   {

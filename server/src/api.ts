@@ -15,8 +15,10 @@ import { rateLimit } from "./security.js";
  *   POST /api/members/reset     admin: new temporary password for a teammate
  *   POST /api/members/role      admin: change a teammate's role
  *   POST /api/members/remove    admin: remove a teammate (blocks their sign-in)
+ *   POST /api/members/profile   admin: a teammate's spoken languages and the states they cover
  *   POST /api/me/password       change your own password (checks the current one)
  *   POST /api/web-form?form=id  public: website form submissions → new lead (see webform.ts)
+ *   POST /api/import/leads      Google Sheet sync, needs SHEET_IMPORT_KEY (see sheetImport.ts)
  */
 
 export type Role = "Admin" | "Manager" | "Sales Rep";
@@ -32,6 +34,8 @@ interface Member {
   role: Role;
   active: boolean;
   must_change: boolean;
+  languages: string[];
+  states: string[];
 }
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -50,6 +54,25 @@ function sameText(a: string, b: string) {
   return crypto.timingSafeEqual(x, y);
 }
 const str = (v: unknown, max = 200) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+/** Languages a teammate can speak (keep in step with LANGUAGES in client/src/legacy/crmEngine.ts). */
+const LANGUAGES = ["English", "Hindi", "Bengali", "Marathi", "Telugu", "Tamil", "Gujarati", "Urdu", "Kannada", "Odia",
+  "Malayalam", "Punjabi", "Assamese", "Maithili", "Bhojpuri", "Rajasthani", "Bhili", "Santali", "Kashmiri", "Nepali",
+  "Gondi", "Sindhi", "Konkani", "Dogri", "Khandeshi", "Kurukh", "Tulu", "Manipuri", "Bodo", "Khasi"];
+/** A teammate's languages and states from a request; left out when the request doesn't mention them. */
+function profileOf(body: Record<string, unknown> | undefined) {
+  const out: { languages?: string[]; states?: string[] } = {};
+  if (body && "languages" in body) {
+    const a = Array.isArray(body.languages) ? body.languages : [];
+    if (!a.every(l => LANGUAGES.includes(String(l)))) throw new Fail(400, "bad_language", `Languages can be ${LANGUAGES.join(", ")}.`);
+    out.languages = LANGUAGES.filter(l => a.includes(l)); // known order, no repeats
+  }
+  if (body && "states" in body) {
+    const a = Array.isArray(body.states) ? body.states : [];
+    if (a.length > 40 || !a.every(x => typeof x === "string" && x.trim() && x.length <= 80)) throw new Fail(400, "bad_state", "Pick states from the list.");
+    out.states = [...new Set(a.map(x => String(x).trim()))];
+  }
+  return out;
+}
 
 /** Readable temporary password, e.g. "kp7w-m3xa-h9rt". */
 function tempPassword(): string {
@@ -160,6 +183,7 @@ export function apiRouter(): Router {
   r.post("/members", signedIn, adminOnly, wrap(async (req, res) => {
     const name = str(req.body?.name, 80), email = str(req.body?.email).toLowerCase();
     const role = (ROLES.includes(req.body?.role) ? req.body.role : "Sales Rep") as Role;
+    const profile = profileOf(req.body);
     if (!name) throw new Fail(400, "bad_name", "Enter a full name.");
     if (!EMAIL_RE.test(email)) throw new Fail(400, "bad_email", "Enter a valid email address.");
     const all = await members();
@@ -173,7 +197,7 @@ export function apiRouter(): Router {
     if (back) {
       const { error } = await admin().auth.admin.updateUserById(back.user_id, { email, password, email_confirm: true, ban_duration: "none", user_metadata: { name } });
       if (error) throw new Fail(400, "auth_error", error.message);
-      await updateMember(back.user_id, { name, email, role, active: true, must_change: true });
+      await updateMember(back.user_id, { name, email, role, active: true, must_change: true, ...profile });
     } else {
       let userId: string;
       const existing = await findAuthUserByEmail(email); // e.g. signed up before sign-ups were turned off
@@ -186,7 +210,7 @@ export function apiRouter(): Router {
         if (error || !data.user) throw new Fail(400, "auth_error", error?.message ?? "Couldn't create the account.");
         userId = data.user.id;
       }
-      const { error } = await admin().from("members").insert({ user_id: userId, name, email, role, must_change: true });
+      const { error } = await admin().from("members").insert({ user_id: userId, name, email, role, must_change: true, ...profile });
       if (error) throw new Fail(500, "db_error", error.message);
     }
     res.json({ password });
@@ -201,6 +225,13 @@ export function apiRouter(): Router {
     if (error) throw new Fail(400, "auth_error", error.message);
     await updateMember(m.user_id, { must_change: true }); // their open pages lose access straight away
     res.json({ password, email: m.email });
+  }));
+
+  r.post("/members/profile", signedIn, adminOnly, wrap(async (req, res) => {
+    const m = await memberByName(str(req.body?.name, 80));
+    if (!m || !m.active) throw new Fail(404, "no_member", "That person isn't on the team.");
+    await updateMember(m.user_id, profileOf(req.body));
+    res.status(204).end();
   }));
 
   r.post("/members/role", signedIn, adminOnly, wrap(async (req, res) => {

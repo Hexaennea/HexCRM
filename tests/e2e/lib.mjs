@@ -23,7 +23,7 @@ export const USERS = {
   mgr: { name: "QA Manager", email: "hexigo.qa.manager@example.com", password: "qa-Mgr-pass-1", role: "Manager" },
   rep: { name: "QA Rep", email: "hexigo.qa.rep@example.com", password: "qa-Rep-pass-1", role: "Sales Rep" },
 };
-export const QA_EMAILS = Object.values(USERS).map(u => u.email).concat(["hexigo.qa.extra@example.com"]);
+export const QA_EMAILS = Object.values(USERS).map(u => u.email).concat(["hexigo.qa.extra@example.com", "hexigo.qa.rep2@example.com"]);
 
 export async function signedInClient(email, password) {
   const c = anon();
@@ -42,17 +42,46 @@ export async function api(client, pathName, body) {
 }
 
 // ------------------------------------------------------------ database helpers
+// One table per collection (supabase/migrations/0005_relational_tables.sql), in load order.
+export const TABLES = {
+  products: "products", campaigns: "campaigns", webforms: "web_forms", accounts: "accounts", contacts: "contacts",
+  leads: "leads", deals: "deals", quotes: "quotes", proformas: "proformas", invoices: "invoices", cases: "cases",
+  tasks: "tasks", meetings: "meetings", calls: "calls", notes: "notes", attachments: "attachments",
+  workflows: "workflows", reports: "reports", templates: "templates", config: "app_settings",
+};
+/** Every record of a collection as { id, doc }, read the way the app reads them (as `client`, so RLS applies). */
+export async function readDocs(client, col, ids) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await client.rpc("crm_docs", { p_col: col, p_ids: ids ?? null, p_from: from, p_limit: 1000 });
+    if (error) return out;
+    out.push(...(data ?? []));
+    if ((data ?? []).length < 1000) return out;
+  }
+}
+/** Saves a record the way the app does. Returns the Supabase error, if any. */
+export async function put(client, col, id, d) {
+  return (await client.rpc("crm_put", { p_col: col, p_id: id, p_doc: { ...d, id } })).error;
+}
+/** Deletes a record the way the app does (RLS: a record you may not delete is left alone, without an error). */
+export async function del(client, col, id) {
+  return (await client.rpc("crm_delete", { p_col: col, p_id: id })).error;
+}
+
 export async function count(col) {
-  const { count: n } = await service.from("records").select("*", { count: "exact", head: true }).eq("col", col);
+  const { count: n } = await service.from(TABLES[col]).select("*", { count: "exact", head: true });
   return n ?? 0;
 }
+/** All records of a collection, oldest change first. */
 export async function rows(col) {
-  const { data } = await service.from("records").select("id,doc,updated_at").eq("col", col).order("updated_at");
-  return data ?? [];
+  const docs = await readDocs(service, col);
+  if (col === "config") return docs;
+  const { data } = await service.from(TABLES[col]).select("id").order("db_updated_at");
+  const pos = new Map((data ?? []).map((r, i) => [r.id, i]));
+  return docs.sort((a, b) => (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0));
 }
 export async function doc(col, id) {
-  const { data } = await service.from("records").select("doc").eq("col", col).eq("id", id).maybeSingle();
-  return data?.doc;
+  return (await readDocs(service, col, [id]))[0]?.doc;
 }
 export const settings = () => doc("config", "settings");
 export async function member(name) {
@@ -68,7 +97,9 @@ export async function realPeople() {
 
 /** Removes everything the suite created: all records, files and the test people. */
 export async function cleanup() {
-  await service.from("records").delete().neq("col", "");
+  // children before parents; line items and payments go with their document
+  await service.from("record_history").delete().neq("module", "");
+  for (const t of Object.values(TABLES).reverse()) await service.from(t).delete().neq("id", "");
   const { data: objs } = await service.storage.from("attachments").list("", { limit: 1000 });
   if (objs?.length) await service.storage.from("attachments").remove(objs.map(o => o.name));
   await service.from("members").delete().in("email", QA_EMAILS);
@@ -179,6 +210,23 @@ export async function realAct(p, attrs) {
   await h.click();
   await h.evaluate(b => b.remove());
   await w(500);
+}
+/** Re-checks fn() for up to `ms` (saves reach the database a moment after the click). */
+export async function eventually(fn, ms = 6000) {
+  for (const end = Date.now() + ms; ; await w(300)) { const v = await fn(); if (v || Date.now() > end) return v; }
+}
+/** Picks values in a searchable picker (state, languages) the way a person does: open, type, Enter. */
+export async function pickCombo(p, id, values) {
+  await p.click(`.combo:has(#${id}) .comboBtn`); await w(250);
+  for (const v of values) { await p.type(".comboPop .comboQ", v); await p.keyboard.press("Enter"); await w(150); await p.evaluate(() => { const q = document.querySelector(".comboPop .comboQ"); if (q) { q.value = ""; q.dispatchEvent(new Event("input")); } }); }
+  if (await p.$(".comboPop")) await p.keyboard.press("Escape");
+  await w(200);
+}
+export const comboValue = (p, id) => p.$eval("#" + id, e => e.value).catch(() => null);
+/** Opens the account menu (top bar → your name) and picks "pw" (Change password) or "out" (Sign out). */
+export async function accountAction(p, which) {
+  await p.evaluate(() => document.querySelector(".whoBtn")?.click()); await w(300);
+  await p.evaluate(a => document.querySelector(`#menu [data-a="${a}"]`)?.click(), which); await w(600);
 }
 export async function go(p, view) {
   await p.evaluate(v => document.querySelector(`#nav [data-go="${v}"]`)?.click(), view);

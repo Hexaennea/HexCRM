@@ -19,6 +19,7 @@ that need Supabase's secret key. It deploys to **Vercel**.
 | `npm run build` | Typecheck, build the React app to `dist/client` and the API to `dist/server` |
 | `npm start` | Serve the built app and API from one Node server (any Node host) |
 | `npm run db:migrate` | Apply `supabase/migrations/*.sql` to the database in `SUPABASE_DB_URL` |
+| `npm run db:recopy` | One-off: copy the old `records` table into the module tables again (see *Data* below) |
 | `npm run typecheck` | TypeScript checks only |
 
 ## Supabase settings
@@ -69,6 +70,37 @@ security (role isolation, files, stored-script attacks, headers, rate limits) an
    `https://<your-app>.vercel.app/api/web-form`, which saves the lead, auto-assigns it and runs the
    "on create" workflows.
 
+## Daily lead sync from Google Sheets
+
+`scripts/google-sheet-sync.gs` runs inside the lead sheet's Apps Script project, next to the
+existing `exportYesterdayLeads` script, which it does not change. Once a day it waits for that
+export (same document lock, and a check that the "proper lead" tab holds yesterday's leads,
+retrying every 30 minutes if not), then sends the tab to `POST /api/import/leads`. The CRM skips
+leads whose phone, email or Meta id it already has and runs "on create" workflows. Each run is
+logged in the sheet's "crm sync log" tab.
+
+The synced leads arrive **without an owner**. A Manager or Admin then opens **Leads → Auto-assign**:
+a summary shows today's new leads, the split by state, how each state was matched and the reps,
+and who will get how many. Nothing changes until **Assign** is pressed. Each lead goes to the
+least-loaded of:
+1. the Sales Reps who **cover the lead's state**;
+2. if nobody covers it, the reps who **speak the state's language** (`STATE_LANGS` in
+   `crmEngine.ts`; e.g. Maharashtra tries Marathi, then Hindi);
+3. otherwise (no recognised state, or no match) all Sales Reps.
+
+Workflow tasks for a lead move with it.
+
+1. `SHEET_IMPORT_KEY` in `.env` → `npm run vercel:env` → `npm run deploy`.
+2. In the sheet: Extensions → Apps Script → **+ → Script**, name it `HexCrmSync`, paste the file.
+   Set `HOUR` to after the export's scheduled time.
+3. Project Settings → Script properties → `HEXCRM_IMPORT_KEY` = the `SHEET_IMPORT_KEY` value.
+4. Run `hexCrmTest` (saves nothing; see the log tab).
+5. Triggers: replace the `exportYesterdayLeads` trigger with one daily trigger on `hexCrmDailyJob`,
+   which runs the export and then, only if it succeeded, the sync.
+6. Notifications (off by default): set `NOTIFY: true`, then run `hexCrmTestNotification` once (grants email permission). Each day the job writes one row to
+   the "daily lead report" tab (total, proper, invalid, added to CRM, duplicates, status) and
+   emails that summary to `NOTIFY_EMAILS` (default: the script owner), also on failures.
+
 ## How it is put together
 
 ```
@@ -77,7 +109,7 @@ client/                       React + TypeScript (Vite)
   src/auth/SignIn.tsx         sign in, first-run admin setup, choose/reset password screens
   src/auth/session.ts         sign-in state, the engine's account hooks and dialogs
   src/platform/supabase.ts    the browser's Supabase client (URL + publishable key from /api/config)
-  src/platform/host.ts        the engine's data back end: records, live updates, files
+  src/platform/host.ts        the engine's data back end: module tables, live updates, files
   src/legacy/crmEngine.ts     the original CRM script (see below)
   src/components/CrmShell.tsx the original <body> markup as JSX
   src/ux/, styles/fluid.css   interaction layer (motion, gestures, materials)
@@ -85,6 +117,7 @@ client/                       React + TypeScript (Vite)
 server/src/                   Express + TypeScript
   api.ts                      admin actions that need the secret key (see the list at the top)
   webform.ts                  public endpoint for website forms → new leads
+  sheetImport.ts / leads.ts   Google Sheet lead sync / shared "new lead" logic (assign, workflows)
   supabase.ts                 reads .env, creates the Supabase admin client
   app.ts / index.ts           the Express app / local server
 api/index.js                  the same app as a Vercel function
@@ -92,10 +125,33 @@ supabase/migrations/          database schema, access rules, triggers, storage b
 shared/                       default settings and the 23 starter templates (seeded on first sign-in)
 ```
 
-**Data.** Every CRM record is a row in `public.records` (collection, id, JSON document), which is
-the shape the original engine reads and writes, so its screens didn't change. The settings are the
-row `config/settings`. Each browser loads what it may see, then follows changes through Supabase
-Realtime. Attachments go to the private `attachments` bucket and open through short-lived signed links.
+**Data.** Each module has its own table ([0005](supabase/migrations/0005_relational_tables.sql)):
+`products`, `campaigns`, `web_forms`, `accounts`, `contacts`, `leads`, `deals`, `quotes`, `proformas`,
+`invoices`, `cases`, `tasks`, `meetings`, `calls`, `notes`, `attachments`, `workflows`, `reports`,
+`templates`, plus `app_settings` for the settings.
+- Real columns with foreign keys: owners point to `members`, a deal to its account and contact, an
+  invoice to its deal, and a task, note or file to the record it belongs to (deleting a record removes
+  its notes and files).
+- Line items and payments are child tables (`quote_items`, `proforma_items`, `invoice_items`,
+  `invoice_payments`); the timeline is the append-only `record_history`.
+- Fields a table has no column for are kept in its `extra` JSON column, so custom fields still work.
+  So is a value that doesn't fit its column, such as "10-15" in a number field or a date typed
+  another way ([0008](supabase/migrations/0008_flexible_values.sql)): the save goes through and the
+  value comes back exactly as typed. Date-times come back in the app's own `2026-06-05T14:30` form
+  ([0009](supabase/migrations/0009_datetime_shape.sql)).
+- The browser and the server read and write through four database functions: `crm_docs`, `crm_put`,
+  `crm_put_many` and `crm_delete`. They turn a row into the document shape the original engine
+  expects, so its screens didn't change. They run with the caller's rights, so row level security
+  still decides what each person sees.
+- Each browser loads what it may see, then follows changes through Supabase Realtime.
+- Attachments go to the private `attachments` bucket and open through short-lived signed links.
+- The old single `public.records` table is no longer used; it is kept untouched as a backup.
+  `npx tsx --env-file=.env tests/adapter-check.ts` checks the data layer against the live database
+  with QA records it deletes afterwards.
+
+**Switching an existing database over** (once, when upgrading from the `records` version):
+`npm run db:migrate`, then `npm run db:recopy` right before `npm run deploy`. The recopy empties the
+new tables and copies everything again from `records`, so changes made in the old app are carried over.
 
 **People and roles.** `public.members` is the team: name, email, role, active, and whether the
 person still has a temporary password. The settings' team list and roles are copied from it by a
@@ -103,7 +159,9 @@ trigger, so they can't be edited any other way.
 
 - First visit: create the admin account (only possible while there is nobody).
 - Admins add people in **Settings → Users & roles** and pass on the temporary password shown; the
-  person chooses their own at first sign-in. The 🔒 button gives someone a new temporary password.
+  person chooses their own at first sign-in. A Sales Rep also needs the languages they speak (30
+  Indian languages) and the states they cover; the ✎ button changes them later. They are stored on
+  `public.members` (`languages`, `states`) and shown to everyone through the settings' `profiles`. The 🔒 button gives someone a new temporary password.
   Removing someone blocks their sign-in and cuts off open pages within seconds.
 - Top bar: who is signed in, **Password** (change your own) and **Sign out**.
 - **Forgot password?** on the sign-in screen emails a reset link (needs SMTP, see above).

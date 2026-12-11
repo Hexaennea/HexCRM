@@ -208,8 +208,8 @@ const MODULES = {
       ...ADDR("Address Information"),
       F("description", "Description", "textarea", { sec: "Description Information", w: 1 }),
     ],
-    cols: ["_title", "company", "phone", "productId", "leadStatus", "nfd", "callAttempts", "owner"],
-    filters: ["leadStatus", "productId", "leadSource", "rating", "owner"],
+    cols: ["_title", "company", "phone", "state", "productId", "leadStatus", "nfd", "callAttempts", "owner"],
+    filters: ["leadStatus", "productId", "leadSource", "state", "rating", "owner"],
     views: [
       ["all", "All Leads", () => true],
       ["mine", "My Leads", r => r.owner === S.me],
@@ -582,6 +582,7 @@ function handleWriteErr(e) {
   console.warn("write failed", e);
   if (e && e.code === "invalid_argument") { S.readOnly = true; toast("You have view-only access — changes can't be saved.", true); renderBanner(); }
   else if (e && e.code === "quota_exceeded") toast("Storage is full — delete some records to add more.", true);
+  else if (e && (e.code === "permission_denied" || e.code === "failed_check") && e.message) toast(`Not saved: ${e.message}`, true);
   else toast("Couldn't save the change. Please try again.", true);
 }
 const Store = {
@@ -980,6 +981,7 @@ function moduleHeader(m, extra = "") {
     ${m === "leads" ? `<div class="seg"><button class="${S.leadMode !== "board" ? "on" : ""}" data-act="leadMode" data-v="list">${ic("list")}List</button><button class="${S.leadMode === "board" ? "on" : ""}" data-act="leadMode" data-v="board">${ic("kanban")}Board</button></div>` : ""}
     ${m === "deals" ? `<div class="seg"><button class="${S.dealMode === "kanban" ? "on" : ""}" data-act="dealMode" data-v="kanban">${ic("kanban")}Kanban</button><button class="${S.dealMode === "list" ? "on" : ""}" data-act="dealMode" data-v="list">${ic("list")}List</button></div>` : ""}
     <button class="btn" data-act="bulkMenu" data-m="${m}">${ic("upload")}Import / Export ▾</button>
+    ${m === "leads" && isManagerUp() ? `<button class="btn" data-act="autoAssign">${ic("automation")}Auto-assign</button>` : ""}
     <button class="btn" data-act="moduleMenu" data-m="${m}" aria-label="More actions">${ic("more")}</button>
     ${canTouch(m, null) ? `<button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>` : ""}
   </div>`;
@@ -3850,6 +3852,179 @@ function renderSettings() {
     <div class="card" style="margin-bottom:14px"><div class="tabs">${tabs.map(([k, l]) => `<button class="${tab === k ? "on" : ""}" data-act="setTab" data-v="${k}">${l}</button>`).join("")}</div></div>${body}`;
 }
 const IN_STATES = ["Andaman and Nicobar Islands", "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chandigarh", "Chhattisgarh", "Dadra and Nagar Haveli and Daman and Diu", "Delhi", "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jammu and Kashmir", "Jharkhand", "Karnataka", "Kerala", "Ladakh", "Lakshadweep", "Madhya Pradesh", "Maharashtra", "Manipur", "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Puducherry", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu", "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal"];
+// languages a teammate can speak, most spoken first (keep in step with LANGUAGES in server/src/api.ts)
+const LANGUAGES = ["English", "Hindi", "Bengali", "Marathi", "Telugu", "Tamil", "Gujarati", "Urdu", "Kannada", "Odia",
+  "Malayalam", "Punjabi", "Assamese", "Maithili", "Bhojpuri", "Rajasthani", "Bhili", "Santali", "Kashmiri", "Nepali",
+  "Gondi", "Sindhi", "Konkani", "Dogri", "Khandeshi", "Kurukh", "Tulu", "Manipuri", "Bodo", "Khasi"];
+// the languages people in each state speak, the most common first: a lead goes to reps who speak the
+// first of these that anyone on the team speaks (Leads → Auto-assign)
+const STATE_LANGS = {
+  "Andaman and Nicobar Islands": ["Hindi", "Bengali", "Tamil"], "Andhra Pradesh": ["Telugu"], "Arunachal Pradesh": ["English", "Hindi"],
+  "Assam": ["Assamese", "Bengali"], "Bihar": ["Hindi", "Maithili", "Bhojpuri"], "Chandigarh": ["Hindi", "Punjabi"], "Chhattisgarh": ["Hindi"],
+  "Dadra and Nagar Haveli and Daman and Diu": ["Gujarati", "Hindi"], "Delhi": ["Hindi"], "Goa": ["Konkani", "Marathi"], "Gujarat": ["Gujarati"],
+  "Haryana": ["Hindi"], "Himachal Pradesh": ["Hindi"], "Jammu and Kashmir": ["Kashmiri", "Dogri", "Urdu", "Hindi"], "Jharkhand": ["Hindi", "Santali"],
+  "Karnataka": ["Kannada"], "Kerala": ["Malayalam"], "Ladakh": ["Hindi"], "Lakshadweep": ["Malayalam"], "Madhya Pradesh": ["Hindi"],
+  "Maharashtra": ["Marathi", "Hindi"], "Manipur": ["Manipuri", "English"], "Meghalaya": ["Khasi", "English"], "Mizoram": ["English"],
+  "Nagaland": ["English"], "Odisha": ["Odia"], "Puducherry": ["Tamil"], "Punjab": ["Punjabi"], "Rajasthan": ["Hindi", "Rajasthani"],
+  "Sikkim": ["Nepali"], "Tamil Nadu": ["Tamil"], "Telangana": ["Telugu", "Urdu"], "Tripura": ["Bengali"], "Uttar Pradesh": ["Hindi"],
+  "Uttarakhand": ["Hindi"], "West Bengal": ["Bengali"],
+};
+const STATE_ALIAS = { orissa: "Odisha", pondicherry: "Puducherry", tn: "Tamil Nadu", ap: "Andhra Pradesh", up: "Uttar Pradesh", mp: "Madhya Pradesh", wb: "West Bengal", jk: "Jammu and Kashmir", newdelhi: "Delhi", nctofdelhi: "Delhi", uttaranchal: "Uttarakhand" };
+const stateKey = v => String(v || "").toLowerCase().replace(/[^a-z]/g, "");
+/** The state as written in IN_STATES ("tamilnadu", "Tamil nadu", "TN" → "Tamil Nadu"), or "" if not recognised. */
+const canonState = v => { const k = stateKey(v); return k ? IN_STATES.find(x => stateKey(x) === k) || STATE_ALIAS[k] || "" : ""; };
+const profileOf = u => S.settings.profiles?.[u] || {};
+const statesOf = u => profileOf(u).states || [];
+const profileLine = u => { const p = profileOf(u); const t = [(p.languages || []).join(", "), statesOf(u).join(", ")].filter(Boolean).join(" · "); return t ? `<span class="uMeta">${esc(t)}</span>` : ""; };
+
+// ---------- searchable pickers: one value (state) or several (languages)
+// <input type=hidden id=…> holds the value ("a|b|c" for several); comboVals(id) reads it.
+function comboHTML(id, options, value, { multi = false, placeholder = "Choose…", label = "" } = {}) {
+  const vals = multi ? (value || []) : (value ? [value] : []);
+  return `<div class="combo${multi ? " multi" : ""}" data-ph="${esc(placeholder)}"><input type="hidden" id="${id}" value="${esc(vals.join("|"))}" data-opts="${esc(options.join("|"))}"><button type="button" class="comboBtn" data-act="combo" aria-haspopup="listbox" aria-expanded="false" aria-label="${esc(label || placeholder)}">${comboFace(vals, placeholder, multi)}</button></div>`;
+}
+function comboFace(vals, ph, multi) {
+  const body = !vals.length ? `<span class="ph">${esc(ph)}</span>` : multi ? `<span class="chips">${vals.map(v => `<span class="chip">${esc(v)}</span>`).join("")}</span>` : `<span class="v">${esc(vals[0])}</span>`;
+  return body + `<span class="cv">${ic("chevDown")}</span>`;
+}
+const comboVals = id => ($("#" + id)?.value || "").split("|").filter(Boolean);
+let comboDone = null;
+function openCombo(btn) {
+  const wasOpen = btn.getAttribute("aria-expanded") === "true";
+  comboDone?.(); if (wasOpen) return;
+  const box = btn.closest(".combo"), hid = box.querySelector("input[type=hidden]");
+  const multi = box.classList.contains("multi"), opts = hid.dataset.opts.split("|");
+  let sel = new Set(hid.value.split("|").filter(Boolean)), act = 0, shown = opts;
+  const p = document.createElement("div"); p.className = "comboPop";
+  p.innerHTML = `<div class="comboS">${ic("search")}<input class="comboQ" type="text" placeholder="Search…" aria-label="Search" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="comboList"></div><ul role="listbox" id="comboList" ${multi ? 'aria-multiselectable="true"' : ""}></ul>${multi ? `<div class="comboFoot"><span></span><button type="button" class="btn sm" data-c="clear">Clear</button><button type="button" class="btn sm pri" data-c="done">Done</button></div>` : ""}`;
+  document.body.appendChild(p);
+  const q = p.querySelector(".comboQ"), ul = p.querySelector("ul");
+  const place = () => {
+    const r = btn.getBoundingClientRect(), w = Math.max(r.width, 260);
+    p.style.width = w + "px"; p.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + "px";
+    const below = innerHeight - r.bottom;
+    if (below < 320 && r.top > below) { p.style.top = ""; p.style.bottom = (innerHeight - r.top + 6) + "px"; } else { p.style.bottom = ""; p.style.top = (r.bottom + 6) + "px"; }
+  };
+  const draw = () => {
+    const t = q.value.trim().toLowerCase();
+    shown = opts.filter(o => o.toLowerCase().includes(t));
+    if (t) shown = [...shown.filter(o => o.toLowerCase().startsWith(t)), ...shown.filter(o => !o.toLowerCase().startsWith(t))];
+    act = Math.min(act, Math.max(0, shown.length - 1));
+    ul.innerHTML = shown.length ? shown.map((o, i) => `<li role="option" id="cbo${i}" data-i="${i}" aria-selected="${sel.has(o)}" class="${i === act ? "act" : ""}${sel.has(o) ? " on" : ""}"><span class="tick">${sel.has(o) ? ic("check") : ""}</span>${esc(o)}</li>`).join("") : `<li class="none">No match for “${esc(q.value.trim())}”</li>`;
+    q.setAttribute("aria-activedescendant", shown.length ? "cbo" + act : "");
+    if (multi) p.querySelector(".comboFoot span").textContent = sel.size ? `${sel.size} selected` : "None selected";
+    ul.querySelector(".act")?.scrollIntoView({ block: "nearest" });
+  };
+  const commit = () => { const v = multi ? opts.filter(o => sel.has(o)) : [...sel]; hid.value = v.join("|"); btn.innerHTML = comboFace(v, box.dataset.ph, multi); hid.dispatchEvent(new Event("change", { bubbles: true })); };
+  const done = () => { p.remove(); btn.setAttribute("aria-expanded", "false"); document.removeEventListener("mousedown", off, true); removeEventListener("resize", done); document.removeEventListener("scroll", onScroll, true); comboDone = null; };
+  const pick = i => { const o = shown[i]; if (o == null) return; if (multi) { sel.has(o) ? sel.delete(o) : sel.add(o); act = i; commit(); draw(); } else { sel = new Set([o]); commit(); done(); btn.focus(); } };
+  const off = e => { if (!p.contains(e.target) && !btn.contains(e.target)) done(); };
+  const onScroll = e => { if (!p.contains(e.target)) place(); };
+  ul.addEventListener("mousedown", e => e.preventDefault()); // keep the focus in the search box
+  ul.addEventListener("click", e => { const li = e.target.closest("li[data-i]"); if (li) pick(+li.dataset.i); });
+  ul.addEventListener("mousemove", e => { const li = e.target.closest("li[data-i]"); if (li && +li.dataset.i !== act) { act = +li.dataset.i; ul.querySelector(".act")?.classList.remove("act"); li.classList.add("act"); q.setAttribute("aria-activedescendant", li.id); } });
+  q.addEventListener("input", () => { act = 0; draw(); });
+  q.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown") { e.preventDefault(); act = Math.min(act + 1, shown.length - 1); draw(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); act = Math.max(act - 1, 0); draw(); }
+    else if (e.key === "Enter") { e.preventDefault(); pick(act); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(); btn.focus(); }
+    else if (e.key === "Tab") done();
+  });
+  p.querySelector(".comboFoot")?.addEventListener("click", e => { const b = e.target.closest("[data-c]"); if (!b) return; if (b.dataset.c === "clear") { sel.clear(); commit(); draw(); q.focus(); } else { done(); btn.focus(); } });
+  btn.setAttribute("aria-expanded", "true"); comboDone = done;
+  document.addEventListener("mousedown", off, true); addEventListener("resize", done); document.addEventListener("scroll", onScroll, true);
+  place(); draw(); q.focus();
+}
+const langPicker = (id, picked = []) => comboHTML(id, LANGUAGES, picked, { multi: true, placeholder: "Languages spoken…", label: "Languages spoken" });
+const statePicker = (id, picked = []) => comboHTML(id, IN_STATES, picked, { multi: true, placeholder: "States covered…", label: "States covered" });
+
+// ---------- Leads → Auto-assign: share today's new leads out by state and language
+/**
+ * Plans who gets each of today's new leads that has no owner yet:
+ *  1. the Sales Reps who cover the lead's state (Settings → Users & roles → states covered);
+ *  2. if nobody covers it, the reps who speak the state's language (the first in STATE_LANGS
+ *     that anyone on the team speaks);
+ *  3. otherwise (no recognised state, or no match) all Sales Reps.
+ * Within the group, the rep with the fewest leads today gets the next one.
+ */
+function autoAssignPlan() {
+  const today = todayStr();
+  const newToday = S.data.leads.filter(r => String(r.createdAt || "").slice(0, 10) === today);
+  const todo = newToday.filter(r => !r.owner);
+  const reps = (S.settings.users || []).filter(u => roleOf(u) === "Sales Rep");
+  const load = new Map(reps.map(u => [u, newToday.filter(r => r.owner === u).length]));
+  const before = new Map(load);
+  const speaks = (u, l) => (profileOf(u).languages || []).includes(l);
+  const groups = new Map(); // state ("" = none / not recognised) → leads
+  for (const r of todo) { const st = canonState(r.state); if (!groups.has(st)) groups.set(st, []); groups.get(st).push(r); }
+  const rows = [];
+  for (const [state, leads] of groups) {
+    const cover = state ? reps.filter(u => statesOf(u).includes(state)) : [];
+    const lang = state && !cover.length ? (STATE_LANGS[state] || []).find(l => reps.some(u => speaks(u, l))) || "" : "";
+    const pool = cover.length ? cover : lang ? reps.filter(u => speaks(u, lang)) : [];
+    rows.push({ state, leads, by: cover.length ? "state" : lang ? "lang" : "", lang, pool, raw: [...new Set(leads.map(r => String(r.state || "").trim()).filter(Boolean))], split: new Map() });
+  }
+  // the states with the fewest matching reps first, so a rep who covers many isn't used up early
+  const matched = rows.filter(x => x.pool.length).sort((a, b) => a.pool.length - b.pool.length || b.leads.length - a.leads.length);
+  const unmatched = rows.filter(x => !x.pool.length);
+  const pickFrom = pool => [...pool].sort((a, b) => load.get(a) - load.get(b) || a.localeCompare(b))[0];
+  const moves = [];
+  for (const x of [...matched, ...unmatched]) {
+    const pool = x.pool.length ? x.pool : reps;
+    for (const r of x.leads) {
+      if (!pool.length) continue;
+      const u = pickFrom(pool);
+      load.set(u, load.get(u) + 1); x.split.set(u, (x.split.get(u) || 0) + 1); moves.push([r, u]);
+    }
+  }
+  return { newToday, todo, reps, before, load, matched, unmatched, moves };
+}
+function autoAssignLeads() {
+  const P = autoAssignPlan();
+  const splitTxt = x => [...x.split].sort((a, b) => b[1] - a[1]).map(([u, n]) => `<span class="aaChip">${esc(u)} <b>${n}</b></span>`).join("");
+  const stateRows = [...P.matched].sort((a, b) => b.leads.length - a.leads.length).map(x => `<tr><td><b>${esc(x.state)}</b></td><td class="num">${x.leads.length}</td><td>${x.by === "state" ? `<span class="pill blue">Covers state</span>` : `<span class="pill">Speaks ${esc(x.lang)}</span><div class="muted" style="font-size:12px">nobody covers ${esc(x.state)}</div>`}</td><td>${x.pool.map(esc).join(", ")}</td><td>${splitTxt(x)}</td></tr>`).join("");
+  const unRows = P.unmatched.map(x => `<tr class="aaWarn"><td><b>${x.state ? esc(x.state) : "No state"}</b>${!x.state && x.raw.length ? `<div class="muted" style="font-size:12px">Not recognised: ${x.raw.slice(0, 4).map(esc).join(", ")}${x.raw.length > 4 ? "…" : ""}</div>` : ""}</td><td class="num">${x.leads.length}</td><td>${x.state ? `Nobody covers it or speaks ${esc((STATE_LANGS[x.state] || []).join(" / ") || "its language")}` : "—"}</td><td class="muted">Shared across all reps</td><td>${splitTxt(x)}</td></tr>`).join("");
+  const repRows = P.reps.map(u => { const p = profileOf(u); const add = P.load.get(u) - P.before.get(u); return `<tr><td><b>${esc(u)}</b><div class="muted" style="font-size:12px">${esc([(p.languages || []).join(", ") || "No languages set", (p.states || []).join(", ") || "no states set"].join(" · "))}</div></td><td class="num">${P.before.get(u)}</td><td class="num">${add ? `+${add}` : "—"}</td><td class="num"><b>${P.load.get(u)}</b></td></tr>`; }).join("");
+  const n = P.moves.length;
+  const tile = (label, v, cls = "") => `<div class="aaTile ${cls}"><span>${label}</span><b>${v}</b></div>`;
+  const body = !P.newToday.length ? `<div class="empty"><b>No new leads today yet</b>Run this after today's leads come in from the Google Sheet.</div>`
+    : !P.reps.length ? `<div class="empty"><b>No Sales Reps to assign to</b>Add Sales Reps with their languages and state in Settings → Users & roles.</div>`
+    : !P.todo.length ? `<div class="empty"><b>All ${P.newToday.length} of today's leads already have an owner</b>Nothing to assign.</div>`
+    : `<h4 class="aaH">By state</h4><div class="tblWrap"><table class="items aaT"><thead><tr><th>State</th><th class="num">Leads</th><th>Matched by</th><th>Matching reps</th><th>Will go to</th></tr></thead><tbody>${stateRows}${unRows}</tbody></table></div>
+       <h4 class="aaH">By rep (today)</h4><div class="tblWrap"><table class="items aaT"><thead><tr><th>Sales Rep</th><th class="num">Had</th><th class="num">New</th><th class="num">Total</th></tr></thead><tbody>${repRows}</tbody></table></div>
+       ${P.reps.some(u => !(profileOf(u).languages || []).length && !statesOf(u).length) ? `<p class="hint">Reps without states or languages only get leads that match nobody. Set them in Settings → Users & roles (✎).</p>` : ""}`;
+  openModal(`<div class="mh"><h2>Auto-assign today's leads</h2><button class="iconBtn" data-act="closeModal" aria-label="Close">${ic("x")}</button></div>
+    <div class="mb" style="padding-top:14px"><div class="aaTiles">${tile("New leads today", P.newToday.length)}${tile("Already assigned", P.newToday.length - P.todo.length)}${tile("To assign", P.todo.length, "pri")}${tile("Sales Reps", P.reps.length)}</div>${body}</div>
+    <div class="mf"><button class="btn" data-act="closeModal">Cancel</button>${n ? `<button class="btn pri" id="aaGo">${ic("check")}Assign ${n} lead${n === 1 ? "" : "s"}</button>` : ""}</div>`);
+  if (!n) return;
+  $("#aaGo").onclick = () => {
+    if (!guard()) return;
+    const fresh = autoAssignPlan(); // someone may have assigned some meanwhile
+    let done = 0;
+    for (const [r, u] of fresh.moves) {
+      const cur = byId("leads", r.id); if (!cur || cur.owner) continue;
+      saveRecord("leads", { ...clone(cur), owner: u }, false); done++;
+      // follow-up tasks a workflow made for the lead go with it
+      for (const t of S.data.tasks.filter(t => t.relatedModule === "leads" && t.relatedId === r.id && !t.owner)) saveRecord("tasks", { ...clone(t), owner: u }, false);
+    }
+    closeModal(); toast(`Assigned ${done} lead${done === 1 ? "" : "s"} to ${new Set(fresh.moves.map(m => m[1])).size} reps`); scheduleRender();
+  };
+}
+
+function editProfile(u) {
+  const p = profileOf(u);
+  openModal(`<div class="mh"><h2>${esc(u)}</h2><button class="iconBtn" data-act="closeModal" aria-label="Close">${ic("x")}</button></div>
+    <div class="mb" style="padding-top:14px"><div class="fi w"><label>Languages spoken</label>${langPicker("pfLangs", p.languages || [])}</div>
+      <div class="fi w" style="margin-top:12px"><label>States covered</label>${statePicker("pfStates", statesOf(u))}</div></div>
+    <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="pfSave">Save</button></div>`, "sm");
+  $("#pfSave").onclick = async () => {
+    const profile = { languages: comboVals("pfLangs"), states: comboVals("pfStates") };
+    $("#pfSave").disabled = true;
+    try { await window.HEX_SETPROFILE(u, profile); closeModal(); toast(`Saved ${u}'s languages and states`); }
+    catch (e) { toast(`Couldn't save: ${e.message || e}`, true); $("#pfSave").disabled = false; }
+  };
+}
 function setCompany() {
   const st = S.settings; const dis = isAdmin() ? "" : "disabled";
   const inp = (k, l, ph = "", w = "") => `<div class="fi ${w}"><label>${l}</label><input data-sk="${k}" value="${esc(st[k] || "")}" placeholder="${esc(ph)}" ${dis}></div>`;
@@ -3872,11 +4047,12 @@ function setCompany() {
 function setUsers() {
   const st = S.settings;
   return `<div class="grid2"><div class="card"><div class="cardH"><h3>Users & roles</h3><span class="pill">${(st.users || []).length}</span></div><div class="cardB users">
-    ${(st.users || []).map(u => `<div class="u">${avatar(u)}<span class="sp">${esc(u)}${u === S.me ? ' <span class="pill blue">You</span>' : ""}</span>
+    ${(st.users || []).map(u => `<div class="u">${avatar(u)}<span class="sp">${esc(u)}${u === S.me ? ' <span class="pill blue">You</span>' : ""}${profileLine(u)}</span>
+      ${isAdmin() && window.HEX_SETPROFILE ? `<button class="iconBtn" data-act="editProfile" data-v="${esc(u)}" aria-label="Languages and states" title="Languages and states">${ic("edit")}</button>` : ""}
       <select data-change="setRole" data-u="${esc(u)}" ${isAdmin() ? "" : "disabled"} aria-label="Role">${ROLES.map(r => `<option ${r === roleOf(u) ? "selected" : ""}>${r}</option>`).join("")}</select>
       <span class="muted" style="font-size:12px;width:80px;text-align:right">${MOD_KEYS.reduce((s, m) => s + S.data[m].filter(r => r.owner === u).length, 0)} records</span>
       ${isAdmin() && window.HEX_RESETPW && u !== S.me ? `<button class="iconBtn" data-act="resetPw" data-v="${esc(u)}" aria-label="Reset password" title="Reset password">${ic("lock")}</button>` : ""}${isAdmin() && (st.users || []).length > 1 ? `<button class="iconBtn" data-act="delUser" data-v="${esc(u)}" aria-label="Remove user">${ic("trash")}</button>` : ""}</div>`).join("")}
-    ${isAdmin() && window.HEX_INVITE ? `<div class="noteBox" style="margin-top:10px;flex-wrap:wrap"><input id="newUser" class="q" style="flex:1;min-width:160px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Full name"><input id="newEmail" type="email" class="q" style="flex:1;min-width:180px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Work email"><select id="newRole" style="border:1px solid var(--line);border-radius:7px">${ROLES.map(r => `<option ${r === "Sales Rep" ? "selected" : ""}>${r}</option>`).join("")}</select><button class="btn pri" data-act="inviteUser">${ic("send")}Invite</button></div><p class="hint">You get a temporary password to give them; they choose their own when they first sign in.</p>` : ""}
+    ${isAdmin() && window.HEX_INVITE ? `<div class="noteBox" style="margin-top:10px;flex-wrap:wrap"><input id="newUser" class="q" style="flex:1;min-width:160px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Full name"><input id="newEmail" type="email" class="q" style="flex:1;min-width:180px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Work email"><select id="newRole" style="border:1px solid var(--line);border-radius:7px">${ROLES.map(r => `<option ${r === "Sales Rep" ? "selected" : ""}>${r}</option>`).join("")}</select><div class="newProfile">${langPicker("newLangs")}${statePicker("newStates")}<button class="btn pri" data-act="inviteUser">${ic("send")}Invite</button></div></div><p class="hint">Languages and the states they cover are needed for a Sales Rep. You get a temporary password to give them; they choose their own when they first sign in.</p>` : ""}
     ${isAdmin() && !window.HEX_INVITE ? `<div class="noteBox" style="margin-top:10px"><input id="newUser" class="q" style="flex:1;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Full name of a teammate"><select id="newRole" style="border:1px solid var(--line);border-radius:7px">${ROLES.map(r => `<option ${r === "Sales Rep" ? "selected" : ""}>${r}</option>`).join("")}</select><button class="btn" data-act="addUser">${ic("plus")}Add</button></div>` : ""}</div></div>
     <div class="card"><div class="cardH"><h3>What each role can do</h3></div><div class="cardB">
       <table class="items"><thead><tr><th></th><th>Admin</th><th>Manager</th><th>Sales Rep</th></tr></thead><tbody>
@@ -4089,13 +4265,18 @@ Object.assign(ACT, {
   changePw: () => window.HEX_CHANGEPW && window.HEX_CHANGEPW(),
   accountMenu: (el, e) => accountMenu(el, e),
   resetPw: el => window.HEX_RESETPW && window.HEX_RESETPW(el.dataset.v),
+  editProfile: el => { if (needRole(isAdmin)) editProfile(el.dataset.v); },
+  combo: el => openCombo(el),
+  autoAssign: () => { if (guard() && needRole(isManagerUp, "Only Managers and Admins assign leads.")) autoAssignLeads(); },
   inviteUser: async el => {
     if (!guard() || !needRole(isAdmin)) return;
     const name = $("#newUser").value.trim(), email = $("#newEmail").value.trim(), role = $("#newRole").value;
+    const profile = { languages: comboVals("newLangs"), states: comboVals("newStates") };
     if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast("Enter a full name and a valid email", true); return; }
+    if (role === "Sales Rep" && (!profile.languages.length || !profile.states.length)) { toast("Pick the languages they speak and the states they cover", true); return; }
     if ((S.settings.users || []).includes(name)) { toast("Someone with that name already exists", true); return; }
     el.disabled = true;
-    try { await window.HEX_INVITE(email, name, role); S.settings.users = [...(S.settings.users || []), name]; S.settings.roles = { ...(S.settings.roles || {}), [name]: role }; Store.saveSettings(); toast(`${name} can now sign in`); }
+    try { await window.HEX_INVITE(email, name, role, profile); S.settings.users = [...(S.settings.users || []), name]; S.settings.roles = { ...(S.settings.roles || {}), [name]: role }; Store.saveSettings(); toast(`${name} can now sign in`); }
     catch (e) { toast(`Couldn't invite: ${e.message || e}`, true); }
     el.disabled = false;
   },
@@ -4125,7 +4306,7 @@ Object.assign(CHANGE, {
 
 // fields shown first when creating a record; everything else sits under "More details"
 const QUICK = {
-  leads: ["fullName", "company", "phone", "phones", "email", "adName", "productId", "trucks", "devices", "leadSource", "leadStatus", "nfd", "rating", "owner"],
+  leads: ["fullName", "company", "phone", "phones", "email", "city", "state", "adName", "productId", "trucks", "devices", "leadSource", "leadStatus", "nfd", "rating", "owner"],
   contacts: ["firstName", "lastName", "accountId", "phone", "phones", "email", "title", "owner"],
   accounts: ["name", "phone", "industry", "type", "city", "owner"],
   deals: ["name", "accountId", "contactId", "amount", "closingDate", "pipelineId", "stage", "owner"],
@@ -4750,7 +4931,7 @@ async function readXlsx(u8) {
 const BULK_SKIP = new Set(["items", "related", "auto"]);
 function bulkFields(m) { return MODULES[m].fields.filter(f => !BULK_SKIP.has(f.t) && !f.ro && f.k !== "_title"); }
 // modules whose import keeps only the columns people actually upload (e.g. a Facebook / Instagram lead-ads export)
-const IMPORT_COLS = { leads: ["leadCreatedAt", "adName", "fullName", "phone", "email", "city", "zip"] };
+const IMPORT_COLS = { leads: ["leadCreatedAt", "adName", "fullName", "phone", "email", "city", "zip", "state"] };
 function importFields(m) { const all = bulkFields(m); const keep = IMPORT_COLS[m]; return keep ? keep.map(k => all.find(f => f.k === k)).filter(Boolean) : all; }
 const ID_HEAD = "Record ID (leave blank for new)";
 function fieldHelp(m, f) {

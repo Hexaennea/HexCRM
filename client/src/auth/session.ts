@@ -3,7 +3,7 @@
  *
  * The original CRM already supported a signed-in "deployed" mode through a
  * few globals: HEX_USER (who is signed in), HEX_SIGNOUT, HEX_INVITE (admin
- * adds a teammate), HEX_SETROLE and HEX_SIGN (links to private files). This
+ * adds a teammate), HEX_SETROLE, HEX_SETPROFILE (languages and state) and HEX_SIGN (links to private files). This
  * module provides them, plus HEX_CHANGEPW, HEX_RESETPW and HEX_DELUSER.
  * Admin actions go to the server (/api, which holds the secret key); the team
  * list and roles live in public.members and reach the CRM's settings through
@@ -35,11 +35,15 @@ export interface AuthState {
   notice?: string;         // why someone was signed out
 }
 
+/** A teammate's spoken languages and the states they cover (stored on public.members). */
+export interface MemberProfile { languages?: string[]; states?: string[] }
+
 declare global {
   interface Window {
     HEX_USER?: { name: string; role: string; email: string };
     HEX_SIGNOUT?: () => void;
-    HEX_INVITE?: (email: string, name: string, role: string) => Promise<void>;
+    HEX_INVITE?: (email: string, name: string, role: string, profile?: MemberProfile) => Promise<void>;
+    HEX_SETPROFILE?: (name: string, profile: MemberProfile) => Promise<void>;
     HEX_SETROLE?: (name: string, role: string) => Promise<void>;
     HEX_DELUSER?: (name: string) => Promise<void>;
     HEX_CHANGEPW?: () => void;
@@ -126,16 +130,18 @@ export async function getAuthState(sb: SupabaseClient, recovery: boolean): Promi
 
 /** First sign-in after setup: the settings document and starter templates. */
 export async function seedIfEmpty(sb: SupabaseClient) {
-  const { data } = await sb.from("records").select("id").eq("col", "config").eq("id", "settings").maybeSingle();
+  const { data } = await sb.from("app_settings").select("id").eq("id", "settings").maybeSingle();
   if (data) return;
-  const now = new Date().toISOString();
+  const now = new Date().toISOString().slice(0, 19);
   const me = window.HEX_USER?.name ?? "";
-  const rows = [
-    { col: "config", id: "settings", doc: initialData.settings },
-    ...(defaultTemplates as { id: string }[]).map(({ id, ...t }) => ({ col: "templates", id, doc: { ...t, createdAt: now, updatedAt: now, owner: me } })),
+  const puts: [string, string, Record<string, unknown>][] = [
+    ["config", "settings", initialData.settings as Record<string, unknown>],
+    ...(defaultTemplates as { id: string }[]).map(({ id, ...t }) => ["templates", id, { ...t, createdAt: now, updatedAt: now, owner: me }] as [string, string, Record<string, unknown>]),
   ];
-  const { error } = await sb.from("records").upsert(rows);
-  if (error) console.warn("seeding failed", error);
+  for (const [col, id, doc] of puts) {
+    const { error } = await sb.rpc("crm_put", { p_col: col, p_id: id, p_doc: doc });
+    if (error) { console.warn("seeding failed", col, id, error); return; }
+  }
 }
 
 // ------------------------------------------------------------ dialogs
@@ -230,11 +236,12 @@ export function installAccountHooks(sb: SupabaseClient, user: AuthUser) {
 
   if (user.role === "Admin") {
     // the engine updates its team list after each of these resolves
-    window.HEX_INVITE = async (email, name, role) => {
-      const r = await api<{ password: string }>("members", { name, email, role });
+    window.HEX_INVITE = async (email, name, role, profile) => {
+      const r = await api<{ password: string }>("members", { name, email, role, ...profile });
       showTempPassword(`${name} can now sign in`, name, email.trim().toLowerCase(), r.password);
     };
     window.HEX_SETROLE = async (name, role) => { await api("members/role", { name, role }); };
+    window.HEX_SETPROFILE = async (name, profile) => { await api("members/profile", { name, ...profile }); };
     window.HEX_DELUSER = async name => { await api("members/remove", { name }); };
     window.HEX_RESETPW = resetPasswordDialog;
   }

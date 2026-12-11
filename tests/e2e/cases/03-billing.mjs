@@ -32,7 +32,9 @@ export default [
     async run(t) {
       await act(t.A, { act: "docPreview", m: "quotes", id: t.state.quotes }); await w(1200);
       t.check(await modalOpen(t.A), "preview opens");
-      t.check((await text(t.A, "#modal")).includes("QA Product"), "item listed");
+      const it = (await doc("quotes", t.state.quotes))?.items?.[0];
+      const name = it?.name || (await doc("products", it?.productId))?.name || "QA Product";
+      t.check((await text(t.A, "#modal")).includes(name), `item listed (${name})`);
       await closeModal(t.A);
     },
   },

@@ -7,7 +7,7 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 
 const REQUIRED = ["SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY", "SETUP_CODE"];
-const OPTIONAL = ["APP_TIMEZONE"];
+const OPTIONAL = ["APP_TIMEZONE", "SHEET_IMPORT_KEY"];
 const TARGET = "production";
 
 if (!fs.existsSync(".vercel/project.json")) {

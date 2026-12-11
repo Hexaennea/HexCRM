@@ -4,6 +4,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { apiRouter } from "./api.js";
 import { securityHeaders } from "./security.js";
 import { webFormRouter } from "./webform.js";
+import { sheetImportRouter } from "./sheetImport.js";
 import { config } from "./supabase.js";
 
 /**
@@ -17,6 +18,7 @@ app.set("trust proxy", 1);
 app.use(securityHeaders(() => config.url));
 // public: your website posts form submissions here (own CORS + body limit, so before the JSON parser)
 app.use("/api/web-form", webFormRouter());
+app.use("/api/import", sheetImportRouter()); // Google Sheet sync (own key + body limit)
 app.use(express.json({ limit: "100kb" }));
 app.use("/api", apiRouter());
 
