@@ -776,6 +776,29 @@ const isMarketing = () => myRole() === "Marketing";
 const canAssignInvalid = () => isAdmin() || isMarketing();
 const canSeeInvalid = () => isManagerUp() || isMarketing() || (S.data.invalidleads || []).some(r => r.owner === S.me);
 const MARKETING_ROUTES = ["leads", "invalidleads"];
+// What each role may open: sidebar tabs, pages (also by URL #route) and record pages.
+// Admin always opens everything (so nobody can lock the CRM's settings away from every Admin).
+// Marketing keeps its fixed Leads-only access (migration 0015).
+// Manager and Sales Rep follow the module checkboxes in Settings → Users & Roles, saved in the
+// settings document as rolePerms = { role: { module: true/false } }. A module with no saved choice
+// uses the default below (the rules before the checkboxes existed). The database enforces the same
+// choices for changes to each module's data (migration 0017).
+const PERM_MODULES = [["home", "Home"], ["leads", "Leads"], ["contacts", "Contacts"], ["accounts", "Accounts"], ["deals", "Deals"], ["activities", "Activities"], ["products", "Products"], ["quotes", "Quotes"], ["proformas", "Proformas"], ["invoices", "Invoices"], ["campaigns", "Campaigns"], ["cases", "Cases"], ["reports", "Reports"], ["forecasts", "Forecasts"], ["templates", "Templates"], ["automation", "Automation"], ["settings", "Settings"]];
+const PERM_ROLES = ["Manager", "Sales Rep"];
+// defaults follow the "What each role can do" summary: templates are Admin-only; a Sales Rep's
+// Automation and Settings pages are view-only for them, so those are hidden too (an Admin can tick them back on)
+const permDefault = (role, key) => key !== "templates" && !(role === "Sales Rep" && ["automation", "settings"].includes(key));
+const routeKey = k => (["tasks", "meetings", "calls"].includes(k) ? "activities" : k === "invalidleads" ? "leads" : k);
+function canOpenAs(role, key) {
+  key = routeKey(key);
+  if (role === "Admin") return true;
+  if (role === "Marketing") return MARKETING_ROUTES.includes(key);
+  if (!PERM_MODULES.some(x => x[0] === key)) return true; // not a sidebar module
+  const r = PERM_ROLES.includes(role) ? role : "Sales Rep";
+  const saved = ((S.settings.rolePerms || {})[r] || {})[key];
+  return typeof saved === "boolean" ? saved : permDefault(r, key);
+}
+const canOpen = key => canOpenAs(myRole(), key);
 // Sales reps only see records they own in these modules
 const OWNED_MODULES = new Set(["leads", "contacts", "accounts", "deals", "quotes", "proformas", "invoices", "cases", "tasks", "meetings", "calls", "invalidleads"]);
 const noCreate = m => !!MODULES[m]?.noCreate; // records that only an import creates
@@ -863,20 +886,14 @@ function renderNav() {
   const item = (key, label, icon, count) => `<a class="${navOn(key) ? "on" : ""}" data-go="${key}">${ic(icon)}<span>${label}</span>${count != null ? `<span class="cnt">${count}</span>` : ""}</a>`;
   const openTasks = vis("tasks").filter(t => t.status !== "Completed").length;
   document.body.classList.toggle("role-marketing", isMarketing());
-  $("#nav").innerHTML = isMarketing() ? `<div class="grp">Sales</div>${item("leads", "Leads", "leads", cnt("leads"))}` : `
-    ${item("home", "Home", "home")}
-    <div class="grp">Sales</div>
-    ${item("leads", "Leads", "leads", cnt("leads"))}${item("contacts", "Contacts", "contacts", cnt("contacts"))}
-    ${item("accounts", "Accounts", "accounts", cnt("accounts"))}${item("deals", "Deals", "deals", cnt("deals"))}
-    ${item("activities", "Activities", "activities", openTasks)}
-    <div class="grp">Inventory</div>
-    ${item("products", "Products", "products", cnt("products"))}${item("quotes", "Quotes", "quotes", cnt("quotes"))}
-    ${item("proformas", "Proformas", "proformas", cnt("proformas"))}${item("invoices", "Invoices", "invoices", cnt("invoices"))}
-    <div class="grp">Marketing & Support</div>
-    ${item("campaigns", "Campaigns", "campaigns", cnt("campaigns"))}${item("cases", "Cases", "cases", cnt("cases"))}
-    <div class="grp">Insights & Setup</div>
-    ${item("reports", "Reports", "reports")}${item("forecasts", "Forecasts", "target")}
-    ${item("templates", "Templates", "chat")}${item("automation", "Automation", "automation")}${item("settings", "Settings", "settings")}`;
+  const groups = [
+    [null, [["home", "Home", "home"]]],
+    ["Sales", [["leads", "Leads", "leads", cnt("leads")], ["contacts", "Contacts", "contacts", cnt("contacts")], ["accounts", "Accounts", "accounts", cnt("accounts")], ["deals", "Deals", "deals", cnt("deals")], ["activities", "Activities", "activities", openTasks]]],
+    ["Inventory", [["products", "Products", "products", cnt("products")], ["quotes", "Quotes", "quotes", cnt("quotes")], ["proformas", "Proformas", "proformas", cnt("proformas")], ["invoices", "Invoices", "invoices", cnt("invoices")]]],
+    ["Marketing & Support", [["campaigns", "Campaigns", "campaigns", cnt("campaigns")], ["cases", "Cases", "cases", cnt("cases")]]],
+    ["Insights & Setup", [["reports", "Reports", "reports"], ["forecasts", "Forecasts", "target"], ["templates", "Templates", "chat"], ["automation", "Automation", "automation"], ["settings", "Settings", "settings"]]],
+  ];
+  $("#nav").innerHTML = groups.map(([g, items]) => { const ok = items.filter(x => canOpen(x[0])); return ok.length ? (g ? `<div class="grp">${g}</div>` : "") + ok.map(x => item(...x)).join("") : ""; }).join("");
   applyBrand();
   if (!S._remInit && S.mode !== "loading") { S._remInit = 1; setTimeout(checkReminders, 1200); }
   if (window.HEX_USER) { const w = $(".who"), key = S.me + "|" + myRole(); if (w.dataset.auth !== key) { w.dataset.auth = key; w.innerHTML = `<button class="whoBtn" data-act="accountMenu" aria-haspopup="menu" aria-expanded="false" title="Account">${avatar(S.me)}<span><b>${esc(S.me)}</b> · ${esc(myRole())}</span>${ic("chevDown", "whoChev")}</button>`; } }
@@ -886,9 +903,10 @@ function renderNav() {
   if (sel.dataset.v !== want) { sel.innerHTML = want; sel.dataset.v = want; }
 }
 function renderPage() {
-  if (isMarketing()) { // only the Leads page
-    if (S.detail && !MARKETING_ROUTES.includes(S.detail.m)) S.detail = null;
-    if (!MARKETING_ROUTES.includes(S.route)) S.route = "leads";
+  if (S.detail && !canOpen(S.detail.m)) S.detail = null;
+  if (!canOpen(S.route)) { // a page this role may not open (e.g. typed into the address bar): go to its first allowed page
+    S.route = PERM_MODULES.map(x => x[0]).find(canOpen) || "noaccess";
+    try { history.replaceState(null, "", "#" + S.route); } catch (e) { }
   }
   if (S.detail) { const r = byId(S.detail.m, S.detail.id); if (r) return renderDetail(S.detail.m, r); S.detail = null; }
   switch (S.route) {
@@ -899,6 +917,7 @@ function renderPage() {
     case "settings": return renderSettings();
     case "templates": return renderTemplates();
     case "forecasts": return renderForecasts();
+    case "noaccess": return `<div class="card empty"><b>No modules are open to your role</b>Ask an Admin to give your role access in Settings → Users &amp; Roles.</div>`;
     default: if (MODULES[S.route]) return renderModule(S.route);
   }
   return renderHome();
@@ -3323,19 +3342,19 @@ function renderTemplates() {
   const cards = list.map(t => {
     const text = vals ? fillTemplate(t.body, vals) : t.body;
     return `<div class="card tpl"><div class="cardH"><span class="pill ${t.channel === "whatsapp" ? "green" : "blue"}">${esc(t.category || "General")}</span><h3>${esc(t.name)}</h3><span class="sp"></span>
-      <button class="btn sm pri" data-act="tplCopy" data-id="${t.id}">${ic("copy")}Copy</button>${isManagerUp() ? `<button class="iconBtn" data-act="tplEdit" data-id="${t.id}" aria-label="Edit template">${ic("edit")}</button>${isAdmin() ? `<button class="iconBtn" data-act="tplDel" data-id="${t.id}" aria-label="Delete template">${ic("trash")}</button>` : ""}` : ""}</div>
+      <button class="btn sm pri" data-act="tplCopy" data-id="${t.id}">${ic("copy")}Copy</button>${isAdmin() ? `<button class="iconBtn" data-act="tplEdit" data-id="${t.id}" aria-label="Edit template">${ic("edit")}</button><button class="iconBtn" data-act="tplDel" data-id="${t.id}" aria-label="Delete template">${ic("trash")}</button>` : ""}</div>
       ${t.subject ? `<div class="tplSub"><span class="muted">Subject:</span> ${vals ? esc(fillTemplate(t.subject, vals)) : hiMerge(t.subject)}</div>` : ""}
       <div class="tplBody ${t.channel === "whatsapp" ? "wa" : ""}">${vals ? esc(text).replace(/\*([^*\n]+)\*/g, "<b>$1</b>") : hiMerge(text)}</div></div>`;
   }).join("");
   return `<div class="ph"><div><h1>Templates</h1><div class="muted" style="margin-top:3px">Ready-made messages. Pick a customer to fill in their details, then copy and paste into WhatsApp or your email.</div></div><span class="sp"></span>
-      ${isManagerUp() ? `<button class="btn pri" data-act="tplNew">${ic("plus")}New Template</button>` : ""}</div>
+      ${isAdmin() ? `<button class="btn pri" data-act="tplNew">${ic("plus")}New Template</button>` : ""}</div>
     <div class="ph"><div class="seg"><button class="${tab === "whatsapp" ? "on" : ""}" data-act="tplTab" data-v="whatsapp">${ic("whatsapp")}WhatsApp (${templatesOf("whatsapp").length})</button><button class="${tab === "email" ? "on" : ""}" data-act="tplTab" data-v="email">${ic("mail")}Email (${templatesOf("email").length})</button></div>
       <span class="sp"></span><label class="who"><span>Fill in details for</span><select class="viewSel" data-change="tplCtx" style="max-width:280px"><option value="">— Show placeholders —</option>${pickOpts}</select></label></div>
-    ${list.length ? `<div class="tplGrid">${cards}</div>` : `<div class="card empty"><b>No ${tab === "whatsapp" ? "WhatsApp" : "email"} templates yet</b>Start with our ready-made set, written for Indian B2B sales and collections.<div style="margin-top:14px"><button class="btn pri" data-act="tplSeed">${ic("plus")}Add starter templates</button></div></div>`}
+    ${list.length ? `<div class="tplGrid">${cards}</div>` : `<div class="card empty"><b>No ${tab === "whatsapp" ? "WhatsApp" : "email"} templates yet</b>Start with our ready-made set, written for Indian B2B sales and collections.<div style="margin-top:14px">${isAdmin() ? `<button class="btn pri" data-act="tplSeed">${ic("plus")}Add starter templates</button>` : ""}</div></div>`}
     <p class="hint" style="margin-top:14px">Words in <span class="mfld">{{double braces}}</span> are filled in automatically from the record — e.g. <span class="mfld">{{FirstName}}</span>, <span class="mfld">{{BalanceDue}}</span>, <span class="mfld">{{UPI}}</span>. Text between *stars* shows in <b>bold</b> on WhatsApp. Anything that can't be filled shows as ____ so you can spot it before sending.</p>`;
 }
 function templateForm(existing) {
-  if (!guard() || !needRole(isManagerUp)) return;
+  if (!guard() || !needRole(isAdmin, "Only an Admin can manage templates.")) return;
   const t = existing ? clone(existing) : { channel: S.tplTab || "whatsapp", category: "General", name: "", subject: "", body: "" };
   openModal(`<div class="mh"><h2>${existing ? "Edit" : "New"} Template</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px"><div class="fg">
@@ -3983,7 +4002,7 @@ function setUsers() {
     ${isAdmin() && !window.HEX_INVITE ? `<div class="noteBox" style="margin-top:10px"><input id="newUser" class="q" style="flex:1;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Full name of a teammate"><select id="newRole" style="border:1px solid var(--line);border-radius:7px">${ROLES.map(r => `<option ${r === "Sales Rep" ? "selected" : ""}>${r}</option>`).join("")}</select><button class="btn" data-act="addUser">${ic("plus")}Add</button></div>` : ""}</div></div>
     <div class="card"><div class="cardH"><h3>What each role can do</h3></div><div class="cardB">
       <table class="items"><thead><tr><th></th><th>Admin</th><th>Manager</th><th>Sales Rep</th></tr></thead><tbody>
-      ${[["See everyone's records", 1, 1, 0], ["Edit & delete others' records", 1, 1, 0], ["Automation, templates, targets", 1, 1, 0], ["Products & campaigns", 1, 1, 0], ["Pipelines", 1, 1, 0], ["Company, users, roles, fields", 1, 0, 0]].map(([l, a, b, c]) => `<tr><td>${l}</td>${[a, b, c].map(x => `<td>${x ? "✅" : "—"}</td>`).join("")}</tr>`).join("")}</tbody></table>
+      ${[["See everyone's records", 1, 1, 0], ["Edit & delete others' records", 1, 1, 0], ["Automation, targets", 1, 1, 0], ["Products & campaigns", 1, 1, 0], ["Pipelines", 1, 1, 0], ["Company, users, roles, fields", 1, 0, 0]].map(([l, a, b, c]) => `<tr><td>${l}</td>${[a, b, c].map(x => `<td>${x ? "✅" : "—"}</td>`).join("")}</tr>`).join("")}</tbody></table>
       <p class="hint">Sales Reps see only the leads, contacts, accounts, deals, quotes, invoices, cases and activities they own. They can use products and campaigns but not change them. Each person signs in with their own email and password, and these rules are enforced by the database, not just the screen.</p></div></div></div>`;
 }
 function setPipelines() {
@@ -4137,7 +4156,7 @@ Object.assign(ACT, {
   tplEdit: el => templateForm(byId("templates", el.dataset.id)),
   tplDel: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; const t = byId("templates", el.dataset.id); confirmBox("Delete template?", `“${esc(t.name)}” will be removed for everyone.`, () => Store.del("templates", t.id)); },
   tplCopy: el => { const t = byId("templates", el.dataset.id); const rec = S.tplCtx ? byId(S.tplCtx.m, S.tplCtx.id) : null; const vals = rec ? mergeValues(S.tplCtx.m, rec) : null; const body = vals ? fillTemplate(t.body, vals) : t.body; const sub = t.subject ? (vals ? fillTemplate(t.subject, vals) : t.subject) : ""; copyText(t.channel === "email" && sub ? `Subject: ${sub}\n\n${body}` : body, t.channel === "whatsapp" ? "Copied — paste it into WhatsApp" : "Copied — paste it into your email"); },
-  tplSeed: async () => { if (!guard()) return; const have = new Set(S.data.templates.map(t => t.id)); for (const t of DEFAULT_TEMPLATES) if (!have.has(t.id)) await Store.put("templates", { ...t, createdAt: nowStr(), updatedAt: nowStr(), owner: S.me }); toast("Starter templates added"); },
+  tplSeed: async () => { if (!guard() || !needRole(isAdmin, "Only an Admin can manage templates.")) return; const have = new Set(S.data.templates.map(t => t.id)); for (const t of DEFAULT_TEMPLATES) if (!have.has(t.id)) await Store.put("templates", { ...t, createdAt: nowStr(), updatedAt: nowStr(), owner: S.me }); toast("Starter templates added"); },
   autoTab: el => { S.autoTab = el.dataset.v; scheduleRender(); },
   editAssign: el => assignForm(el.dataset.m),
   scoreMod: el => { S.scoreMod = el.dataset.v; scheduleRender(); },
