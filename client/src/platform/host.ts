@@ -39,7 +39,7 @@ const TABLES: Record<string, string> = {
   leads: "leads", contacts: "contacts", accounts: "accounts", deals: "deals", tasks: "tasks", meetings: "meetings",
   calls: "calls", products: "products", quotes: "quotes", proformas: "proformas", invoices: "invoices",
   campaigns: "campaigns", cases: "cases", notes: "notes", attachments: "attachments", workflows: "workflows",
-  reports: "reports", templates: "templates", webforms: "web_forms", config: "app_settings",
+  reports: "reports", templates: "templates", webforms: "web_forms", invalidleads: "invalid_leads", config: "app_settings",
 };
 const COLLECTION_OF: Record<string, string> = Object.fromEntries(Object.entries(TABLES).map(([c, t]) => [t, c]));
 

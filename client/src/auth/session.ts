@@ -20,7 +20,7 @@ const openModal = engine.openModal as (html: string, cls?: string, onClose?: () 
 const closeModal = engine.closeModal as () => void;
 const toast = engine.toast as (msg: string, err?: boolean) => void;
 
-export type Role = "Admin" | "Manager" | "Sales Rep";
+export type Role = "Admin" | "Manager" | "Sales Rep" | "Marketing";
 export interface AuthUser {
   id: string;
   name: string;

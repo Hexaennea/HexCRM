@@ -89,6 +89,19 @@ least-loaded of:
 
 Workflow tasks for a lead move with it.
 
+**Invalid leads** (the "invalid data lead" tab: bad or missing phone number or postcode) go to
+`POST /api/import/invalid-leads` and land in the **Invalid Leads** tab of the Leads page (their own
+table `invalid_leads`, migration 0014) as *Unassigned*, never in the lead list, its counts or Auto-assign. The phone number
+and postcode are kept exactly as received; corrections go in separate fields. Each row needs the
+Sheet's stable lead id (Sheet1's `id` column; without one the script uses a fingerprint of the
+row's original values, never the row number), so a retry never creates a copy or resets
+anything. **Marketing** users and Admins use **Assign to user** (active Sales Reps only; Managers can
+see the tab but not assign); the database records who assigned it and when, and the assigned rep
+sees it in their Invalid Leads tab. A Marketing user sees only the Leads page: every lead,
+view-only, plus the Invalid Leads tab (migration 0015 enforces this in the database). The two imports have separate status,
+counts and retry progress in "daily lead summary" (columns 13-19), so a failed invalid-lead import
+never re-sends proper leads. `npm run test:unit` checks the import endpoint.
+
 1. `SHEET_IMPORT_KEY` in `.env` → `npm run vercel:env` → `npm run deploy`.
 2. In the sheet: Extensions → Apps Script → **+ → Script**, name it `HexCrmSync`, paste the file.
    Set `HOUR` to after the export's scheduled time.

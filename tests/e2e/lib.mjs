@@ -47,7 +47,7 @@ export const TABLES = {
   products: "products", campaigns: "campaigns", webforms: "web_forms", accounts: "accounts", contacts: "contacts",
   leads: "leads", deals: "deals", quotes: "quotes", proformas: "proformas", invoices: "invoices", cases: "cases",
   tasks: "tasks", meetings: "meetings", calls: "calls", notes: "notes", attachments: "attachments",
-  workflows: "workflows", reports: "reports", templates: "templates", config: "app_settings",
+  workflows: "workflows", reports: "reports", templates: "templates", invalidleads: "invalid_leads", config: "app_settings",
 };
 /** Every record of a collection as { id, doc }, read the way the app reads them (as `client`, so RLS applies). */
 export async function readDocs(client, col, ids) {

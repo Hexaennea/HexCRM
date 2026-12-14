@@ -73,12 +73,14 @@ export default [
   },
   {
     id: "AUTH-06", module: "Team", title: "Admin adds a Manager",
-    steps: ["Add a Manager (same form)"], expected: "Manager created with a temporary password",
+    steps: ["Add a Manager without languages/states", "Add a Manager (same form)"], expected: "Refused without languages and states; then created with a temporary password",
     async run(t) {
-      const r = await api(t.clients.admin, "members", { name: USERS.mgr.name, email: USERS.mgr.email, role: "Manager" });
+      const bare = await api(t.clients.admin, "members", { name: USERS.mgr.name, email: USERS.mgr.email, role: "Manager" });
+      t.check(bare.status === 400 && bare.body.code === "bad_profile", "refused without languages and states");
+      const r = await api(t.clients.admin, "members", { name: USERS.mgr.name, email: USERS.mgr.email, role: "Manager", languages: ["English", "Tamil"], states: ["Tamil Nadu"] });
       t.check(r.status === 200 && !!r.body.password, "manager created");
       t.state.mgrTemp = r.body.password;
-      t.check((await api(t.clients.admin, "members", { name: USERS.mgr.name, email: USERS.mgr.email, role: "Manager" })).status === 409, "can't add the same person twice");
+      t.check((await api(t.clients.admin, "members", { name: USERS.mgr.name, email: USERS.mgr.email, role: "Manager", languages: ["English", "Tamil"], states: ["Tamil Nadu"] })).status === 409, "can't add the same person twice");
     },
   },
   {

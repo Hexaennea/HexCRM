@@ -460,6 +460,29 @@ const MODULES = {
       ["mine", "My Cases", r => r.owner === S.me], ["esc", "Escalated", r => r.status === "Escalated"]],
     related: ["activities", "attachments", "notes"],
   },
+  invalidleads: {
+    // Sheet leads whose phone number or postcode failed validation (migration 0014). Created only
+    // by the Sheet import, never by hand; kept out of Leads, its counts and Auto-assign.
+    label: "Invalid Leads", one: "Invalid Lead", icon: "leads", noCreate: 1,
+    title: r => r.fullName || "(no name)",
+    sub: r => [r.reasons, r.state].filter(Boolean).join(" · "),
+    fields: [
+      F("fullName", "Full Name", "text", { sec: "Lead Information (as received from the Sheet)" }),
+      F("phoneNumber", "Phone (as received)", "text", { ro: 1 }), F("postCode", "Postcode (as received)", "text", { ro: 1 }),
+      F("email", "Email", "email"), F("city", "City"), F("state", "State"), F("adName", "Ad Name", "text", { ro: 1 }),
+      F("leadCreatedAt", "Lead Created Time", "datetime", { ro: 1 }), F("sourceId", "Source Lead ID", "text", { ro: 1 }),
+      F("reasons", "Validation Reasons", "text", { ro: 1, w: 1 }),
+      F("phone", "Corrected Phone", "phone", { sec: "Corrections" }), F("zip", "Corrected Postcode"),
+      F("status", "Status", "select", { o: ["Unassigned", "Assigned"], ro: 1, sec: "Assignment" }),
+      F("owner", "Assigned To", "owner", { ro: 1 }), F("assignedBy", "Assigned By", "text", { ro: 1 }), F("assignedAt", "Assigned At", "datetime", { ro: 1 }),
+      F("description", "Review Notes", "textarea", { sec: "Notes", w: 1 }),
+    ],
+    cols: ["_title", "phoneNumber", "postCode", "state", "reasons", "status", "owner", "leadCreatedAt"],
+    filters: ["status", "owner", "state"],
+    views: [["all", "All Invalid Leads", () => true], ["unassigned", "Unassigned", r => r.status !== "Assigned"],
+      ["assigned", "Assigned", r => r.status === "Assigned"], ["mine", "Assigned to me", r => r.owner === S.me]],
+    related: [],
+  },
 };
 const MOD_KEYS = Object.keys(MODULES);
 const COLLECTIONS = [...MOD_KEYS, "notes", "workflows", "reports", "templates", "attachments", "webforms"];
@@ -624,32 +647,14 @@ function connectDb(db) {
     }, err => { console.warn("snapshot error", c, err); S.loaded.add(c); done(); if (err.code === "revoked") { S.readOnly = true; renderBanner(); } scheduleRender(); });
   }
   db.doc("config/settings").onSnapshot(snap => {
-    if (snap.exists) { S.settings = applyCompanyDefaults({ ...S.settings, ...clone(snap.data()) }); ensureMe(); applyCustomFields(); }
+    if (snap.exists) { S.settings = { ...S.settings, ...clone(snap.data()) }; ensureMe(); applyCustomFields(); }
     S.loaded.add("settings"); scheduleRender();
   }, err => { console.warn(err); S.loaded.add("settings"); scheduleRender(); });
-}
-// Hexaennea company details (from the INV-2026-0127 invoice): fill any that are blank or still the placeholder
-const COMPANY_DEFAULTS = {
-  company: "HEXAENNEA TECHNOLOGY & SOLUTIONS PRIVATE LIMITED",
-  legalName: "HEXAENNEA TECHNOLOGY & SOLUTIONS PRIVATE LIMITED",
-  gstin: "33AAECH0682E2ZX",
-  street: "No.136, 7, Shyamala Towers Arcot Road,", city: "Chennai", state: "Tamil Nadu", zip: "600093", country: "India",
-  bankName: "IDFC FIRST", accountName: "HEXAENNEA TECHNOLOGY & SOLUTIONS PRIVATE LIMITED", accountNo: "10165894880", ifsc: "IDFB0080133", branch: "CHENNAI - ARUMBAKKAM",
-  invoiceTerms: ["The above pricing is based on contract. From next year onwards, subscription charges will be applicable.", "Responsibility for boarding and lodging of the Hexaennea personnel will lie with the Client post Implementation.", "PO & payment to be raised in the name of ''Hexaennea Technology & Solutions Pvt Ltd.''", "Payment to be made within 7 days of invoice raised.", "A detailed Scope of Work to be shared and agreed before project finalization.", "A detailed implementation plan to be shared post as is and to be process study is concluded.", "100% Advance Payment is Mandatory.", "The billing cycle would be Monthly in Advance.", "18% GST is applicable as per the Government Regulations.", "Hexaennea Technology will keep the highest level of data confidentiality of the client"].map((t, i) => `${i + 1}. ${t}`).join("\n"),
-  invoiceFooter: "",
-};
-const OLD_DEFAULT_TERMS = "1. Payment is due within 30 days of the invoice date.\n2. Please mention the invoice number with your payment.\n3. Interest at 18% p.a. may apply to overdue amounts.";
-function applyCompanyDefaults(st) {
-  for (const [k, v] of Object.entries(COMPANY_DEFAULTS)) {
-    if (k === "invoiceFooter") { if (st.invoiceFooter == null || st.invoiceFooter === "Thank you for your business!") st.invoiceFooter = v; continue; }
-    if (!String(st[k] ?? "").trim() || (k === "company" && st[k] === "My Company") || (k === "invoiceTerms" && st[k] === OLD_DEFAULT_TERMS)) st[k] = v;
-  }
-  return st;
 }
 function startDemo() {
   S.mode = "demo";
   const sd = clone(SAMPLE);
-  S.settings = applyCompanyDefaults(sd.settings); applyCustomFields();
+  S.settings = sd.settings; applyCustomFields();
   for (const c of COLLECTIONS) S.data[c] = sd[c] || [];
   if (!S.data.templates.length) S.data.templates = clone(DEFAULT_TEMPLATES);
   COLLECTIONS.forEach(c => S.loaded.add(c)); S.loaded.add("settings");
@@ -761,20 +766,27 @@ function runWorkflows(m, rec, old, isNew) {
 // =====================================================================
 // Roles, custom fields, lead scoring, auto-assignment
 // =====================================================================
-const ROLES = ["Admin", "Manager", "Sales Rep"];
+const ROLES = ["Admin", "Manager", "Sales Rep", "Marketing"];
 const roleOf = name => (window.HEX_USER && name === window.HEX_USER.name) ? window.HEX_USER.role : ((S.settings.roles || {})[name] || "Admin");
 const myRole = () => roleOf(S.me);
 const isAdmin = () => myRole() === "Admin";
-const isManagerUp = () => myRole() !== "Sales Rep";
+const isManagerUp = () => ["Admin", "Manager"].includes(myRole());
+// Marketing: sees only the Leads page (valid leads view-only) and assigns invalid leads (migration 0014)
+const isMarketing = () => myRole() === "Marketing";
+const canAssignInvalid = () => isAdmin() || isMarketing();
+const canSeeInvalid = () => isManagerUp() || isMarketing() || (S.data.invalidleads || []).some(r => r.owner === S.me);
+const MARKETING_ROUTES = ["leads", "invalidleads"];
 // Sales reps only see records they own in these modules
-const OWNED_MODULES = new Set(["leads", "contacts", "accounts", "deals", "quotes", "proformas", "invoices", "cases", "tasks", "meetings", "calls"]);
+const OWNED_MODULES = new Set(["leads", "contacts", "accounts", "deals", "quotes", "proformas", "invoices", "cases", "tasks", "meetings", "calls", "invalidleads"]);
+const noCreate = m => !!MODULES[m]?.noCreate; // records that only an import creates
 function vis(m) {
   const arr = S.data[m] || [];
   if (isManagerUp() || !OWNED_MODULES.has(m)) return arr;
+  if (isMarketing() && MARKETING_ROUTES.includes(m)) return arr;
   return arr.filter(r => r.owner === S.me);
 }
 const MGR_WRITE = new Set(["products", "campaigns"]); // the database enforces this too
-function canTouch(m, r) { if (MGR_WRITE.has(m)) return isManagerUp(); return isManagerUp() || !OWNED_MODULES.has(m) || !r || r.owner === S.me; }
+function canTouch(m, r) { if (isMarketing()) return false; if (MGR_WRITE.has(m)) return isManagerUp(); return isManagerUp() || !OWNED_MODULES.has(m) || !r || r.owner === S.me; }
 function needRole(test, msg) { if (!test()) { toast(msg || "Your role doesn't allow this. Ask an Admin.", true); return false; } return true; }
 
 // ---- custom fields (defined per module in Settings → Fields)
@@ -845,12 +857,13 @@ function renderBanner() {
   else if (S.readOnly) html = `<div class="banner">You have view-only access. Ask the owner for edit access to make changes.</div>`;
   b.innerHTML = html;
 }
-const navOn = key => S.detail ? (MODULES[S.detail.m]?.activity ? key === "activities" : key === S.detail.m) : key === S.route;
+const navOn = key => { const at = S.detail ? (MODULES[S.detail.m]?.activity ? "activities" : S.detail.m) : S.route; return key === at || (key === "leads" && at === "invalidleads"); };
 function renderNav() {
   const cnt = m => vis(m).length;
   const item = (key, label, icon, count) => `<a class="${navOn(key) ? "on" : ""}" data-go="${key}">${ic(icon)}<span>${label}</span>${count != null ? `<span class="cnt">${count}</span>` : ""}</a>`;
   const openTasks = vis("tasks").filter(t => t.status !== "Completed").length;
-  $("#nav").innerHTML = `
+  document.body.classList.toggle("role-marketing", isMarketing());
+  $("#nav").innerHTML = isMarketing() ? `<div class="grp">Sales</div>${item("leads", "Leads", "leads", cnt("leads"))}` : `
     ${item("home", "Home", "home")}
     <div class="grp">Sales</div>
     ${item("leads", "Leads", "leads", cnt("leads"))}${item("contacts", "Contacts", "contacts", cnt("contacts"))}
@@ -873,6 +886,10 @@ function renderNav() {
   if (sel.dataset.v !== want) { sel.innerHTML = want; sel.dataset.v = want; }
 }
 function renderPage() {
+  if (isMarketing()) { // only the Leads page
+    if (S.detail && !MARKETING_ROUTES.includes(S.detail.m)) S.detail = null;
+    if (!MARKETING_ROUTES.includes(S.route)) S.route = "leads";
+  }
   if (S.detail) { const r = byId(S.detail.m, S.detail.id); if (r) return renderDetail(S.detail.m, r); S.detail = null; }
   switch (S.route) {
     case "home": return renderHome();
@@ -989,20 +1006,22 @@ const colLabel = (m, k) => k === "_title" ? (MODULES[m].fields[0].k === "firstNa
 
 function renderModule(m) {
   if (m === "deals" && S.dealMode === "kanban") return renderDealsKanban();
-  if (m === "leads" && S.leadMode === "board") return renderLeadsBoard();
+  if (m === "leads" && S.leadMode === "board" && !isMarketing()) return renderLeadsBoard();
   return `${moduleHeader(m)}${renderListBody(m)}`;
 }
 function moduleHeader(m, extra = "") {
   const M = MODULES[m], st = lvState(m);
-  return `<div class="ph">
+  const tabs = MARKETING_ROUTES.includes(m) && canSeeInvalid() ? `<div class="seg leadTabs"><button class="${m === "leads" ? "on" : ""}" data-go="leads">Leads <span class="cnt">${vis("leads").length}</span></button><button class="${m === "invalidleads" ? "on" : ""}" data-go="invalidleads">Invalid Leads <span class="cnt">${(canAssignInvalid() ? vis("invalidleads").filter(r => r.status !== "Assigned") : vis("invalidleads")).length}</span></button></div>` : "";
+  return `<div class="ph">${tabs}
     <select class="viewSel" data-change="setView" data-m="${m}" aria-label="List view">${M.views.map(v => `<option value="${v[0]}" ${v[0] === st.view ? "selected" : ""}>${esc(v[1])}</option>`).join("")}</select>
     ${extra}<span class="sp"></span>
-    ${m === "leads" ? `<div class="seg"><button class="${S.leadMode !== "board" ? "on" : ""}" data-act="leadMode" data-v="list">${ic("list")}List</button><button class="${S.leadMode === "board" ? "on" : ""}" data-act="leadMode" data-v="board">${ic("kanban")}Board</button></div>` : ""}
+    ${m === "leads" && !isMarketing() ? `<div class="seg"><button class="${S.leadMode !== "board" ? "on" : ""}" data-act="leadMode" data-v="list">${ic("list")}List</button><button class="${S.leadMode === "board" ? "on" : ""}" data-act="leadMode" data-v="board">${ic("kanban")}Board</button></div>` : ""}
     ${m === "deals" ? `<div class="seg"><button class="${S.dealMode === "kanban" ? "on" : ""}" data-act="dealMode" data-v="kanban">${ic("kanban")}Kanban</button><button class="${S.dealMode === "list" ? "on" : ""}" data-act="dealMode" data-v="list">${ic("list")}List</button></div>` : ""}
+    ${m === "invalidleads" && canAssignInvalid() ? `<button class="btn pri" data-act="bulkAssignInvalid">${ic("contacts")}Bulk assign${lvState(m).sel.size ? ` (${lvState(m).sel.size})` : ""}</button>` : ""}
     <button class="btn" data-act="bulkMenu" data-m="${m}">${ic(isManagerUp() ? "upload" : "download")}${isManagerUp() ? "Import / Export" : "Export"} ▾</button>
     ${m === "leads" && isManagerUp() ? `<button class="btn" data-act="autoAssign">${ic("automation")}Auto-assign</button>` : ""}
     <button class="btn" data-act="moduleMenu" data-m="${m}" aria-label="More actions">${ic("more")}</button>
-    ${canTouch(m, null) ? `<button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>` : ""}
+    ${canTouch(m, null) && !noCreate(m) ? `<button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>` : ""}
   </div>`;
 }
 function renderFilters(m) {
@@ -1032,8 +1051,8 @@ function renderListBody(m) {
   const th = M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent", "score"].includes(f.t); const on = st.sort[0] === k; return `<th class="${n ? "num" : ""}" data-act="sort" data-m="${m}" data-k="${k}">${esc(colLabel(m, k))} ${on ? (st.sort[1] > 0 ? "▲" : "▼") : ""}</th>`; }).join("");
   const body = pageRows.map(r => `<tr class="${st.sel.has(r.id) ? "sel" : ""}" data-row="${m}:${r.id}"><td class="cb"><input type="checkbox" data-change="selRow" data-m="${m}" data-id="${r.id}" ${st.sel.has(r.id) ? "checked" : ""} aria-label="Select"></td>${M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent"].includes(f.t); return `<td class="${n ? "num" : ""}">${k === M.cols[0] ? `<div class="nameCell">${cellVal(m, r, k)}${rowActs(m, r)}</div>` : cellVal(m, r, k)}</td>`; }).join("")}</tr>`).join("");
   const mass = st.sel.size ? `<div class="massbar">${st.sel.size} selected <span style="flex:1"></span>
-      <button class="btn sm" data-act="massUpdate" data-m="${m}">${ic("edit")}Mass update</button>
-      <button class="btn sm" data-act="massOwner" data-m="${m}">Change owner</button>
+      ${m === "invalidleads" ? (canAssignInvalid() ? `<button class="btn sm pri" data-act="assignInvalid">${ic("contacts")}Assign to user</button>` : "") : `<button class="btn sm" data-act="massUpdate" data-m="${m}">${ic("edit")}Mass update</button>
+      <button class="btn sm" data-act="massOwner" data-m="${m}">Change owner</button>`}
       <button class="btn sm" data-act="exportCsv" data-m="${m}" data-sel="1">${ic("download")}Export to Excel</button>
       ${isAdmin() ? `<button class="btn sm danger" data-act="massDelete" data-m="${m}">${ic("trash")}Delete</button>` : ""}
       <button class="btn sm ghost" data-act="clearSel" data-m="${m}">Clear</button></div>` : "";
@@ -1045,7 +1064,7 @@ function renderListBody(m) {
     <div class="pager">${st.page * PER + 1}–${Math.min(rows.length, (st.page + 1) * PER)} of ${rows.length}
       <button class="iconBtn" data-act="page" data-m="${m}" data-d="-1" ${st.page ? "" : "disabled"} aria-label="Previous page">${ic("left")}</button>
       <button class="iconBtn" data-act="page" data-m="${m}" data-d="1" ${st.page < pages - 1 ? "" : "disabled"} aria-label="Next page">${ic("right")}</button></div>`
-      : `<div class="empty"><b>No ${esc(M.label.toLowerCase())} found</b>${vis(m).length ? "Try another view, search or filter." : `Create your first ${esc(M.one.toLowerCase())} or import them in bulk from Excel.`}<div style="margin-top:14px;display:flex;gap:8px;justify-content:center"><button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>${S.data[m].length || DOC_MODS.includes(m) || !isManagerUp() ? "" : `<button class="btn" data-act="importCsv" data-m="${m}">${ic("upload")}Import from Excel</button>`}</div></div>`}
+      : `<div class="empty"><b>No ${esc(M.label.toLowerCase())} found</b>${vis(m).length ? "Try another view, search or filter." : `Create your first ${esc(M.one.toLowerCase())} or import them in bulk from Excel.`}<div style="margin-top:14px;display:flex;gap:8px;justify-content:center"><button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>${S.data[m].length || DOC_MODS.includes(m) || noCreate(m) || !isManagerUp() ? "" : `<button class="btn" data-act="importCsv" data-m="${m}">${ic("upload")}Import from Excel</button>`}</div></div>`}
   </div></div>`;
 }
 
@@ -1126,6 +1145,7 @@ function renderDetail(m, r) {
   const REL_LABEL = { activities: "Activities", notes: "Notes", attachments: "Attachments", payments: "Payments" };
   const relNav = [...M.related.map(c => [c, REL_LABEL[c] || MODULES[c].label, relRows(c, m, r.id).length])];
   let acts = `<button class="btn" data-act="edit" data-m="${m}" data-id="${r.id}">${ic("edit")}Edit</button>`;
+  if (m === "invalidleads" && canAssignInvalid()) acts = `<button class="btn pri" data-act="assignInvalid" data-id="${r.id}">${ic("contacts")}${r.owner ? "Reassign" : "Assign to user"}</button>` + acts;
   if (DOC_MODS.includes(m)) acts = `<button class="btn" data-act="docPreview" data-m="${m}" data-id="${r.id}">${ic("eye")}Preview & PDF</button>` + acts;
   if (m === "quotes") acts = `<button class="btn" data-act="quoteToInvoice" data-id="${r.id}">${ic("convert")}Convert to Invoice</button>` + acts;
   if (m === "proformas" && !["Converted", "Cancelled"].includes(r.status)) acts = `<button class="btn" data-act="proformaToInvoice" data-id="${r.id}">${ic("convert")}Convert to Invoice</button>` + acts;
@@ -1166,7 +1186,7 @@ function renderDetail(m, r) {
     <div>${tab === "overview" ? overview : timeline}</div></div>`;
 }
 function fieldView(m, r, f) {
-  const editable = !f.ro && f.t !== "auto" && !S.readOnly;
+  const editable = !f.ro && f.t !== "auto" && !S.readOnly && canTouch(m, r);
   let v;
   if (f.t === "textarea") v = r[f.k] ? esc(r[f.k]) : `<span class="muted">—</span>`;
   else v = showVal(m, r, f.k);
@@ -1659,6 +1679,29 @@ async function offerDownload(filename, text, mime) {
     <div class="mf"><button class="btn pri" id="dlCopy">${ic("copy")}Copy</button></div>`);
   $("#dlCopy").onclick = () => navigator.clipboard.writeText(text).then(() => toast("Copied"), () => { $("#dlText").select(); toast("Press Ctrl/Cmd+C to copy", true); });
 }
+// ---------- Invalid Leads: assign to a user (Managers and Admins; the database enforces it and
+// records who assigned and when, see migration 0014)
+function assignInvalid(ids) {
+  if (!guard() || !needRole(canAssignInvalid, "Only Marketing and Admins can assign invalid leads.")) return;
+  const recs = ids.map(id => byId("invalidleads", id)).filter(Boolean); if (!recs.length) return;
+  const users = (S.settings.users || []).filter(u => roleOf(u) === "Sales Rep"); // active Sales Reps only
+  const load = u => S.data.invalidleads.filter(r => r.owner === u).length;
+  const cur = recs.length === 1 ? recs[0].owner || "" : "";
+  openModal(`<div class="mh"><h2>Assign ${recs.length === 1 ? `“${esc(MODULES.invalidleads.title(recs[0]))}”` : `${recs.length} invalid leads`}</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
+    <div class="mb"><div class="fi"><label for="aiUser">Assign to</label><select id="aiUser">
+      <option value="">Choose a user…</option>
+      ${users.map(u => `<option value="${esc(u)}" ${u === cur ? "selected" : ""}>${esc(u)} · ${esc((S.settings.roles || {})[u] || "")} · ${load(u)} assigned</option>`).join("")}
+      ${recs.some(r => r.owner) ? `<option value="__none">— Unassign —</option>` : ""}
+    </select></div><p class="hint">Only active Sales Reps are listed. The assigned user sees the lead under Invalid Leads; the database records who assigned it and when.</p></div>
+    <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="aiGo">Assign</button></div>`, "sm");
+  $("#aiGo").onclick = () => {
+    const v = $("#aiUser").value; if (!v) { toast("Choose a user", true); return; }
+    const owner = v === "__none" ? "" : v;
+    recs.forEach(r => { if ((r.owner || "") !== owner) saveRecord("invalidleads", { ...clone(r), owner }, false); });
+    const st = lvState("invalidleads"); st.sel.clear();
+    closeModal(); toast(owner ? `Assigned ${recs.length} to ${owner}` : `Unassigned ${recs.length}`); scheduleRender();
+  };
+}
 function massUpdate(m, ownerOnly) {
   if (!guard()) return;
   const st = lvState(m); const M = MODULES[m];
@@ -1717,8 +1760,8 @@ const ACT = {
   massOwner: el => massUpdate(el.dataset.m, true),
   exportCsv: el => { const m = el.dataset.m; const st = lvState(m); const rows = el.dataset.sel ? S.data[m].filter(r => st.sel.has(r.id)) : listRows(m); exportRows(m, rows, "xlsx"); },
   importCsv: el => importCsv(el.dataset.m),
-  moduleMenu: el => { const m = el.dataset.m; showMenu(el, [...(DOC_MODS.includes(m) || !isManagerUp() ? [] : [{ label: `Bulk import ${MODULES[m].label} (Excel / CSV)`, icon: "upload", fn: () => bulkImport(m) }]), { label: "Export this view to Excel", icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") }, "-", { label: "Select all in view", icon: "check", fn: () => { const st = lvState(m); listRows(m).forEach(r => st.sel.add(r.id)); if (m === "deals") S.dealMode = "list"; scheduleRender(); } }]); },
-  createMenu: el => showMenu(el, [...MOD_KEYS.map(m => ({ label: MODULES[m].one, icon: MODULES[m].icon, fn: () => openForm(m) }))]),
+  moduleMenu: el => { const m = el.dataset.m; showMenu(el, [...(DOC_MODS.includes(m) || noCreate(m) || !isManagerUp() ? [] : [{ label: `Bulk import ${MODULES[m].label} (Excel / CSV)`, icon: "upload", fn: () => bulkImport(m) }]), { label: "Export this view to Excel", icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") }, "-", { label: "Select all in view", icon: "check", fn: () => { const st = lvState(m); listRows(m).forEach(r => st.sel.add(r.id)); if (m === "deals") S.dealMode = "list"; scheduleRender(); } }]); },
+  createMenu: el => showMenu(el, [...MOD_KEYS.filter(m => !noCreate(m)).map(m => ({ label: MODULES[m].one, icon: MODULES[m].icon, fn: () => openForm(m) }))]),
   recMenu: el => { const m = el.dataset.m, id = el.dataset.id; const r = byId(m, id); showMenu(el, [{ label: "Clone", icon: "copy", fn: () => { const c = clone(r); delete c.id; delete c.number; delete c.timeline; if (c.name) c.name += " (copy)"; else if (c.subject) c.subject += " (copy)"; openForm(m, null, c); } }, { label: "Edit", icon: "edit", fn: () => openForm(m, r) }, ...(isAdmin() ? ["-", { label: "Delete", icon: "trash", fn: () => { if (!guard()) return; confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” and its notes will be permanently removed.`, () => { deleteRecord(m, id); S.detail = null; toast(`${MODULES[m].one} deleted`); scheduleRender(); }); } }] : [])]); },
   dtab: el => { S.detail.tab = el.dataset.v; scheduleRender(); },
   jump: el => { if (S.detail.tab !== "overview") { S.detail.tab = "overview"; render(); } $("#" + el.dataset.v)?.scrollIntoView({ behavior: "smooth", block: "start" }); },
@@ -3936,7 +3979,7 @@ function setUsers() {
       <select data-change="setRole" data-u="${esc(u)}" ${isAdmin() ? "" : "disabled"} aria-label="Role">${ROLES.map(r => `<option ${r === roleOf(u) ? "selected" : ""}>${r}</option>`).join("")}</select>
       <span class="muted" style="font-size:12px;width:80px;text-align:right">${MOD_KEYS.reduce((s, m) => s + S.data[m].filter(r => r.owner === u).length, 0)} records</span>
       ${isAdmin() && window.HEX_RESETPW && u !== S.me ? `<button class="iconBtn" data-act="resetPw" data-v="${esc(u)}" aria-label="Reset password" title="Reset password">${ic("lock")}</button>` : ""}${isAdmin() && (st.users || []).length > 1 ? `<button class="iconBtn" data-act="delUser" data-v="${esc(u)}" aria-label="Remove user">${ic("trash")}</button>` : ""}</div>`).join("")}
-    ${isAdmin() && window.HEX_INVITE ? `<div class="noteBox" style="margin-top:10px;flex-wrap:wrap"><input id="newUser" class="q" style="flex:1;min-width:160px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Full name"><input id="newEmail" type="email" class="q" style="flex:1;min-width:180px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Work email"><select id="newRole" style="border:1px solid var(--line);border-radius:7px">${ROLES.map(r => `<option ${r === "Sales Rep" ? "selected" : ""}>${r}</option>`).join("")}</select><div class="newProfile">${langPicker("newLangs")}${statePicker("newStates")}<button class="btn pri" data-act="inviteUser">${ic("send")}Invite</button></div></div><p class="hint">Languages and the states they cover are needed for a Sales Rep. You get a temporary password to give them; they choose their own when they first sign in.</p>` : ""}
+    ${isAdmin() && window.HEX_INVITE ? `<div class="noteBox" style="margin-top:10px;flex-wrap:wrap"><input id="newUser" class="q" style="flex:1;min-width:160px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Full name"><input id="newEmail" type="email" class="q" style="flex:1;min-width:180px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Work email"><select id="newRole" style="border:1px solid var(--line);border-radius:7px">${ROLES.map(r => `<option ${r === "Sales Rep" ? "selected" : ""}>${r}</option>`).join("")}</select><div class="newProfile">${langPicker("newLangs")}${statePicker("newStates")}<button class="btn pri" data-act="inviteUser">${ic("send")}Invite</button></div></div><p class="hint">Languages and the states they cover are needed for every new user. You get a temporary password to give them; they choose their own when they first sign in.</p>` : ""}
     ${isAdmin() && !window.HEX_INVITE ? `<div class="noteBox" style="margin-top:10px"><input id="newUser" class="q" style="flex:1;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Full name of a teammate"><select id="newRole" style="border:1px solid var(--line);border-radius:7px">${ROLES.map(r => `<option ${r === "Sales Rep" ? "selected" : ""}>${r}</option>`).join("")}</select><button class="btn" data-act="addUser">${ic("plus")}Add</button></div>` : ""}</div></div>
     <div class="card"><div class="cardH"><h3>What each role can do</h3></div><div class="cardB">
       <table class="items"><thead><tr><th></th><th>Admin</th><th>Manager</th><th>Sales Rep</th></tr></thead><tbody>
@@ -4119,10 +4162,24 @@ Object.assign(ACT, {
   fcMode: el => { S.fcMode = el.dataset.v; S.fcKey = null; scheduleRender(); },
   setTargets: () => targetsForm(),
 });
+ACT.assignInvalid = el => assignInvalid(el.dataset.id ? [el.dataset.id] : [...lvState("invalidleads").sel]);
+// header button: the ticked leads, or else every unassigned lead in the current view and filters
+ACT.bulkAssignInvalid = () => {
+  const st = lvState("invalidleads");
+  const ids = st.sel.size ? [...st.sel] : listRows("invalidleads").filter(r => r.status !== "Assigned").map(r => r.id);
+  if (!ids.length) { toast("No unassigned invalid leads in this view", true); return; }
+  assignInvalid(ids);
+};
 // sales reps can't delete others' records
 const _recMenu = ACT.recMenu;
 ACT.recMenu = el => {
   const m = el.dataset.m, r = byId(m, el.dataset.id);
+  if (noCreate(m) && r) { // no Clone: these records come only from the import
+    showMenu(el, [...(canTouch(m, r) ? [{ label: "Edit", icon: "edit", fn: () => openForm(m, r) }] : []),
+      ...(m === "invalidleads" && canAssignInvalid() ? [{ label: r.owner ? "Reassign" : "Assign to user", icon: "contacts", fn: () => assignInvalid([r.id]) }] : []),
+      ...(isAdmin() ? ["-", { label: "Delete", icon: "trash", fn: () => confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” will be permanently removed.`, () => { deleteRecord(m, r.id); S.detail = null; scheduleRender(); }) }] : [])]);
+    return;
+  }
   if (m === "invoices" && r) {
     const items = [{ label: "Mark as paid", icon: "check", fn: () => ACT.markPaid({ dataset: { id: r.id } }) }, { label: "Cancel invoice", icon: "x", fn: () => confirmBox("Cancel invoice?", "The invoice stays on record with status Cancelled.", () => saveRecord("invoices", { ...clone(r), status: "Cancelled" }, false), "Cancel invoice") }];
     showMenu(el, [...items, "-", { label: "More…", icon: "more", fn: () => setTimeout(() => _recMenu(el), 0) }]); return;
@@ -4159,7 +4216,7 @@ Object.assign(ACT, {
     const name = $("#newUser").value.trim(), email = $("#newEmail").value.trim(), role = $("#newRole").value;
     const profile = { languages: comboVals("newLangs"), states: comboVals("newStates") };
     if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast("Enter a full name and a valid email", true); return; }
-    if (role === "Sales Rep" && (!profile.languages.length || !profile.states.length)) { toast("Pick the languages they speak and the states they cover", true); return; }
+    if (!profile.languages.length || !profile.states.length) { toast("Pick the languages they speak and the states they cover", true); return; }
     if ((S.settings.users || []).includes(name)) { toast("Someone with that name already exists", true); return; }
     el.disabled = true;
     try { await window.HEX_INVITE(email, name, role, profile); S.settings.users = [...(S.settings.users || []), name]; S.settings.roles = { ...(S.settings.roles || {}), [name]: role }; Store.saveSettings(); toast(`${name} can now sign in`); }
@@ -4966,6 +5023,7 @@ function cellIn(m, f, cell, ctx) {
 function importCsv(m) { bulkImport(m); }
 function bulkImport(m) {
   if (!isManagerUp()) { toast("Only Managers and Admins can import.", true); return; }
+  if (noCreate(m)) { toast(`${MODULES[m].label} come only from the Google Sheet import`, true); return; }
   if (!guard()) return;
   const M = MODULES[m];
   if (DOC_MODS.includes(m)) { toast(`${M.label} have line items, so they can't be bulk imported — create them from the ${M.one} form`, true); return; }
@@ -5135,14 +5193,14 @@ async function bulkRun(ready) {
 function bulkMenu(el, m) {
   const st = lvState(m); const sel = st.sel.size;
   showMenu(el, [
-    ...(DOC_MODS.includes(m) || !isManagerUp() ? [] : [{ label: "Bulk import from Excel / CSV…", icon: "upload", fn: () => bulkImport(m) }, { label: "Download blank template (Excel)", icon: "download", fn: () => downloadTemplate(m, "xlsx") }, { label: "Download blank template (CSV)", icon: "download", fn: () => downloadTemplate(m, "csv") }, "-"]),
+    ...(DOC_MODS.includes(m) || noCreate(m) || !isManagerUp() ? [] : [{ label: "Bulk import from Excel / CSV…", icon: "upload", fn: () => bulkImport(m) }, { label: "Download blank template (Excel)", icon: "download", fn: () => downloadTemplate(m, "xlsx") }, { label: "Download blank template (CSV)", icon: "download", fn: () => downloadTemplate(m, "csv") }, "-"]),
     { label: `Export this view to Excel (${listRows(m).length})`, icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") },
     { label: "Export this view to CSV", icon: "download", fn: () => exportRows(m, listRows(m), "csv") },
     ...(sel ? [{ label: `Export ${sel} selected to Excel`, icon: "download", fn: () => exportRows(m, S.data[m].filter(r => st.sel.has(r.id)), "xlsx") }] : []),
   ]);
 }
 function bulkCard() {
-  const opts = MOD_KEYS.map(k => `<option value="${k}" ${k === (S.bulkMod || "leads") ? "selected" : ""}>${esc(MODULES[k].label)}</option>`).join("");
+  const opts = MOD_KEYS.filter(k => !noCreate(k)).map(k => `<option value="${k}" ${k === (S.bulkMod || "leads") ? "selected" : ""}>${esc(MODULES[k].label)}</option>`).join("");
   return `<div class="card" style="margin-top:14px"><div class="cardH"><h3>${ic("upload")} Bulk import & export</h3></div><div class="cardB">
     <p class="hint" style="margin-top:0">Add or update hundreds of records at once. Download a template, fill it in Excel or Google Sheets, and upload it — every row is checked before anything is saved.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select id="bkMod" style="width:auto">${opts}</select>

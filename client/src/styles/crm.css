@@ -501,3 +501,8 @@ table.calc select,table.calc input{width:100%}
 .bkProg{padding:30px 10px;display:grid;gap:10px}.bkBar{height:12px;background:#eee3eb;border-radius:8px;overflow:hidden}.bkBar span{display:block;height:100%;background:linear-gradient(90deg,var(--mag),var(--pri));transition:width .2s}
 .bkDone{text-align:center;padding:10px 0}.bkDone h3{margin:8px 0 14px}.bkTick{width:52px;height:52px;border-radius:50%;background:#1f9d61;color:#fff;display:grid;place-items:center;margin:0 auto}.bkTick svg{width:28px;height:28px}
 @media (max-width:760px){.bkSteps{grid-template-columns:1fr}}
+
+/* Marketing users only work on the Leads page: no global Create */
+.role-marketing [data-act="createMenu"] { display: none !important; }
+.ph .leadTabs { margin-right: 8px; }
+.ph .leadTabs .cnt { margin-left: 6px; font-size: 11px; opacity: .75; }

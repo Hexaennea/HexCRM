@@ -95,7 +95,7 @@ export default [
     id: "SEC-08", module: "Team", title: "Removing a teammate locks them out",
     steps: ["Admin adds an extra person", "Admin removes them", "They try to sign in"], expected: "Removed person can't sign in; Admin can't remove themself",
     async run(t) {
-      const add = await api(t.clients.admin, "members", { name: "QA Extra", email: "hexigo.qa.extra@example.com", role: "Sales Rep" });
+      const add = await api(t.clients.admin, "members", { name: "QA Extra", email: "hexigo.qa.extra@example.com", role: "Sales Rep", languages: ["English", "Tamil"], states: ["Tamil Nadu"] });
       t.check(add.status === 200, "extra person added");
       t.check((await api(t.clients.admin, "members/remove", { name: "QA Extra" })).status === 204, "removed");
       const { error } = await anon().auth.signInWithPassword({ email: "hexigo.qa.extra@example.com", password: add.body?.password ?? "" });

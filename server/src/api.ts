@@ -21,8 +21,8 @@ import { rateLimit } from "./security.js";
  *   POST /api/import/leads      Google Sheet sync, needs SHEET_IMPORT_KEY (see sheetImport.ts)
  */
 
-export type Role = "Admin" | "Manager" | "Sales Rep";
-const ROLES: Role[] = ["Admin", "Manager", "Sales Rep"];
+export type Role = "Admin" | "Manager" | "Sales Rep" | "Marketing";
+const ROLES: Role[] = ["Admin", "Manager", "Sales Rep", "Marketing"];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 8;
 const BANNED = "876000h"; // ~100 years: how Supabase blocks a sign-in
@@ -186,6 +186,7 @@ export function apiRouter(): Router {
     const profile = profileOf(req.body);
     if (!name) throw new Fail(400, "bad_name", "Enter a full name.");
     if (!EMAIL_RE.test(email)) throw new Fail(400, "bad_email", "Enter a valid email address.");
+    if (!profile.languages?.length || !profile.states?.length) throw new Fail(400, "bad_profile", "Pick the languages they speak and the states they cover.");
     const all = await members();
     const sameName = all.find(m => m.name === name), sameEmail = all.find(m => m.email === email);
     if (sameName?.active) throw new Fail(409, "exists", "Someone with that name is already on the team.");
