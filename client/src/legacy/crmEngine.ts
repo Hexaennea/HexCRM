@@ -3478,6 +3478,8 @@ function openEmail(m, id, opt = {}) {
     if (!to.length) { toast("Add who the email is going to", true); $("#emTo").focus(); return; }
     if (bad) { toast(`“${bad}” isn't a valid email address`, true); return; }
     if (!$("#emSub").value.trim()) { toast("Add a subject", true); $("#emSub").focus(); return; }
+    // the CRM's own server sends it over SMTP (server/src/email.ts) when it is set up there
+    if (!draft && window.HEX_EMAIL) return sendViaServer(to, cc);
     const mcp = await getMcp();
     if (!mcp) { status(S.mode === "demo" ? "Preview mode can't send email. In the live CRM this sends through your connected Gmail. Use “Open in mail app” for now." : gmailErrText({ code: "not_granted" }), true); return; }
     const btn = draft ? $("#emDraft") : $("#emSend"); btn.disabled = true; const label = btn.innerHTML; btn.innerHTML = draft ? "Saving…" : "Sending…";
@@ -3502,6 +3504,42 @@ function openEmail(m, id, opt = {}) {
       console.warn("gmail", e);
       status(e && e.code === "too_big" ? "Those attachments are too large to send from here (about 650 KB in total). Untick some files, or send them from Gmail directly." : esc(gmailErrText(e)), true);
       btn.disabled = false; btn.innerHTML = label;
+    }
+  };
+  // Sends exactly what is in the dialog (To, Cc, Subject, Message, ticked files) through the server.
+  // Success is shown only once the mail server has accepted the email.
+  let sending = false;
+  const sendViaServer = async (to, cc) => {
+    if (sending) return;
+    if (!$("#emBody").value.trim()) { toast("Write a message", true); $("#emBody").focus(); return; }
+    const btn = $("#emSend"), label = btn.innerHTML;
+    sending = true; btn.disabled = true; btn.innerHTML = "Sending…"; $("#emStatus").innerHTML = "";
+    const subject = $("#emSub").value, message = $("#emBody").value;
+    const done = () => { sending = false; btn.disabled = false; btn.innerHTML = label; };
+    if (!(await window.HEX_EMAIL.enabled())) {
+      status("Sending email isn't set up on the server yet — an Admin needs to add the SMTP settings. Use “Open in mail app” for now.", true);
+      done(); return;
+    }
+    const attachments = [];
+    try {
+      if ($("#emPdf")?.checked) { const bytes = await buildDocPdf(m, byId(m, id)); attachments.push({ content: bytesToB64(bytes), filename: docFileName(m, r), contentType: "application/pdf" }); }
+      let total = attachments.reduce((t, a) => t + a.content.length, 0);
+      for (const cb of $$(".emAtt:checked")) {
+        const a = byId("attachments", cb.value); if (!a) continue;
+        const blob = await (await fetch(await attUrl(a))).blob();
+        const b64 = await blobToB64(blob); total += b64.length;
+        if (total > 4_000_000) throw { code: "too_big", message: "Those attachments are too large to send from here (about 3 MB in total). Untick some files." };
+        attachments.push({ content: b64, filename: a.name, contentType: a.type || blob.type || "application/octet-stream" });
+      }
+      const res = await window.HEX_EMAIL.send({ recipientEmail: to, cc, subject, message, attachments, relatedModule: m, relatedRecordId: id });
+      logMessage(m, id, `✉ Email sent to ${res.accepted.join(", ")}${cc.length ? " (cc " + cc.join(", ") + ")" : ""}${res.rejected.length ? "\nNot accepted by the mail server: " + res.rejected.join(", ") : ""}\nSubject: ${subject}${attachments.length ? "\nAttachments: " + attachments.map(a => a.filename).join(", ") : ""}\n\n${message}`);
+      if ($("#emMark")?.checked) markDocSent(m, byId(m, id));
+      closeModal();
+      if (res.rejected.length) toast(`Email sent, but the mail server refused: ${res.rejected.join(", ")}`, true); else toast("Email sent ✓");
+    } catch (e) {
+      const why = (e && e.message) || "The email couldn't be sent.";
+      if (!(e && e.code === "too_big")) logMessage(m, id, `✉ Email NOT sent to ${to.join(", ")}${cc.length ? " (cc " + cc.join(", ") + ")" : ""}\nSubject: ${subject}\nReason: ${why}`);
+      status(esc(why), true); done();
     }
   };
   $("#emSend").onclick = () => go(false); $("#emDraft") && ($("#emDraft").onclick = () => go(true));

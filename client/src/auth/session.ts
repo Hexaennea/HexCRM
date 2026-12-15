@@ -35,6 +35,13 @@ export interface AuthState {
   notice?: string;         // why someone was signed out
 }
 
+/** What the Send Email dialog hands the server. */
+export interface EmailToSend {
+  recipientEmail: string[]; cc?: string[]; subject: string; message: string;
+  attachments?: { filename: string; content: string; contentType?: string }[];
+  relatedModule?: string; relatedRecordId?: string;
+}
+
 /** A teammate's spoken languages and the states they cover (stored on public.members). */
 export interface MemberProfile { languages?: string[]; states?: string[] }
 
@@ -49,6 +56,11 @@ declare global {
     HEX_CHANGEPW?: () => void;
     HEX_RESETPW?: (name: string) => void;
     HEX_SIGN?: (assetId: string) => Promise<string>;
+    /** Email over the server's SMTP account (server/src/email.ts) */
+    HEX_EMAIL?: {
+      enabled: () => Promise<boolean>;
+      send: (mail: EmailToSend) => Promise<{ messageId: string; accepted: string[]; rejected: string[] }>;
+    };
   }
 }
 
@@ -233,6 +245,12 @@ export function installAccountHooks(sb: SupabaseClient, user: AuthUser) {
     location.reload();
   };
   window.HEX_CHANGEPW = changePasswordDialog;
+  // email: ask the server once whether SMTP is set up; sending always goes through the server
+  let emailOn: Promise<boolean> | null = null;
+  window.HEX_EMAIL = {
+    enabled: () => (emailOn ??= api<{ enabled: boolean }>("email/status").then(r => !!r.enabled).catch(() => { emailOn = null; return false; })),
+    send: mail => api("email/send", mail),
+  };
 
   if (user.role === "Admin") {
     // the engine updates its team list after each of these resolves

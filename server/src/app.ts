@@ -5,6 +5,7 @@ import { apiRouter } from "./api.js";
 import { securityHeaders } from "./security.js";
 import { webFormRouter } from "./webform.js";
 import { sheetImportRouter } from "./sheetImport.js";
+import { emailRouter } from "./email.js";
 import { config } from "./supabase.js";
 
 /**
@@ -19,6 +20,7 @@ app.use(securityHeaders(() => config.url));
 // public: your website posts form submissions here (own CORS + body limit, so before the JSON parser)
 app.use("/api/web-form", webFormRouter());
 app.use("/api/import", sheetImportRouter()); // Google Sheet sync (own key + body limit)
+app.use("/api/email", emailRouter()); // sending email over SMTP (own body limit for attachments)
 app.use(express.json({ limit: "100kb" }));
 app.use("/api", apiRouter());
 
