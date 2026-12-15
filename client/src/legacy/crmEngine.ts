@@ -150,11 +150,18 @@ function stageColor(st, pid) {
 }
 const isOpenDeal = d => !String(d.stage || "").startsWith("Closed");
 
+// lead status picklist; "Closed Lost" asks for a reason (lostReason)
+const LEAD_STATUSES = ["Not Contacted", "Prospecting", "Engaged", "Qualified", "Negotiation/Proposal Sent", "Closed Won", "Closed Lost", "Junk"];
+// statuses that end the follow-up cycle (older names kept so earlier records still count)
+const LEAD_DONE = ["Closed Won", "Closed Lost", "Junk", "Converted", "Junk Lead", "Lost Lead", "Not Qualified"];
+const needsLostReason = (m, r) => m === "leads" && r && r.leadStatus === "Closed Lost" && !String(r.lostReason || "").trim();
+
 // pill colours for common picklist values
 const PILL = {
   // lead status
   "Not Contacted": "", "Attempted to Contact": "amber", "Contact in Future": "violet", "Contacted": "blue", "Pre-Qualified": "green",
   "Not Qualified": "red", "Junk Lead": "red", "Lost Lead": "red",
+  Prospecting: "amber", Engaged: "blue", Qualified: "green", "Negotiation/Proposal Sent": "violet", Junk: "red",
   Hot: "red", Warm: "amber", Cold: "blue",
   // task
   "Not Started": "", "In Progress": "blue", Completed: "green", Deferred: "violet", "Waiting for input": "amber",
@@ -201,7 +208,8 @@ const MODULES = {
       F("email", "Email", "email"), F("website", "Website", "url"),
       F("productId", "Product Interested", "lookup", { lk: "products" }),
       F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("adName", "Ad Name"), F("leadCreatedAt", "Lead Created Time", "datetime"),
-      F("leadStatus", "Lead Status", "select", { o: ["Not Contacted", "Attempted to Contact", "Contact in Future", "Contacted", "Pre-Qualified", "Not Qualified", "Junk Lead", "Lost Lead"], def: "Not Contacted" }),
+      F("leadStatus", "Lead Status", "select", { o: LEAD_STATUSES, def: "Not Contacted" }),
+      F("lostReason", "Lost Reason", "textarea", { w: 1, showIf: r => r.leadStatus === "Closed Lost", reqIf: r => r.leadStatus === "Closed Lost" }),
       F("nfd", "Next Follow-up (NFD)", "datetime"), F("callAttempts", "Call Attempts", "counter"),
       F("trucks", "No. of Trucks", "number"), F("devices", "Devices Needed", "number"),
       F("rating", "Rating", "select", { o: ["Hot", "Warm", "Cold"] }), F("annualRevenue", "Annual Revenue", "currency"),
@@ -209,20 +217,20 @@ const MODULES = {
       ...ADDR("Address Information"),
       F("description", "Description", "textarea", { sec: "Description Information", w: 1 }),
     ],
-    cols: ["_title", "company", "phone", "state", "productId", "leadStatus", "nfd", "callAttempts", "owner"],
-    filters: ["leadStatus", "productId", "leadSource", "state", "rating", "owner"],
+    cols: ["_title", "company", "phone", "state", "adName", "leadStatus", "nfd", "callAttempts", "owner"],
+    filters: ["leadStatus", "adName", "leadSource", "state", "rating", "owner"],
     views: [
       ["all", "All Leads", () => true],
       ["mine", "My Leads", r => r.owner === S.me],
-      ["open", "Open Leads", r => !["Junk Lead", "Lost Lead", "Not Qualified"].includes(r.leadStatus)],
+      ["open", "Open Leads", r => !LEAD_DONE.includes(r.leadStatus)],
       ["fuToday", "Follow-ups Due Today", r => String(r.nfd || "").slice(0, 10) === todayStr()],
-      ["fuOver", "Overdue Follow-ups", r => r.nfd && String(r.nfd).slice(0, 10) < todayStr() && !["Junk Lead", "Lost Lead", "Not Qualified"].includes(r.leadStatus)],
+      ["fuOver", "Overdue Follow-ups", r => r.nfd && String(r.nfd).slice(0, 10) < todayStr() && !LEAD_DONE.includes(r.leadStatus)],
       ["fuNext", "Upcoming Follow-ups", r => String(r.nfd || "").slice(0, 10) > todayStr()],
       ["hot", "Hot Leads", r => r.rating === "Hot"],
       ["top", "Top Scored (50+)", r => scoreOf("leads", r) >= 50],
       ["week", "Created This Week", r => dayDiff(todayStr(), String(r.createdAt).slice(0, 10)) <= 7],
       ["nc", "Not Contacted", r => r.leadStatus === "Not Contacted"],
-      ["junk", "Junk & Lost Leads", r => ["Junk Lead", "Lost Lead"].includes(r.leadStatus)],
+      ["junk", "Junk & Lost Leads", r => ["Junk", "Closed Lost", "Junk Lead", "Lost Lead"].includes(r.leadStatus)],
     ],
     related: ["activities", "attachments", "notes"],
   },
@@ -999,28 +1007,31 @@ function lvState(m) {
   if (!S.lv[m]) S.lv[m] = { view: MODULES[m].views[0][0], q: "", sort: MODULES[m].sort || ["updatedAt", -1], page: 0, sel: new Set(), flt: {} };
   return S.lv[m];
 }
-function listRows(m, ignoreView) {
+function listRows(m, ignoreView, noSort) {
   const st = lvState(m); const M = MODULES[m];
   const viewFn = (M.views.find(v => v[0] === st.view) || M.views[0])[2];
   const q = st.q.trim().toLowerCase();
+  const qKeys = q ? M.fields.filter(f => ["text", "email", "phone", "lookup", "select", "auto"].includes(f.t)).map(f => f.k) : [];
+  const flt = Object.entries(st.flt).filter(([, set]) => set.size);
   let rows = vis(m).filter(r => {
     if (!ignoreView && !viewFn(r)) return false;
-    for (const [k, set] of Object.entries(st.flt)) if (set.size && !set.has(String(r[k] ?? ""))) return false;
+    for (const [k, set] of flt) if (!set.has(String(r[k] ?? ""))) return false;
     if (q) {
-      const hay = [M.title(r), ...M.fields.filter(f => ["text", "email", "phone", "lookup", "select", "auto"].includes(f.t)).map(f => plainVal(m, r, f.k))].join(" ").toLowerCase();
+      const hay = [M.title(r), ...qKeys.map(k => plainVal(m, r, k))].join(" ").toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
+  if (noSort) return rows;
+  // sort keys are worked out once per row (not per comparison): thousands of leads stay fast
   const [sk, sd] = st.sort;
-  rows.sort((a, b) => {
-    let x = plainVal(m, a, sk), y = plainVal(m, b, sk);
-    const f = fieldOf(m, sk);
-    if (f && ["number", "currency", "percent", "score"].includes(f.t)) { x = Number(x) || 0; y = Number(y) || 0; return (x - y) * sd; }
-    return String(x ?? "").localeCompare(String(y ?? ""), undefined, { numeric: true }) * sd;
-  });
-  return rows;
+  const f = fieldOf(m, sk);
+  const num = f && ["number", "currency", "percent", "score"].includes(f.t);
+  const keyed = rows.map(r => { const v = plainVal(m, r, sk); return [num ? Number(v) || 0 : String(v ?? ""), r]; });
+  keyed.sort(num ? (a, b) => (a[0] - b[0]) * sd : (a, b) => SORT_COLLATOR.compare(a[0], b[0]) * sd);
+  return keyed.map(x => x[1]);
 }
+const SORT_COLLATOR = new Intl.Collator(undefined, { numeric: true });
 const colLabel = (m, k) => k === "_title" ? (MODULES[m].fields[0].k === "firstName" ? `${MODULES[m].one} Name` : MODULES[m].fields[0].l) : (fieldOf(m, k)?.l || k);
 
 function renderModule(m) {
@@ -1058,7 +1069,7 @@ function renderFilters(m) {
   const any = Object.values(st.flt).some(s => s.size);
   return `<div class="card filters"><h4>Filter ${esc(M.label)} by</h4>${groups}${any ? `<button class="btn sm" style="margin-top:8px" data-act="clearFlt" data-m="${m}">Clear filters</button>` : ""}</div>`;
 }
-function listRowsNoFilter(m) { const st = lvState(m); const save = st.flt; st.flt = {}; const q = st.q; st.q = ""; const r = listRows(m); st.flt = save; st.q = q; return r; }
+function listRowsNoFilter(m) { const st = lvState(m); const save = st.flt; st.flt = {}; const q = st.q; st.q = ""; const r = listRows(m, false, true); st.flt = save; st.q = q; return r; }
 
 function renderListBody(m) {
   const M = MODULES[m], st = lvState(m);
@@ -1205,6 +1216,7 @@ function renderDetail(m, r) {
     <div>${tab === "overview" ? overview : timeline}</div></div>`;
 }
 function fieldView(m, r, f) {
+  if (f.showIf && !f.showIf(r)) return "";
   const editable = !f.ro && f.t !== "auto" && !S.readOnly && canTouch(m, r);
   let v;
   if (f.t === "textarea") v = r[f.k] ? esc(r[f.k]) : `<span class="muted">—</span>`;
@@ -1282,7 +1294,7 @@ function openForm(m, rec, prefill = {}) {
     if (f.t === "related") {
       return `<div class="fi w"><label>Related To</label><div class="rel2"><select id="relM">${ACT_MODS.map(x => `<option value="${x}" ${x === (data.relatedModule || "deals") ? "selected" : ""}>${MODULES[x].one}</option>`).join("")}</select><select id="relId"></select></div></div>`;
     }
-    return `<div class="fi ${f.w ? "w" : ""}" data-fi="${f.k}"><label for="f_${f.k}">${esc(f.l)}${f.req ? ' <span class="req">*</span>' : ""}</label>${f.ro ? `<input readonly style="background:#f5f7fb" value="${esc(showValPlain(m, data, f.k))}">` : inputFor(f, data[f.k], "", data)}</div>`;
+    return `<div class="fi ${f.w ? "w" : ""}" data-fi="${f.k}"${f.showIf && !f.showIf(data) ? ' style="display:none"' : ""}><label for="f_${f.k}">${esc(f.l)}${f.req || f.reqIf ? ' <span class="req">*</span>' : ""}</label>${f.ro ? `<input readonly style="background:#f5f7fb" value="${esc(showValPlain(m, data, f.k))}">` : inputFor(f, data[f.k], "", data)}</div>`;
   };
   let secs;
   if (quick) {
@@ -1306,6 +1318,7 @@ function openForm(m, rec, prefill = {}) {
   // smart defaults between fields
   form.addEventListener("change", e => {
     const k = e.target.dataset.k;
+    if (m === "leads" && k === "leadStatus") { const box = form.querySelector('[data-fi="lostReason"]'); if (box) { const on = e.target.value === "Closed Lost"; box.style.display = on ? "" : "none"; if (on) $("#f_lostReason")?.focus(); } }
     if (m === "deals" && k === "stage") { const p = $("#f_probability"); if (p) p.value = stageProb(e.target.value, $("#f_pipelineId")?.value); }
     if (m === "deals" && k === "pipelineId") { const st = $("#f_stage"); const pid = e.target.value; st.innerHTML = stagesFor(pid).map(([o]) => `<option>${esc(o)}</option>`).join(""); const p = $("#f_probability"); if (p) p.value = stageProb(st.value, pid); }
     if (m === "proformas" && k === "leadId") { const L = byId("leads", e.target.value); if (L && !$("#f_subject").value) $("#f_subject").value = `Proforma for ${L.company || MODULES.leads.title(L)}`; }
@@ -1322,10 +1335,11 @@ function openForm(m, rec, prefill = {}) {
       if (f.t === "related") { out.relatedModule = relM.value; out.relatedId = relId.value; if (!relId.value) out.relatedModule = ""; continue; }
       const val = readInput(f, $("#f_" + f.k, form)); out[f.k] = val;
       let msg = "";
-      if (f.req && (val === "" || val == null)) msg = `${f.l} is required`;
+      if ((f.req || (f.reqIf && f.reqIf(out))) && (val === "" || val == null)) msg = `${f.l} is required`;
       else if (f.t === "email" && val && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) msg = "Enter a valid email address";
       if (msg) { bad = true; const box = form.querySelector(`[data-fi="${f.k}"]`); box?.classList.add("err"); box?.insertAdjacentHTML("beforeend", `<span class="em">${esc(msg)}</span>`); }
     }
+    if (m === "leads" && out.leadStatus !== "Closed Lost") out.lostReason = "";
     if (modalState.items) { out.items = modalState.items.filter(it => it.productId || (it.name || "").trim()); out.taxPct = Number(modalState.taxPct) || 0; out.noGst = !!modalState.noGst; out.adjustment = Number(modalState.adjustment) || 0; out.discount = Number(modalState.discount) || 0; out.discType = modalState.discType === "%" ? "%" : "amt"; }
     if (m === "proformas" && !out.accountId && !out.leadId) { bad = true; toast("Choose an account or a lead for this proforma", true); }
     if (bad) { const e1 = form.querySelector(".fi.err"); if (e1 && e1.closest("details")) e1.closest("details").open = true; form.querySelector(".fi.err input, .fi.err select")?.focus(); return; }
@@ -1367,6 +1381,7 @@ function startInlineEdit(el) {
       const val = readInput(f, inp);
       if (f.req && (val === "" || val == null)) { toast(`${f.l} is required`, true); scheduleRender(); return; }
       if (f.t === "email" && val && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) { toast("Enter a valid email address", true); scheduleRender(); return; }
+      if (m === "leads" && k === "leadStatus" && val !== rec[k]) { setField(m, id, k, val); scheduleRender(); return; }
       if (String(val ?? "") !== String(rec[k] ?? "")) { const r2 = clone(rec); r2[k] = val; saveRecord(m, r2, false); toast("Saved"); }
     }
     scheduleRender();
@@ -1728,11 +1743,15 @@ function massUpdate(m, ownerOnly) {
   openModal(`<div class="mh"><h2>${ownerOnly ? "Change owner" : "Mass update"} · ${st.sel.size} ${esc(M.label.toLowerCase())}</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px"><div class="fg"><div class="fi"><label>Field</label><select id="muF">${fields.map(f => `<option value="${f.k}">${esc(f.l)}</option>`).join("")}</select></div><div class="fi" id="muV"></div></div></div>
     <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="muGo">Update</button></div>`, "sm");
-  const draw = () => { const f = fieldOf(m, $("#muF").value); $("#muV").innerHTML = `<label>New value</label>${inputFor(f, f.t === "owner" ? S.me : "")}`; };
+  const lostBox = `<div id="muWhy" style="display:none;margin-top:10px"><label for="muLr">Lost Reason <span class="req">*</span></label><textarea id="muLr" placeholder="Why were these leads lost?"></textarea></div>`;
+  const syncWhy = () => { const w = $("#muWhy"); if (w) w.style.display = $("#f_leadStatus")?.value === "Closed Lost" ? "" : "none"; };
+  const draw = () => { const f = fieldOf(m, $("#muF").value); $("#muV").innerHTML = `<label>New value</label>${inputFor(f, f.t === "owner" ? S.me : "")}${m === "leads" && f.k === "leadStatus" ? lostBox : ""}`; $("#f_leadStatus")?.addEventListener("change", syncWhy); syncWhy(); };
   draw(); $("#muF").onchange = draw;
   $("#muGo").onclick = () => {
     const f = fieldOf(m, $("#muF").value); const v = readInput(f, $("#f_" + f.k));
-    [...st.sel].forEach(id => { const r = byId(m, id); if (r) saveRecord(m, { ...clone(r), [f.k]: v }, false); });
+    const lost = m === "leads" && f.k === "leadStatus" ? (v === "Closed Lost" ? $("#muLr").value.trim() : "") : null;
+    if (lost === "" && v === "Closed Lost") { toast("Enter the Lost Reason", true); $("#muLr").focus(); return; }
+    [...st.sel].forEach(id => { const r = byId(m, id); if (r) saveRecord(m, { ...clone(r), [f.k]: v, ...(lost !== null ? { lostReason: lost } : {}) }, false); });
     closeModal(); toast(`Updated ${st.sel.size} records`); st.sel.clear(); scheduleRender();
   };
 }
@@ -1862,7 +1881,7 @@ function wire() {
     const col = e.target.closest?.("[data-drop]"); if (!col) return; e.preventDefault();
     const [bm, bk] = (col.closest("[data-board]")?.dataset.board || "deals:stage").split(":");
     const id = e.dataTransfer.getData("text/plain"); const r = byId(bm, id); const st = col.dataset.drop;
-    if (r && r[bk] !== st) { if (!canTouch(bm, r)) { toast("You can only change your own records.", true); return; } saveRecord(bm, { ...clone(r), [bk]: st }, false); toast(`Moved to ${st}`); }
+    if (r && r[bk] !== st) { if (!canTouch(bm, r)) { toast("You can only change your own records.", true); return; } if (bm === "leads" && bk === "leadStatus") { setField(bm, id, bk, st); return; } saveRecord(bm, { ...clone(r), [bk]: st }, false); toast(`Moved to ${st}`); }
   });
   window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (h && (MODULES[h] || ["home", "activities", "reports", "automation", "settings", "templates", "forecasts"].includes(h)) && h !== S.route) go(h); });
 }
@@ -4285,14 +4304,14 @@ const QUICK_SET = { leads: ["leadStatus", "rating"], deals: ["stage"], tasks: ["
 
 // step-by-step status path shown at the top of a record
 const PATHS = {
-  leads: { k: "leadStatus", steps: ["Not Contacted", "Attempted to Contact", "Contacted", "Pre-Qualified"], other: ["Contact in Future", "Not Qualified", "Junk Lead", "Lost Lead"] },
+  leads: { k: "leadStatus", steps: ["Not Contacted", "Prospecting", "Engaged", "Qualified", "Negotiation/Proposal Sent", "Closed Won"], other: ["Closed Lost", "Junk"] },
   tasks: { k: "status", steps: ["Not Started", "In Progress", "Waiting for input", "Completed"], other: ["Deferred"] },
   cases: { k: "status", steps: ["New", "On Hold", "Escalated", "Closed"], other: [] },
   quotes: { k: "stage", steps: ["Draft", "Delivered", "Negotiation", "Confirmed", "Closed Won"], other: ["On Hold", "Closed Lost"] },
   campaigns: { k: "status", steps: ["Planning", "Active", "Complete"], other: ["Inactive"] },
   proformas: { k: "status", steps: ["Draft", "Sent", "Accepted", "Converted"], other: ["Expired", "Cancelled"] },
 };
-const BAD_END = new Set(["Expired", "Cancelled", "Not Qualified", "Junk Lead", "Lost Lead", "Closed Lost", "Deferred", "Inactive"]);
+const BAD_END = new Set(["Expired", "Cancelled", "Junk", "Not Qualified", "Junk Lead", "Lost Lead", "Closed Lost", "Deferred", "Inactive"]);
 
 function optionsOf(m, k, r) {
   const f = fieldOf(m, k); if (!f) return [];
@@ -4326,17 +4345,35 @@ function quickSetMenu(el) {
 function setField(m, id, k, v) {
   const r = byId(m, id); if (!r || r[k] === v || !guard()) return;
   if (!canTouch(m, r)) { toast("You can only change your own records.", true); return; }
-  saveRecord(m, { ...clone(r), [k]: v }, false);
+  const next = { ...clone(r), [k]: v };
+  if (m === "leads" && k === "leadStatus") {
+    if (v === "Closed Lost") { askLostReason(next); return; }
+    next.lostReason = "";
+  }
+  saveRecord(m, next, false);
   toast(`${fieldOf(m, k)?.l || k}: ${v}`);
-  if (m === "leads" && k === "leadStatus" && v === "Pre-Qualified") setTimeout(() => toast("Qualified! Click “Convert ▸” when you're ready to create the deal."), 1600);
+  if (m === "leads" && k === "leadStatus" && v === "Qualified") setTimeout(() => toast("Qualified! Click “Convert ▸” when you're ready to create the deal."), 1600);
+}
+
+// a lead marked "Closed Lost" must say why
+function askLostReason(rec) {
+  openModal(`<div class="mh"><h2>Close lead as lost: ${esc(MODULES.leads.title(rec))}</h2><button class="iconBtn" data-act="closeModal" aria-label="Close">${ic("x")}</button></div>
+    <div class="mb" style="padding-top:14px"><div class="fg"><div class="fi w" data-fi="lostReason"><label for="lrWhy">Lost Reason <span class="req">*</span></label><textarea id="lrWhy" placeholder="Why was this lead lost?">${esc(rec.lostReason || "")}</textarea></div></div></div>
+    <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="lrGo">Mark Closed Lost</button></div>`, "sm");
+  $("#lrWhy").focus();
+  $("#lrGo").onclick = () => {
+    const why = $("#lrWhy").value.trim(); const box = $('[data-fi="lostReason"]');
+    if (!why) { if (!box.querySelector(".em")) { box.classList.add("err"); box.insertAdjacentHTML("beforeend", `<span class="em">Lost Reason is required</span>`); } $("#lrWhy").focus(); return; }
+    saveRecord("leads", { ...rec, leadStatus: "Closed Lost", lostReason: why }, false);
+    closeModal(); toast("Lead Status: Closed Lost");
+  };
 }
 
 // small action buttons at the end of each list row
 function rowActs(m, r) {
   const out = [];
-  if (m === "leads") out.push(`<button class="btn sm" data-act="convertLead" data-id="${r.id}" title="Convert lead">${ic("convert")}Convert</button>`);
-  if (m === "leads") out.push(`<button class="btn sm" data-act="bump" data-m="leads" data-id="${r.id}" data-k="callAttempts" title="Log a call attempt">${ic("phonePlus")}+1</button>`);
-  if (["leads", "contacts", "accounts", "deals", "quotes", "proformas", "invoices", "cases"].includes(m)) {
+  // leads: no row buttons (Convert, call attempt, WhatsApp, Email are on the lead's own page)
+  if (["contacts", "accounts", "deals", "quotes", "proformas", "invoices", "cases"].includes(m)) {
     out.push(`<button class="iconBtn wa" data-act="${DOC_MODS.includes(m) ? "waDoc" : "waRow"}" data-m="${m}" data-id="${r.id}" title="WhatsApp" aria-label="WhatsApp">${ic("whatsapp")}</button>`);
     out.push(`<button class="iconBtn" data-act="mailRow" data-m="${m}" data-id="${r.id}" title="Email" aria-label="Email">${ic("mail")}</button>`);
   }
@@ -4349,17 +4386,17 @@ function rowActs(m, r) {
 function renderLeadsBoard() {
   const st = lvState("leads"); const rows = listRows("leads");
   const COLS = [...PATHS.leads.steps, ...PATHS.leads.other];
-  const colColor = s => ({ "Not Contacted": "#8aa4d6", "Attempted to Contact": "#c77700", "Contacted": "#4f7be0", "Pre-Qualified": "#1f9d61", "Contact in Future": "#7b4dd6" }[s] || "#d23f3f");
+  const colColor = s => ({ "Not Contacted": "#8aa4d6", Prospecting: "#c77700", Engaged: "#4f7be0", Qualified: "#1f9d61", "Negotiation/Proposal Sent": "#7b4dd6", "Closed Won": "#0f7b4a" }[s] || "#d23f3f");
   const cols = COLS.map(s => {
     const ls = rows.filter(r => (r.leadStatus || "Not Contacted") === s);
     return `<div class="kcol" data-drop="${esc(s)}"><div class="kh" style="--c:${colColor(s)}"><b>${esc(s)}</b><small>${ls.length} lead${ls.length === 1 ? "" : "s"}</small></div>
       <div class="kbody">${ls.map(r => `<div class="kc" draggable="true" data-drag="${r.id}" data-open="leads:${r.id}">
         <div class="nm">${esc(MODULES.leads.title(r))}</div><div class="ln"><span>${esc(r.company || "—")}</span>${(S.settings.scoring || []).some(x => x.module === "leads") ? scoreChip(scoreOf("leads", r)) : ""}</div>
         <div class="ln"><span>${esc(r.phone || r.email || "")}</span></div>
-        <div class="ln"><span>${ownerChip(r.owner)}</span>${s === "Pre-Qualified" ? `<button class="btn sm pri" data-act="convertLead" data-id="${r.id}">Convert</button>` : ""}</div></div>`).join("")}</div></div>`;
+        <div class="ln"><span>${ownerChip(r.owner)}</span>${s === "Qualified" ? `<button class="btn sm pri" data-act="convertLead" data-id="${r.id}">Convert</button>` : ""}</div></div>`).join("")}</div></div>`;
   }).join("");
   return `${moduleHeader("leads", `<input class="q viewSel" style="font-weight:400;min-width:220px" placeholder="Search leads…" value="${esc(st.q)}" data-input="lvq" data-m="leads" data-keep="lbq">`)}
-    <div class="kb" data-board="leads:leadStatus">${cols}</div><p class="hint">Drag a card to another column to change its status. Pre-Qualified leads show a Convert button.</p>`;
+    <div class="kb" data-board="leads:leadStatus">${cols}</div><p class="hint">Drag a card to another column to change its status. Qualified leads show a Convert button. Moving a lead to Closed Lost asks for the reason.</p>`;
 }
 
 // ---------- duplicate check when creating leads, contacts and accounts
@@ -4662,7 +4699,7 @@ function bumpAttempt(m, id, k) {
   if (!canTouch(m, r)) { toast("You can only edit your own records.", true); return; }
   const n = (Number(r[k]) || 0) + 1;
   const rec = { ...clone(r), [k]: n, lastAttempt: nowStr() };
-  if (m === "leads" && (!r.leadStatus || r.leadStatus === "Not Contacted")) rec.leadStatus = "Attempted to Contact";
+  if (m === "leads" && (!r.leadStatus || r.leadStatus === "Not Contacted")) rec.leadStatus = "Prospecting";
   rec.timeline = [...(r.timeline || []), tlEntry(`Call attempt #${n} logged`)];
   saveRecord(m, rec, false);
   openModal(`<div class="mh"><h2>📞 Call attempt #${n} logged</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
@@ -4676,8 +4713,8 @@ function bumpAttempt(m, id, k) {
   $("#caSave").onclick = () => {
     const cur = clone(byId(m, id)); const out = $("#caOut").value; const note = $("#caNote").value.trim();
     cur.nfd = $("#caNfd").value || cur.nfd;
-    if (m === "leads" && /interested$/.test(out) && !/not/.test(out) && ["Not Contacted", "Attempted to Contact"].includes(cur.leadStatus)) cur.leadStatus = "Contacted";
-    if (m === "leads" && /not interested/.test(out)) cur.leadStatus = "Not Qualified";
+    if (m === "leads" && /interested$/.test(out) && !/not/.test(out) && ["Not Contacted", "Prospecting"].includes(cur.leadStatus)) cur.leadStatus = "Engaged";
+    if (m === "leads" && /not interested/.test(out)) { cur.leadStatus = "Closed Lost"; if (!String(cur.lostReason || "").trim()) cur.lostReason = "Not interested" + (note ? ` — ${note}` : ""); }
     saveRecord(m, cur, false);
     Store.put("notes", { id: uid("not"), module: m, recordId: id, text: `📞 Call attempt #${n}: ${out}${note ? ` — ${note}` : ""}${cur.nfd ? `\nNext follow-up: ${fmtDT(cur.nfd)}` : ""}`, by: S.me, at: nowStr() });
     closeModal(); toast(cur.nfd ? `Follow-up set for ${fmtDT(cur.nfd)}` : "Saved");
@@ -4711,7 +4748,7 @@ function dueReminders() {
     out.push({ key, m, r, when, kind });
   };
   S.data.tasks.forEach(r => { if (r.owner === S.me && r.status !== "Completed" && r.reminder) add("tasks", r, String(r.reminder).slice(0, 16), "Task reminder"); });
-  S.data.leads.forEach(r => { if (r.owner === S.me && r.nfd && !["Junk Lead", "Lost Lead", "Not Qualified"].includes(r.leadStatus)) add("leads", r, String(r.nfd).slice(0, 16), "Lead follow-up"); });
+  S.data.leads.forEach(r => { if (r.owner === S.me && r.nfd && !LEAD_DONE.includes(r.leadStatus)) add("leads", r, String(r.nfd).slice(0, 16), "Lead follow-up"); });
   S.data.meetings.forEach(r => { if (r.owner === S.me && r.start) { const st0 = Date.parse(String(r.start).slice(0, 16)); if (st0 && now < st0 + 15 * 60000) add("meetings", r, localDT(new Date(st0 - 10 * 60000)), "Meeting in 10 minutes"); } });
   return out.sort((a, b) => a.when.localeCompare(b.when));
 }

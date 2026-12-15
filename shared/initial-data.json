@@ -82,21 +82,21 @@
         "module": "leads",
         "field": "leadStatus",
         "op": "is",
-        "value": "Pre-Qualified",
+        "value": "Qualified",
         "points": 20
       },
       {
         "module": "leads",
         "field": "leadStatus",
         "op": "is",
-        "value": "Contacted",
+        "value": "Engaged",
         "points": 10
       },
       {
         "module": "leads",
         "field": "leadStatus",
         "op": "is",
-        "value": "Junk Lead",
+        "value": "Junk",
         "points": -50
       },
       {
