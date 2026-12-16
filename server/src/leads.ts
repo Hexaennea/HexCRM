@@ -113,13 +113,15 @@ export class LeadIntake {
     rec.timeline = [{ at: now, by, msg: createdMsg }];
 
     const users = (Array.isArray(this.settings.users) ? this.settings.users : []) as string[];
+    const userStatus = (this.settings.userStatus as Record<string, string> | undefined) ?? {};
+    const isActive = (u: string) => userStatus[u] !== "Inactive";
     const assign = (this.settings.assign as Record<string, Doc> | undefined)?.leads;
     let owner = "";
     if (opts.assign !== false && assign && assign.mode !== "off") {
       for (const x of (assign.rules as (Cond & { user?: string })[]) ?? []) {
-        if (x.user && users.includes(x.user) && await this.condMatch(rec, x)) { owner = x.user; break; }
+        if (x.user && users.includes(x.user) && isActive(x.user) && await this.condMatch(rec, x)) { owner = x.user; break; }
       }
-      const pool = ((assign.users as string[]) ?? []).filter(u => users.includes(u));
+      const pool = ((assign.users as string[]) ?? []).filter(u => users.includes(u) && isActive(u));
       if (!owner && pool.length) {
         const i = (Number(assign.next) || 0) % pool.length;
         owner = pool[i];

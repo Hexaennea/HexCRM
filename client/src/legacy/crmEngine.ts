@@ -10,6 +10,7 @@
    ===================================================================== */
 import INITIAL_DATA from "@shared/initial-data.json";
 import DEFAULT_TEMPLATES_DATA from "@shared/default-templates.json";
+import { mountLeadActivity } from "../dashboard/LeadActivity";
 import { renderInvoiceHtml, ensureInvoiceStyles, fitInvoicePreview, invoicePdfBytes, invMoney, placeOfSupply, splitTerms } from "../invoice/invoiceTemplate";
 const SAMPLE = INITIAL_DATA;
 "use strict";
@@ -250,7 +251,7 @@ const MODULES = {
     cols: ["_title", "accountId", "email", "phone", "title", "owner"],
     filters: ["accountId", "leadSource", "owner"],
     views: [["all", "All Contacts", () => true], ["mine", "My Contacts", r => r.owner === S.me],
-      ["week", "Created This Week", r => dayDiff(todayStr(), String(r.createdAt).slice(0, 10)) <= 7]],
+    ["week", "Created This Week", r => dayDiff(todayStr(), String(r.createdAt).slice(0, 10)) <= 7]],
     related: ["deals", "quotes", "proformas", "invoices", "cases", "activities", "attachments", "notes"],
   },
   accounts: {
@@ -271,7 +272,7 @@ const MODULES = {
     cols: ["_title", "industry", "type", "phone", "city", "owner"],
     filters: ["type", "industry", "rating", "owner"],
     views: [["all", "All Accounts", () => true], ["mine", "My Accounts", r => r.owner === S.me],
-      ["cust", "Customers", r => r.type === "Customer"], ["pros", "Prospects", r => r.type === "Prospect"]],
+    ["cust", "Customers", r => r.type === "Customer"], ["pros", "Prospects", r => r.type === "Prospect"]],
     related: ["contacts", "deals", "quotes", "proformas", "invoices", "cases", "activities", "attachments", "notes"],
   },
   deals: {
@@ -334,7 +335,7 @@ const MODULES = {
     cols: ["_title", "start", "end", "location", "related", "owner"],
     filters: ["owner"],
     views: [["up", "Upcoming Meetings", r => String(r.start).slice(0, 10) >= todayStr()], ["all", "All Meetings", () => true],
-      ["mine", "My Meetings", r => r.owner === S.me], ["past", "Past Meetings", r => String(r.start).slice(0, 10) < todayStr()]],
+    ["mine", "My Meetings", r => r.owner === S.me], ["past", "Past Meetings", r => String(r.start).slice(0, 10) < todayStr()]],
     sort: ["start", 1],
     related: ["notes"],
   },
@@ -353,7 +354,7 @@ const MODULES = {
     cols: ["_title", "callType", "callStart", "duration", "result", "related", "owner"],
     filters: ["callType", "purpose", "result", "owner"],
     views: [["all", "All Calls", () => true], ["mine", "My Calls", r => r.owner === S.me],
-      ["sched", "Scheduled Calls", r => String(r.callStart).slice(0, 10) >= todayStr()], ["missed", "Missed Calls", r => r.callType === "Missed"]],
+    ["sched", "Scheduled Calls", r => String(r.callStart).slice(0, 10) >= todayStr()], ["missed", "Missed Calls", r => r.callType === "Missed"]],
     sort: ["callStart", -1],
     related: ["notes"],
   },
@@ -388,7 +389,7 @@ const MODULES = {
     cols: ["number", "_title", "stage", "accountId", "grandTotal", "validUntil", "owner"],
     filters: ["stage", "owner"],
     views: [["all", "All Quotes", () => true], ["open", "Open Quotes", r => !["Closed Won", "Closed Lost"].includes(r.stage)],
-      ["mine", "My Quotes", r => r.owner === S.me]],
+    ["mine", "My Quotes", r => r.owner === S.me]],
     related: ["invoices", "attachments", "notes"],
   },
   proformas: {
@@ -407,7 +408,7 @@ const MODULES = {
     cols: ["number", "_title", "status", "accountId", "grandTotal", "validUntil", "owner"],
     filters: ["status", "owner"],
     views: [["all", "All Proformas", () => true], ["open", "Open Proformas", r => ["Draft", "Sent", "Accepted"].includes(r.status)],
-      ["mine", "My Proformas", r => r.owner === S.me]],
+    ["mine", "My Proformas", r => r.owner === S.me]],
     related: ["invoices", "attachments", "notes"],
   },
   invoices: {
@@ -426,8 +427,8 @@ const MODULES = {
     cols: ["number", "_title", "status", "accountId", "grandTotal", "balanceDue", "dueDate", "owner"],
     filters: ["status", "owner"],
     views: [["all", "All Invoices", () => true], ["unpaid", "Unpaid", r => !["Paid", "Cancelled"].includes(invStatus(r))],
-      ["partial", "Partially Paid", r => invStatus(r) === "Partially Paid"],
-      ["overdue", "Overdue", r => invOverdue(r)], ["paid", "Paid", r => invStatus(r) === "Paid"]],
+    ["partial", "Partially Paid", r => invStatus(r) === "Partially Paid"],
+    ["overdue", "Overdue", r => invOverdue(r)], ["paid", "Paid", r => invStatus(r) === "Paid"]],
     related: ["payments", "attachments", "notes"],
   },
   campaigns: {
@@ -465,7 +466,7 @@ const MODULES = {
     cols: ["number", "_title", "status", "priority", "accountId", "owner"],
     filters: ["status", "priority", "origin", "type", "owner"],
     views: [["open", "Open Cases", r => r.status !== "Closed"], ["all", "All Cases", () => true],
-      ["mine", "My Cases", r => r.owner === S.me], ["esc", "Escalated", r => r.status === "Escalated"]],
+    ["mine", "My Cases", r => r.owner === S.me], ["esc", "Escalated", r => r.status === "Escalated"]],
     related: ["activities", "attachments", "notes"],
   },
   invalidleads: {
@@ -488,7 +489,7 @@ const MODULES = {
     cols: ["_title", "phoneNumber", "postCode", "state", "reasons", "status", "owner", "leadCreatedAt"],
     filters: ["status", "owner", "state"],
     views: [["all", "All Invalid Leads", () => true], ["unassigned", "Unassigned", r => r.status !== "Assigned"],
-      ["assigned", "Assigned", r => r.status === "Assigned"], ["mine", "Assigned to me", r => r.owner === S.me]],
+    ["assigned", "Assigned", r => r.status === "Assigned"], ["mine", "Assigned to me", r => r.owner === S.me]],
     related: [],
   },
 };
@@ -497,7 +498,7 @@ const COLLECTIONS = [...MOD_KEYS, "notes", "workflows", "reports", "templates", 
 const fieldOf = (m, k) => MODULES[m].fields.find(f => f.k === k) ||
   (k === "grandTotal" ? F("grandTotal", "Grand Total", "currency", { ro: 1 }) : k === "balanceDue" ? F("balanceDue", "Balance Due", "currency", { ro: 1 }) :
     k === "score" ? F("score", "Score", "score", { ro: 1 }) : k === "related" ? F("related", "Related To", "related") :
-    k === "createdAt" ? F("createdAt", "Created Time", "datetime") : k === "updatedAt" ? F("updatedAt", "Modified Time", "datetime") : null);
+      k === "createdAt" ? F("createdAt", "Created Time", "datetime") : k === "updatedAt" ? F("updatedAt", "Modified Time", "datetime") : null);
 
 // ---------- global state
 const S = {
@@ -544,6 +545,12 @@ function invStatus(r) {
   return r.status === "Partially Paid" ? "Sent" : r.status;
 }
 const invOverdue = r => !["Paid", "Cancelled"].includes(invStatus(r)) && r.dueDate && r.dueDate < todayStr();
+function leadAssignDate(r) {
+  if (r.assignedAt) return r.assignedAt;
+  if (!r.owner) return "";
+  const ev = [...(r.timeline || [])].reverse().find(e => /^Lead Owner changed to /i.test(e?.msg || ""));
+  return ev?.at || r.createdAt || "";
+}
 function getVal(m, r, k) {
   if (k === "_title") return MODULES[m].title(r);
   if (m === "leads" && ["fullName", "firstName", "lastName"].includes(k)) return personName(r);
@@ -588,7 +595,7 @@ function showVal(m, r, k, link = true) {
     case "phone": return `<a href="tel:${esc(String(v).replace(/[^\d+]/g, ""))}">${esc(v)}</a>`;
     case "email": return `<a href="mailto:${esc(v)}" target="_blank" rel="noopener">${esc(v)}</a>`;
     case "url": return `<a href="${esc(/^https?:/.test(v) ? v : "https://" + v)}" target="_blank" rel="noopener">${esc(v)}</a>`;
-    case "lookup": { const n = lookupName(f.lk, v); return n ? (link ? `<a data-open="${f.lk}:${v}">${esc(n)}</a>` : esc(n)) : `<span class="muted">—</span>`; }
+    case "lookup": { const n = lookupName(f.lk, v); return n ? (link && canOpen(f.lk) ? `<a data-open="${f.lk}:${v}">${esc(n)}</a>` : esc(n)) : `<span class="muted">—</span>`; }
     case "related": return r.relatedModule && byId(r.relatedModule, r.relatedId) ? `<a data-open="${r.relatedModule}:${r.relatedId}">${esc(v)}</a>` : `<span class="muted">—</span>`;
     default: return esc(v);
   }
@@ -695,10 +702,15 @@ function saveRecord(m, rec, isNew, opts = {}) {
     if (rec.owner === AUTO_OWNER || opts.auto) rec.owner = autoAssign(m, rec) || (rec.owner === AUTO_OWNER ? "" : rec.owner);
     rec.owner = rec.owner || S.me;
     if (!isManagerUp() && OWNED_MODULES.has(m)) rec.owner = S.me; // Sales Reps own what they create (the database enforces it)
+    if (m === "leads" && rec.owner && !rec.assignedAt) rec.assignedAt = rec.createdAt;
     if (MODULES[m].auto && !rec.number) rec.number = nextNumber(m);
     rec.timeline = [tlEntry(opts.createdMsg || "Record created")];
   } else {
     if (!isManagerUp() && OWNED_MODULES.has(m) && old) rec.owner = old.owner; // only Managers and Admins hand records over
+    if (m === "leads" && old && (rec.owner || "") !== (old.owner || "")) {
+      if (rec.owner) rec.assignedAt = nowStr();
+      else delete rec.assignedAt;
+    }
     const changes = [];
     for (const f of MODULES[m].fields) {
       if (["items", "auto"].includes(f.t) || f.ro) continue;
@@ -781,7 +793,7 @@ const isAdmin = () => myRole() === "Admin";
 const isManagerUp = () => ["Admin", "Manager"].includes(myRole());
 // Marketing: sees only the Leads page (valid leads view-only) and assigns invalid leads (migration 0014)
 const isMarketing = () => myRole() === "Marketing";
-const canAssignInvalid = () => isAdmin() || isMarketing();
+const canAssignInvalid = () => isManagerUp() || isMarketing();
 const canSeeInvalid = () => isManagerUp() || isMarketing() || (S.data.invalidleads || []).some(r => r.owner === S.me);
 const MARKETING_ROUTES = ["leads", "invalidleads"];
 // What each role may open: sidebar tabs, pages (also by URL #route) and record pages.
@@ -793,9 +805,9 @@ const MARKETING_ROUTES = ["leads", "invalidleads"];
 // choices for changes to each module's data (migration 0017).
 const PERM_MODULES = [["home", "Home"], ["leads", "Leads"], ["contacts", "Contacts"], ["accounts", "Accounts"], ["deals", "Deals"], ["activities", "Activities"], ["products", "Products"], ["quotes", "Quotes"], ["proformas", "Proformas"], ["invoices", "Invoices"], ["campaigns", "Campaigns"], ["cases", "Cases"], ["reports", "Reports"], ["forecasts", "Forecasts"], ["templates", "Templates"], ["automation", "Automation"], ["settings", "Settings"]];
 const PERM_ROLES = ["Manager", "Sales Rep"];
-// defaults follow the "What each role can do" summary: templates are Admin-only; a Sales Rep's
-// Automation and Settings pages are view-only for them, so those are hidden too (an Admin can tick them back on)
-const permDefault = (role, key) => key !== "templates" && !(role === "Sales Rep" && ["automation", "settings"].includes(key));
+// defaults follow the "What each role can do" summary: templates are Admin-only; Products,
+// Campaigns, Automation and Settings are hidden for Sales Reps (an Admin can tick them back on)
+const permDefault = (role, key) => key !== "templates" && !(role === "Sales Rep" && ["products", "campaigns", "automation", "settings"].includes(key));
 const routeKey = k => (["tasks", "meetings", "calls"].includes(k) ? "activities" : k === "invalidleads" ? "leads" : k);
 function canOpenAs(role, key) {
   key = routeKey(key);
@@ -850,12 +862,14 @@ function scoreChip(v) {
 // ---- auto-assignment (round robin, with optional rules first)
 const AUTO_OWNER = "__auto";
 const ASSIGN_MODULES = ["leads", "cases"];
+const isUserActive = u => (S.settings.userStatus || {})[u] !== "Inactive";
 function assignCfg(m) { return ((S.settings.assign || {})[m]) || { mode: "off", users: [], rules: [], next: 0 }; }
 function autoAssign(m, rec) {
   const c = assignCfg(m);
   if (!c || c.mode === "off") return null;
-  for (const x of c.rules || []) if (x.user && condMatch(m, rec, x)) return x.user;
-  const pool = (c.users || []).filter(u => (S.settings.users || []).includes(u));
+  const users = S.settings.users || [];
+  for (const x of c.rules || []) if (x.user && users.includes(x.user) && isUserActive(x.user) && condMatch(m, rec, x)) return x.user;
+  const pool = (c.users || []).filter(u => users.includes(u) && isUserActive(u));
   if (!pool.length) return null;
   const i = (Number(c.next) || 0) % pool.length;
   S.settings.assign = { ...(S.settings.assign || {}), [m]: { ...c, next: i + 1 } };
@@ -1048,7 +1062,7 @@ function moduleHeader(m, extra = "") {
     ${m === "leads" && !isMarketing() ? `<div class="seg"><button class="${S.leadMode !== "board" ? "on" : ""}" data-act="leadMode" data-v="list">${ic("list")}List</button><button class="${S.leadMode === "board" ? "on" : ""}" data-act="leadMode" data-v="board">${ic("kanban")}Board</button></div>` : ""}
     ${m === "deals" ? `<div class="seg"><button class="${S.dealMode === "kanban" ? "on" : ""}" data-act="dealMode" data-v="kanban">${ic("kanban")}Kanban</button><button class="${S.dealMode === "list" ? "on" : ""}" data-act="dealMode" data-v="list">${ic("list")}List</button></div>` : ""}
     ${m === "invalidleads" && canAssignInvalid() ? `<button class="btn pri" data-act="bulkAssignInvalid">${ic("contacts")}Bulk assign${lvState(m).sel.size ? ` (${lvState(m).sel.size})` : ""}</button>` : ""}
-    <button class="btn" data-act="bulkMenu" data-m="${m}">${ic(isManagerUp() ? "upload" : "download")}${isManagerUp() ? "Import / Export" : "Export"} ▾</button>
+    ${isManagerUp() ? `<button class="btn" data-act="bulkMenu" data-m="${m}">${ic("upload")}Import / Export ▾</button>` : ""}
     ${m === "leads" && isManagerUp() ? `<button class="btn" data-act="autoAssign">${ic("automation")}Auto-assign</button>` : ""}
     <button class="btn" data-act="moduleMenu" data-m="${m}" aria-label="More actions">${ic("more")}</button>
     ${canTouch(m, null) && !noCreate(m) ? `<button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>` : ""}
@@ -1079,11 +1093,12 @@ function renderListBody(m) {
   [...st.sel].forEach(id => { if (!byId(m, id)) st.sel.delete(id); });
   const allSel = pageRows.length && pageRows.every(r => st.sel.has(r.id));
   const th = M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent", "score"].includes(f.t); const on = st.sort[0] === k; return `<th class="${n ? "num" : ""}" data-act="sort" data-m="${m}" data-k="${k}">${esc(colLabel(m, k))} ${on ? (st.sort[1] > 0 ? "▲" : "▼") : ""}</th>`; }).join("");
-  const body = pageRows.map(r => `<tr class="${st.sel.has(r.id) ? "sel" : ""}" data-row="${m}:${r.id}"><td class="cb"><input type="checkbox" data-change="selRow" data-m="${m}" data-id="${r.id}" ${st.sel.has(r.id) ? "checked" : ""} aria-label="Select"></td>${M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent"].includes(f.t); return `<td class="${n ? "num" : ""}">${k === M.cols[0] ? `<div class="nameCell">${cellVal(m, r, k)}${rowActs(m, r)}</div>` : cellVal(m, r, k)}</td>`; }).join("")}</tr>`).join("");
+  const nameCol = M.cols.includes("_title") ? "_title" : M.cols[0];
+  const body = pageRows.map(r => `<tr class="${st.sel.has(r.id) ? "sel" : ""}" data-row="${m}:${r.id}"><td class="cb"><input type="checkbox" data-change="selRow" data-m="${m}" data-id="${r.id}" ${st.sel.has(r.id) ? "checked" : ""} aria-label="Select"></td>${M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent"].includes(f.t); return `<td class="${n ? "num" : ""}">${k === nameCol ? `<div class="nameCell">${cellVal(m, r, k)}${rowActs(m, r)}</div>` : cellVal(m, r, k)}</td>`; }).join("")}</tr>`).join("");
   const mass = st.sel.size ? `<div class="massbar">${st.sel.size} selected <span style="flex:1"></span>
       ${m === "invalidleads" ? (canAssignInvalid() ? `<button class="btn sm pri" data-act="assignInvalid">${ic("contacts")}Assign to user</button>` : "") : `<button class="btn sm" data-act="massUpdate" data-m="${m}">${ic("edit")}Mass update</button>
       <button class="btn sm" data-act="massOwner" data-m="${m}">Change owner</button>`}
-      <button class="btn sm" data-act="exportCsv" data-m="${m}" data-sel="1">${ic("download")}Export to Excel</button>
+      ${isManagerUp() ? `<button class="btn sm" data-act="exportCsv" data-m="${m}" data-sel="1">${ic("download")}Export to Excel</button>` : ""}
       ${isAdmin() ? `<button class="btn sm danger" data-act="massDelete" data-m="${m}">${ic("trash")}Delete</button>` : ""}
       <button class="btn sm ghost" data-act="clearSel" data-m="${m}">Clear</button></div>` : "";
   return `<div class="lv">${renderFilters(m)}<div class="card">
@@ -1221,7 +1236,7 @@ function fieldView(m, r, f) {
   let v;
   if (f.t === "textarea") v = r[f.k] ? esc(r[f.k]) : `<span class="muted">—</span>`;
   else v = showVal(m, r, f.k);
-  if (f.t === "counter") v = `<span class="ctr">${showVal(m, r, f.k) .replace('<span class="muted">—</span>', "<b>0</b>")}<button class="btn sm" data-act="bump" data-m="${m}" data-id="${r.id}" data-k="${f.k}" title="Add one call attempt">${ic("phonePlus")}+1 attempt</button></span>`;
+  if (f.t === "counter") v = `<span class="ctr">${showVal(m, r, f.k).replace('<span class="muted">—</span>', "<b>0</b>")}<button class="btn sm" data-act="bump" data-m="${m}" data-id="${r.id}" data-k="${f.k}" title="Add one call attempt">${ic("phonePlus")}+1 attempt</button></span>`;
   if (f.t === "counter") return `<div class="fld"><div class="k">${esc(f.l)}</div><div class="v">${v}</div></div>`;
   return `<div class="fld ${f.w ? "w" : ""}"><div class="k">${esc(f.l)}</div><div class="v ${editable ? "ed" : ""}" ${editable ? `data-ie="${f.k}" data-m="${m}" data-id="${r.id}"` : ""}>${v}</div></div>`;
 }
@@ -1431,7 +1446,7 @@ function renderHome() {
   const months = []; const d0 = new Date(t + "T00:00:00");
   for (let i = 5; i >= 0; i--) { const d = new Date(d0.getFullYear(), d0.getMonth() - i, 1); months.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`); }
   const wonByMonth = months.map(mo => [MONTHS[+mo.slice(5) - 1], won.filter(d => String(d.closingDate).slice(0, 7) === mo).reduce((s, d) => s + (Number(d.amount) || 0), 0)]);
-  const recent = MOD_KEYS.flatMap(m => vis(m).map(r => [m, r])).sort((a, b) => String(b[1].updatedAt).localeCompare(String(a[1].updatedAt))).slice(0, 8);
+  const recent = MOD_KEYS.filter(canOpen).flatMap(m => vis(m).map(r => [m, r])).sort((a, b) => String(b[1].updatedAt).localeCompare(String(a[1].updatedAt))).slice(0, 8);
   const hr = new Date().getHours(); const greet = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
   return `<div class="ph"><div><h1>${greet}, ${esc(String(S.me).split(" ")[0])}</h1><div class="muted" style="margin-top:3px">Here's what's happening across ${esc(S.settings.company || "your business")} today, ${esc(fmtDate(t))}.</div></div><span class="sp"></span>${homeQuick()}</div>
     ${gettingStarted()}
@@ -1453,7 +1468,8 @@ function renderHome() {
       <div class="card"><div class="cardH"><h3>Leads by source</h3><span class="sp"></span><a data-go="leads">View leads</a></div><div class="cardB">${barList(bySource, v => v + "", "var(--vio)")}</div></div>
       <div class="card full"><div class="cardH"><h3>Recently modified</h3></div><div class="tblWrap"><table class="t"><thead><tr><th class="nos">Record</th><th class="nos">Module</th><th class="nos">Owner</th><th class="nos">Modified</th></tr></thead><tbody>
         ${recent.map(([m, r]) => `<tr><td>${showVal(m, r, "_title")}</td><td>${pill(MODULES[m].one)}</td><td>${ownerChip(r.owner)}</td><td class="muted">${esc(fmtAgo(r.updatedAt))}</td></tr>`).join("")}</tbody></table></div></div>
-    </div>`;
+    </div>
+    ${isMarketing() ? "" : `<div class="card" id="leadActivity"></div>`}`;
 }
 
 // ---------- activities & calendar
@@ -1557,7 +1573,7 @@ function reportForm(existing) {
     const nums = M.fields.filter(f => ["currency", "number", "percent"].includes(f.t)).concat(["quotes", "invoices"].includes(rp.module) ? [F("grandTotal", "Grand Total", "currency")] : []);
     $("#rpBody").innerHTML = `<div class="fg">
       <div class="fi w"><label>Report name <span class="req">*</span></label><input id="rpName" value="${esc(rp.name)}" placeholder="e.g. Deals by Lead Source"></div>
-      <div class="fi"><label>Module</label><select id="rpMod">${MOD_KEYS.map(k => `<option value="${k}" ${k === rp.module ? "selected" : ""}>${MODULES[k].label}</option>`).join("")}</select></div>
+      <div class="fi"><label>Module</label><select id="rpMod">${MOD_KEYS.filter(canOpen).map(k => `<option value="${k}" ${k === rp.module ? "selected" : ""}>${MODULES[k].label}</option>`).join("")}</select></div>
       <div class="fi"><label>Group by</label><select id="rpGrp">${groupable.map(f => `<option value="${f.k}" ${f.k === rp.groupBy ? "selected" : ""}>${esc(f.l)}</option>`).join("")}${dates.map(f => `<option value="month:${f.k}" ${"month:" + f.k === rp.groupBy ? "selected" : ""}>${esc(f.l)} (by month)</option>`).join("")}</select></div>
       <div class="fi"><label>Measure</label><select id="rpMeas"><option value="count">Record count</option>${nums.map(f => `<option value="sum:${f.k}" ${"sum:" + f.k === rp.measure ? "selected" : ""}>Sum of ${esc(f.l)}</option>`).join("")}</select></div>
       <div class="fi"><label>Filter (optional)</label><div class="rel2" style="grid-template-columns:1fr 110px 1fr"><select id="rpFf"><option value="">No filter</option>${M.fields.filter(f => !["items", "textarea", "related"].includes(f.t)).map(f => `<option value="${f.k}" ${f.k === rp.filter?.field ? "selected" : ""}>${esc(f.l)}</option>`).join("")}</select>
@@ -1582,12 +1598,12 @@ function renderWorkflows() {
   const wfs = [...S.data.workflows].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
   return `<div class="ph"><div class="muted">When a record matches a rule, the CRM creates follow-up tasks or updates fields for you.</div><span class="sp"></span><button class="btn pri" data-act="newWf">${ic("plus")}Create Rule</button></div>
     <div class="card">${wfs.map(w => {
-      const c = w.condition?.field ? `<code>${esc(fieldOf(w.module, w.condition.field)?.l || w.condition.field)}</code> ${esc(w.condition.op)} ${["is empty", "is not empty"].includes(w.condition.op) ? "" : `<code>${esc(w.condition.value)}</code>`}` : "<i>any record</i>";
-      const acts = (w.actions || []).map(a => a.type === "task" ? `create task <code>${esc(a.subject)}</code> due in ${a.dueDays || 0} day(s), priority ${esc(a.priority || "Normal")}` : `set <code>${esc(fieldOf(w.module, a.field)?.l || a.field)}</code> to <code>${esc(a.value)}</code>`).join("; then ");
-      return `<div class="wf"><label class="sw" title="${w.active ? "Active" : "Inactive"}"><input type="checkbox" data-change="wfToggle" data-id="${w.id}" ${w.active ? "checked" : ""}><span></span></label>
+    const c = w.condition?.field ? `<code>${esc(fieldOf(w.module, w.condition.field)?.l || w.condition.field)}</code> ${esc(w.condition.op)} ${["is empty", "is not empty"].includes(w.condition.op) ? "" : `<code>${esc(w.condition.value)}</code>`}` : "<i>any record</i>";
+    const acts = (w.actions || []).map(a => a.type === "task" ? `create task <code>${esc(a.subject)}</code> due in ${a.dueDays || 0} day(s), priority ${esc(a.priority || "Normal")}` : `set <code>${esc(fieldOf(w.module, a.field)?.l || a.field)}</code> to <code>${esc(a.value)}</code>`).join("; then ");
+    return `<div class="wf"><label class="sw" title="${w.active ? "Active" : "Inactive"}"><input type="checkbox" data-change="wfToggle" data-id="${w.id}" ${w.active ? "checked" : ""}><span></span></label>
         <div class="body"><div class="t">${esc(w.name)}</div><div class="rule">When a <b>${esc(MODULES[w.module]?.one || w.module)}</b> ${esc(TRIG[w.trigger] || w.trigger)} and ${c} → ${acts || "<i>no actions</i>"}</div></div>
         <button class="btn sm" data-act="editWf" data-id="${w.id}">${ic("edit")}Edit</button>${isAdmin() ? `<button class="iconBtn" data-act="delWf" data-id="${w.id}" aria-label="Delete rule">${ic("trash")}</button>` : ""}</div>`;
-    }).join("") || `<div class="empty"><b>No workflow rules yet</b>Create one to automate follow-ups.</div>`}</div>
+  }).join("") || `<div class="empty"><b>No workflow rules yet</b>Create one to automate follow-ups.</div>`}</div>
     <p class="hint" style="margin-top:12px">Rules run in the browser when a record is saved. On edits, a rule fires only when its condition newly becomes true, so it won't repeat on every save.</p>`;
 }
 function wfForm(existing) {
@@ -1713,10 +1729,10 @@ async function offerDownload(filename, text, mime) {
     <div class="mf"><button class="btn pri" id="dlCopy">${ic("copy")}Copy</button></div>`);
   $("#dlCopy").onclick = () => navigator.clipboard.writeText(text).then(() => toast("Copied"), () => { $("#dlText").select(); toast("Press Ctrl/Cmd+C to copy", true); });
 }
-// ---------- Invalid Leads: assign to a user (Managers and Admins; the database enforces it and
-// records who assigned and when, see migration 0014)
+// ---------- Invalid Leads: assign to a user (Admins, Managers and Marketing; the database enforces
+// it and records who assigned and when, see migrations 0014, 0015 and 0021)
 function assignInvalid(ids) {
-  if (!guard() || !needRole(canAssignInvalid, "Only Marketing and Admins can assign invalid leads.")) return;
+  if (!guard() || !needRole(canAssignInvalid, "Only Admins, Managers and Marketing can assign invalid leads.")) return;
   const recs = ids.map(id => byId("invalidleads", id)).filter(Boolean); if (!recs.length) return;
   const users = (S.settings.users || []).filter(u => roleOf(u) === "Sales Rep"); // active Sales Reps only
   const load = u => S.data.invalidleads.filter(r => r.owner === u).length;
@@ -1761,6 +1777,7 @@ function searchAll(q) {
   q = q.trim().toLowerCase(); if (q.length < 2) return [];
   const out = [];
   for (const m of MOD_KEYS) {
+    if (!canOpen(m)) continue;
     const M = MODULES[m]; const hits = [];
     for (const r of vis(m)) {
       const hay = [M.title(r), r.email, r.phone, r.mobile, r.company, r.number, r.code, lookupName("accounts", r.accountId)].filter(Boolean).join(" ").toLowerCase();
@@ -1796,10 +1813,10 @@ const ACT = {
   massDelete: el => { const m = el.dataset.m; const st = lvState(m); if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; confirmBox(`Delete ${st.sel.size} ${MODULES[m].label.toLowerCase()}?`, "This permanently removes the selected records and their notes.", () => { [...st.sel].forEach(id => deleteRecord(m, id)); toast(`Deleted ${st.sel.size} records`); st.sel.clear(); }); },
   massUpdate: el => massUpdate(el.dataset.m),
   massOwner: el => massUpdate(el.dataset.m, true),
-  exportCsv: el => { const m = el.dataset.m; const st = lvState(m); const rows = el.dataset.sel ? S.data[m].filter(r => st.sel.has(r.id)) : listRows(m); exportRows(m, rows, "xlsx"); },
+  exportCsv: el => { if (!isManagerUp()) return; const m = el.dataset.m; const st = lvState(m); const rows = el.dataset.sel ? S.data[m].filter(r => st.sel.has(r.id)) : listRows(m); exportRows(m, rows, "xlsx"); },
   importCsv: el => importCsv(el.dataset.m),
-  moduleMenu: el => { const m = el.dataset.m; showMenu(el, [...(DOC_MODS.includes(m) || noCreate(m) || !isManagerUp() ? [] : [{ label: `Bulk import ${MODULES[m].label} (Excel / CSV)`, icon: "upload", fn: () => bulkImport(m) }]), { label: "Export this view to Excel", icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") }, "-", { label: "Select all in view", icon: "check", fn: () => { const st = lvState(m); listRows(m).forEach(r => st.sel.add(r.id)); if (m === "deals") S.dealMode = "list"; scheduleRender(); } }]); },
-  createMenu: el => showMenu(el, [...MOD_KEYS.filter(m => !noCreate(m)).map(m => ({ label: MODULES[m].one, icon: MODULES[m].icon, fn: () => openForm(m) }))]),
+  moduleMenu: el => { const m = el.dataset.m; showMenu(el, [...(DOC_MODS.includes(m) || noCreate(m) || !isManagerUp() ? [] : [{ label: `Bulk import ${MODULES[m].label} (Excel / CSV)`, icon: "upload", fn: () => bulkImport(m) }]), ...(isManagerUp() ? [{ label: "Export this view to Excel", icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") }, "-"] : []), { label: "Select all in view", icon: "check", fn: () => { const st = lvState(m); listRows(m).forEach(r => st.sel.add(r.id)); if (m === "deals") S.dealMode = "list"; scheduleRender(); } }]); },
+  createMenu: el => showMenu(el, [...MOD_KEYS.filter(m => !noCreate(m) && canOpen(m) && canTouch(m, null)).map(m => ({ label: MODULES[m].one, icon: MODULES[m].icon, fn: () => openForm(m) }))]),
   recMenu: el => { const m = el.dataset.m, id = el.dataset.id; const r = byId(m, id); showMenu(el, [{ label: "Clone", icon: "copy", fn: () => { const c = clone(r); delete c.id; delete c.number; delete c.timeline; if (c.name) c.name += " (copy)"; else if (c.subject) c.subject += " (copy)"; openForm(m, null, c); } }, { label: "Edit", icon: "edit", fn: () => openForm(m, r) }, ...(isAdmin() ? ["-", { label: "Delete", icon: "trash", fn: () => { if (!guard()) return; confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” and its notes will be permanently removed.`, () => { deleteRecord(m, id); S.detail = null; toast(`${MODULES[m].one} deleted`); scheduleRender(); }); } }] : [])]); },
   dtab: el => { S.detail.tab = el.dataset.v; scheduleRender(); },
   jump: el => { if (S.detail.tab !== "overview") { S.detail.tab = "overview"; render(); } $("#" + el.dataset.v)?.scrollIntoView({ behavior: "smooth", block: "start" }); },
@@ -1885,7 +1902,58 @@ function wire() {
   });
   window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (h && (MODULES[h] || ["home", "activities", "reports", "automation", "settings", "templates", "forecasts"].includes(h)) && h !== S.route) go(h); });
 }
-function afterRender() { }
+function afterRender() {
+  const el = S.route === "home" && !S.detail ? document.getElementById("leadActivity") : null;
+  mountLeadActivity(el, el ? leadActivityProps() : null);
+}
+
+// ---------- lead activity & performance (Home, under the dashboard)
+// "Attended" = something this person did on a lead: a status or field change in the lead's
+// timeline, a call attempt, a note or an email (notes). Creating/importing a lead and handing it
+// to someone (owner change) don't count. A lead counts once per date; on different dates, once each.
+const LA_SKIP = /^(Record created|Lead Owner changed)/;
+const LA_COLORS = { "Not Contacted": "#8aa4d6", Prospecting: "#c77700", Engaged: "#4f7be0", Qualified: "#1f9d61", "Negotiation/Proposal Sent": "#7b4dd6", "Closed Won": "#0f7b4a", "Closed Lost": "#d23f3f", Junk: "#8a8f99", Converted: "#0e8f8f" };
+const LA_SPARE = ["#a3134f", "#e08a00", "#2f6fb0", "#5aa36a", "#b05a9e", "#6d7a8c", "#c0563a", "#3a9aa0"];
+const LA_ALL_USERS = "__all";
+function leadActivityData(user, days) {
+  const today = todayStr(); const since = days ? addDays(todayStr(), -(days - 1)) : "";
+  const isAll = user === LA_ALL_USERS;
+  const leads = vis("leads"); const byLead = new Map(leads.map(r => [r.id, r]));
+  const todayLeadsCount = leads.filter(r => String(r.createdAt || r.leadCreatedAt || "").slice(0, 10) === today).length;
+  const assignedCount = leads.filter(r => {
+    if (isAll ? !r.owner : r.owner !== user) return false;
+    if (!days) return true;
+    const d = String(leadAssignDate(r) || "").slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= since && d <= today;
+  }).length;
+  const perDay = new Map(); // date → Set(lead id)
+  const hit = (id, at) => { const d = String(at || "").slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < since || d > today) return; let set = perDay.get(d); if (!set) perDay.set(d, (set = new Set())); set.add(id); };
+  for (const r of leads) for (const t of r.timeline || []) if (t && (isAll ? !!t.by : t.by === user) && !LA_SKIP.test(String(t.msg || ""))) hit(r.id, t.at);
+  for (const n of S.data.notes || []) if (n.module === "leads" && (isAll ? !!n.by : n.by === user) && byLead.has(n.recordId)) hit(n.recordId, n.at);
+  const attended = new Set(); perDay.forEach(set => set.forEach(id => attended.add(id)));
+  const statusOf = r => r.leadStatus || "Not Contacted";
+  const counts = new Map(); attended.forEach(id => { const s = statusOf(byLead.get(id)); counts.set(s, (counts.get(s) || 0) + 1); });
+  const order = s => { const i = LEAD_STATUSES.indexOf(s); return i < 0 ? 99 : i; };
+  let spare = 0;
+  const statuses = [...counts].sort((a, b) => order(a[0]) - order(b[0]) || b[1] - a[1]).map(([status, count]) => ({ status, count, color: LA_COLORS[status] || LA_SPARE[spare++ % LA_SPARE.length] }));
+  const lab = d => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
+  // chart: every day in the period (zeros included); "All time" shows only days with activity
+  let chart;
+  if (days) { chart = []; for (let i = days - 1; i >= 0; i--) { const d = addDays(todayStr(), -i); chart.push({ label: lab(d).slice(0, 5), count: perDay.get(d)?.size || 0 }); } }
+  else { chart = [...perDay].sort((a, b) => a[0].localeCompare(b[0])).map(([date, set]) => ({ label: lab(date), count: set.size })); if (!chart.length) chart = [{ label: lab(today), count: 0 }]; }
+  let totalTouches = 0; perDay.forEach(set => { totalTouches += set.size; });
+  return { allLeadsCount: leads.length, todayLeadsCount, assignedCount, totalLeads: attended.size, totalTouches, activeDays: perDay.size, statuses, chart };
+}
+function leadActivityProps() {
+  const users = isManagerUp() ? [LA_ALL_USERS, ...new Set([S.me, ...(S.settings.users || [])])] : [S.me]; // a Sales Rep sees only their own
+  if (!users.includes(S.laUser)) S.laUser = S.me;
+  if (S.laDays == null) S.laDays = 30;
+  return {
+    user: S.laUser, users, days: S.laDays, ...leadActivityData(S.laUser, S.laDays),
+    onUser: u => { S.laUser = u; scheduleRender(); },
+    onDays: d => { S.laDays = d; scheduleRender(); },
+  };
+}
 
 // ---------- boot
 async function boot() {
@@ -1914,529 +1982,529 @@ const QRLib = (function () {
   const __defs = {}, __cache = {};
   function __req(n) { n = n.replace('./', ''); if (__cache[n]) return __cache[n].exports; const module = { exports: {} }; __cache[n] = module; __defs[n](module, module.exports, __req); return module.exports; }
   __defs['QRMode'] = function (module, exports, require) {
-module.exports = {
-    MODE_NUMBER :       1 << 0,
-    MODE_ALPHA_NUM :    1 << 1,
-    MODE_8BIT_BYTE :    1 << 2,
-    MODE_KANJI :        1 << 3
-};
+    module.exports = {
+      MODE_NUMBER: 1 << 0,
+      MODE_ALPHA_NUM: 1 << 1,
+      MODE_8BIT_BYTE: 1 << 2,
+      MODE_KANJI: 1 << 3
+    };
 
   };
   __defs['QRErrorCorrectLevel'] = function (module, exports, require) {
-module.exports = {
-	L : 1,
-	M : 0,
-	Q : 3,
-	H : 2
-};
+    module.exports = {
+      L: 1,
+      M: 0,
+      Q: 3,
+      H: 2
+    };
 
 
   };
   __defs['QRMaskPattern'] = function (module, exports, require) {
-module.exports = {
-	PATTERN000 : 0,
-	PATTERN001 : 1,
-	PATTERN010 : 2,
-	PATTERN011 : 3,
-	PATTERN100 : 4,
-	PATTERN101 : 5,
-	PATTERN110 : 6,
-	PATTERN111 : 7
-};
+    module.exports = {
+      PATTERN000: 0,
+      PATTERN001: 1,
+      PATTERN010: 2,
+      PATTERN011: 3,
+      PATTERN100: 4,
+      PATTERN101: 5,
+      PATTERN110: 6,
+      PATTERN111: 7
+    };
 
   };
   __defs['QRMath'] = function (module, exports, require) {
-var QRMath = {
+    var QRMath = {
 
-	glog : function(n) {
-	
-		if (n < 1) {
-			throw new Error("glog(" + n + ")");
-		}
-		
-		return QRMath.LOG_TABLE[n];
-	},
-	
-	gexp : function(n) {
-	
-		while (n < 0) {
-			n += 255;
-		}
-	
-		while (n >= 256) {
-			n -= 255;
-		}
-	
-		return QRMath.EXP_TABLE[n];
-	},
-	
-	EXP_TABLE : new Array(256),
-	
-	LOG_TABLE : new Array(256)
+      glog: function (n) {
 
-};
-	
-for (var i = 0; i < 8; i++) {
-	QRMath.EXP_TABLE[i] = 1 << i;
-}
-for (var i = 8; i < 256; i++) {
-	QRMath.EXP_TABLE[i] = QRMath.EXP_TABLE[i - 4]
-		^ QRMath.EXP_TABLE[i - 5]
-		^ QRMath.EXP_TABLE[i - 6]
-		^ QRMath.EXP_TABLE[i - 8];
-}
-for (var i = 0; i < 255; i++) {
-	QRMath.LOG_TABLE[QRMath.EXP_TABLE[i] ] = i;
-}
+        if (n < 1) {
+          throw new Error("glog(" + n + ")");
+        }
 
-module.exports = QRMath;
+        return QRMath.LOG_TABLE[n];
+      },
+
+      gexp: function (n) {
+
+        while (n < 0) {
+          n += 255;
+        }
+
+        while (n >= 256) {
+          n -= 255;
+        }
+
+        return QRMath.EXP_TABLE[n];
+      },
+
+      EXP_TABLE: new Array(256),
+
+      LOG_TABLE: new Array(256)
+
+    };
+
+    for (var i = 0; i < 8; i++) {
+      QRMath.EXP_TABLE[i] = 1 << i;
+    }
+    for (var i = 8; i < 256; i++) {
+      QRMath.EXP_TABLE[i] = QRMath.EXP_TABLE[i - 4]
+        ^ QRMath.EXP_TABLE[i - 5]
+        ^ QRMath.EXP_TABLE[i - 6]
+        ^ QRMath.EXP_TABLE[i - 8];
+    }
+    for (var i = 0; i < 255; i++) {
+      QRMath.LOG_TABLE[QRMath.EXP_TABLE[i]] = i;
+    }
+
+    module.exports = QRMath;
 
   };
   __defs['QRPolynomial'] = function (module, exports, require) {
-var QRMath = require('./QRMath');
+    var QRMath = require('./QRMath');
 
-function QRPolynomial(num, shift) {
-	if (num.length === undefined) {
-		throw new Error(num.length + "/" + shift);
-	}
+    function QRPolynomial(num, shift) {
+      if (num.length === undefined) {
+        throw new Error(num.length + "/" + shift);
+      }
 
-	var offset = 0;
+      var offset = 0;
 
-	while (offset < num.length && num[offset] === 0) {
-		offset++;
-	}
+      while (offset < num.length && num[offset] === 0) {
+        offset++;
+      }
 
-	this.num = new Array(num.length - offset + shift);
-	for (var i = 0; i < num.length - offset; i++) {
-		this.num[i] = num[i + offset];
-	}
-}
+      this.num = new Array(num.length - offset + shift);
+      for (var i = 0; i < num.length - offset; i++) {
+        this.num[i] = num[i + offset];
+      }
+    }
 
-QRPolynomial.prototype = {
+    QRPolynomial.prototype = {
 
-	get : function(index) {
-		return this.num[index];
-	},
-	
-	getLength : function() {
-		return this.num.length;
-	},
-	
-	multiply : function(e) {
-	
-		var num = new Array(this.getLength() + e.getLength() - 1);
-	
-		for (var i = 0; i < this.getLength(); i++) {
-			for (var j = 0; j < e.getLength(); j++) {
-				num[i + j] ^= QRMath.gexp(QRMath.glog(this.get(i) ) + QRMath.glog(e.get(j) ) );
-			}
-		}
-	
-		return new QRPolynomial(num, 0);
-	},
-	
-	mod : function(e) {
-	
-		if (this.getLength() - e.getLength() < 0) {
-			return this;
-		}
-	
-		var ratio = QRMath.glog(this.get(0) ) - QRMath.glog(e.get(0) );
-	
-		var num = new Array(this.getLength() );
-		
-		for (var i = 0; i < this.getLength(); i++) {
-			num[i] = this.get(i);
-		}
-		
-		for (var x = 0; x < e.getLength(); x++) {
-			num[x] ^= QRMath.gexp(QRMath.glog(e.get(x) ) + ratio);
-		}
-	
-		// recursive call
-		return new QRPolynomial(num, 0).mod(e);
-	}
-};
+      get: function (index) {
+        return this.num[index];
+      },
 
-module.exports = QRPolynomial;
+      getLength: function () {
+        return this.num.length;
+      },
+
+      multiply: function (e) {
+
+        var num = new Array(this.getLength() + e.getLength() - 1);
+
+        for (var i = 0; i < this.getLength(); i++) {
+          for (var j = 0; j < e.getLength(); j++) {
+            num[i + j] ^= QRMath.gexp(QRMath.glog(this.get(i)) + QRMath.glog(e.get(j)));
+          }
+        }
+
+        return new QRPolynomial(num, 0);
+      },
+
+      mod: function (e) {
+
+        if (this.getLength() - e.getLength() < 0) {
+          return this;
+        }
+
+        var ratio = QRMath.glog(this.get(0)) - QRMath.glog(e.get(0));
+
+        var num = new Array(this.getLength());
+
+        for (var i = 0; i < this.getLength(); i++) {
+          num[i] = this.get(i);
+        }
+
+        for (var x = 0; x < e.getLength(); x++) {
+          num[x] ^= QRMath.gexp(QRMath.glog(e.get(x)) + ratio);
+        }
+
+        // recursive call
+        return new QRPolynomial(num, 0).mod(e);
+      }
+    };
+
+    module.exports = QRPolynomial;
 
   };
   __defs['QR8bitByte'] = function (module, exports, require) {
-var QRMode = require('./QRMode');
+    var QRMode = require('./QRMode');
 
-function QR8bitByte(data) {
-	this.mode = QRMode.MODE_8BIT_BYTE;
-	this.data = data;
-}
+    function QR8bitByte(data) {
+      this.mode = QRMode.MODE_8BIT_BYTE;
+      this.data = data;
+    }
 
-QR8bitByte.prototype = {
+    QR8bitByte.prototype = {
 
-	getLength : function() {
-		return this.data.length;
-	},
-	
-	write : function(buffer) {
-		for (var i = 0; i < this.data.length; i++) {
-			// not JIS ...
-			buffer.put(this.data.charCodeAt(i), 8);
-		}
-	}
-};
+      getLength: function () {
+        return this.data.length;
+      },
 
-module.exports = QR8bitByte;
+      write: function (buffer) {
+        for (var i = 0; i < this.data.length; i++) {
+          // not JIS ...
+          buffer.put(this.data.charCodeAt(i), 8);
+        }
+      }
+    };
+
+    module.exports = QR8bitByte;
 
   };
   __defs['QRBitBuffer'] = function (module, exports, require) {
-function QRBitBuffer() {
-	this.buffer = [];
-	this.length = 0;
-}
+    function QRBitBuffer() {
+      this.buffer = [];
+      this.length = 0;
+    }
 
-QRBitBuffer.prototype = {
+    QRBitBuffer.prototype = {
 
-	get : function(index) {
-		var bufIndex = Math.floor(index / 8);
-		return ( (this.buffer[bufIndex] >>> (7 - index % 8) ) & 1) == 1;
-	},
-	
-	put : function(num, length) {
-		for (var i = 0; i < length; i++) {
-			this.putBit( ( (num >>> (length - i - 1) ) & 1) == 1);
-		}
-	},
-	
-	getLengthInBits : function() {
-		return this.length;
-	},
-	
-	putBit : function(bit) {
-	
-		var bufIndex = Math.floor(this.length / 8);
-		if (this.buffer.length <= bufIndex) {
-			this.buffer.push(0);
-		}
-	
-		if (bit) {
-			this.buffer[bufIndex] |= (0x80 >>> (this.length % 8) );
-		}
-	
-		this.length++;
-	}
-};
+      get: function (index) {
+        var bufIndex = Math.floor(index / 8);
+        return ((this.buffer[bufIndex] >>> (7 - index % 8)) & 1) == 1;
+      },
 
-module.exports = QRBitBuffer;
+      put: function (num, length) {
+        for (var i = 0; i < length; i++) {
+          this.putBit(((num >>> (length - i - 1)) & 1) == 1);
+        }
+      },
+
+      getLengthInBits: function () {
+        return this.length;
+      },
+
+      putBit: function (bit) {
+
+        var bufIndex = Math.floor(this.length / 8);
+        if (this.buffer.length <= bufIndex) {
+          this.buffer.push(0);
+        }
+
+        if (bit) {
+          this.buffer[bufIndex] |= (0x80 >>> (this.length % 8));
+        }
+
+        this.length++;
+      }
+    };
+
+    module.exports = QRBitBuffer;
 
   };
   __defs['QRRSBlock'] = function (module, exports, require) {
-var QRErrorCorrectLevel = require('./QRErrorCorrectLevel');
+    var QRErrorCorrectLevel = require('./QRErrorCorrectLevel');
 
-function QRRSBlock(totalCount, dataCount) {
-	this.totalCount = totalCount;
-	this.dataCount  = dataCount;
-}
+    function QRRSBlock(totalCount, dataCount) {
+      this.totalCount = totalCount;
+      this.dataCount = dataCount;
+    }
 
-QRRSBlock.RS_BLOCK_TABLE = [
+    QRRSBlock.RS_BLOCK_TABLE = [
 
-	// L
-	// M
-	// Q
-	// H
+      // L
+      // M
+      // Q
+      // H
 
-	// 1
-	[1, 26, 19],
-	[1, 26, 16],
-	[1, 26, 13],
-	[1, 26, 9],
-	
-	// 2
-	[1, 44, 34],
-	[1, 44, 28],
-	[1, 44, 22],
-	[1, 44, 16],
+      // 1
+      [1, 26, 19],
+      [1, 26, 16],
+      [1, 26, 13],
+      [1, 26, 9],
 
-	// 3
-	[1, 70, 55],
-	[1, 70, 44],
-	[2, 35, 17],
-	[2, 35, 13],
+      // 2
+      [1, 44, 34],
+      [1, 44, 28],
+      [1, 44, 22],
+      [1, 44, 16],
 
-	// 4		
-	[1, 100, 80],
-	[2, 50, 32],
-	[2, 50, 24],
-	[4, 25, 9],
-	
-	// 5
-	[1, 134, 108],
-	[2, 67, 43],
-	[2, 33, 15, 2, 34, 16],
-	[2, 33, 11, 2, 34, 12],
-	
-	// 6
-	[2, 86, 68],
-	[4, 43, 27],
-	[4, 43, 19],
-	[4, 43, 15],
-	
-	// 7		
-	[2, 98, 78],
-	[4, 49, 31],
-	[2, 32, 14, 4, 33, 15],
-	[4, 39, 13, 1, 40, 14],
-	
-	// 8
-	[2, 121, 97],
-	[2, 60, 38, 2, 61, 39],
-	[4, 40, 18, 2, 41, 19],
-	[4, 40, 14, 2, 41, 15],
-	
-	// 9
-	[2, 146, 116],
-	[3, 58, 36, 2, 59, 37],
-	[4, 36, 16, 4, 37, 17],
-	[4, 36, 12, 4, 37, 13],
-	
-	// 10		
-	[2, 86, 68, 2, 87, 69],
-	[4, 69, 43, 1, 70, 44],
-	[6, 43, 19, 2, 44, 20],
-	[6, 43, 15, 2, 44, 16],
+      // 3
+      [1, 70, 55],
+      [1, 70, 44],
+      [2, 35, 17],
+      [2, 35, 13],
 
-	// 11
-	[4, 101, 81],
-	[1, 80, 50, 4, 81, 51],
-	[4, 50, 22, 4, 51, 23],
-	[3, 36, 12, 8, 37, 13],
+      // 4		
+      [1, 100, 80],
+      [2, 50, 32],
+      [2, 50, 24],
+      [4, 25, 9],
 
-	// 12
-	[2, 116, 92, 2, 117, 93],
-	[6, 58, 36, 2, 59, 37],
-	[4, 46, 20, 6, 47, 21],
-	[7, 42, 14, 4, 43, 15],
+      // 5
+      [1, 134, 108],
+      [2, 67, 43],
+      [2, 33, 15, 2, 34, 16],
+      [2, 33, 11, 2, 34, 12],
 
-	// 13
-	[4, 133, 107],
-	[8, 59, 37, 1, 60, 38],
-	[8, 44, 20, 4, 45, 21],
-	[12, 33, 11, 4, 34, 12],
+      // 6
+      [2, 86, 68],
+      [4, 43, 27],
+      [4, 43, 19],
+      [4, 43, 15],
 
-	// 14
-	[3, 145, 115, 1, 146, 116],
-	[4, 64, 40, 5, 65, 41],
-	[11, 36, 16, 5, 37, 17],
-	[11, 36, 12, 5, 37, 13],
+      // 7		
+      [2, 98, 78],
+      [4, 49, 31],
+      [2, 32, 14, 4, 33, 15],
+      [4, 39, 13, 1, 40, 14],
 
-	// 15
-	[5, 109, 87, 1, 110, 88],
-	[5, 65, 41, 5, 66, 42],
-	[5, 54, 24, 7, 55, 25],
-	[11, 36, 12],
+      // 8
+      [2, 121, 97],
+      [2, 60, 38, 2, 61, 39],
+      [4, 40, 18, 2, 41, 19],
+      [4, 40, 14, 2, 41, 15],
 
-	// 16
-	[5, 122, 98, 1, 123, 99],
-	[7, 73, 45, 3, 74, 46],
-	[15, 43, 19, 2, 44, 20],
-	[3, 45, 15, 13, 46, 16],
+      // 9
+      [2, 146, 116],
+      [3, 58, 36, 2, 59, 37],
+      [4, 36, 16, 4, 37, 17],
+      [4, 36, 12, 4, 37, 13],
 
-	// 17
-	[1, 135, 107, 5, 136, 108],
-	[10, 74, 46, 1, 75, 47],
-	[1, 50, 22, 15, 51, 23],
-	[2, 42, 14, 17, 43, 15],
+      // 10		
+      [2, 86, 68, 2, 87, 69],
+      [4, 69, 43, 1, 70, 44],
+      [6, 43, 19, 2, 44, 20],
+      [6, 43, 15, 2, 44, 16],
 
-	// 18
-	[5, 150, 120, 1, 151, 121],
-	[9, 69, 43, 4, 70, 44],
-	[17, 50, 22, 1, 51, 23],
-	[2, 42, 14, 19, 43, 15],
+      // 11
+      [4, 101, 81],
+      [1, 80, 50, 4, 81, 51],
+      [4, 50, 22, 4, 51, 23],
+      [3, 36, 12, 8, 37, 13],
 
-	// 19
-	[3, 141, 113, 4, 142, 114],
-	[3, 70, 44, 11, 71, 45],
-	[17, 47, 21, 4, 48, 22],
-	[9, 39, 13, 16, 40, 14],
+      // 12
+      [2, 116, 92, 2, 117, 93],
+      [6, 58, 36, 2, 59, 37],
+      [4, 46, 20, 6, 47, 21],
+      [7, 42, 14, 4, 43, 15],
 
-	// 20
-	[3, 135, 107, 5, 136, 108],
-	[3, 67, 41, 13, 68, 42],
-	[15, 54, 24, 5, 55, 25],
-	[15, 43, 15, 10, 44, 16],
+      // 13
+      [4, 133, 107],
+      [8, 59, 37, 1, 60, 38],
+      [8, 44, 20, 4, 45, 21],
+      [12, 33, 11, 4, 34, 12],
 
-	// 21
-	[4, 144, 116, 4, 145, 117],
-	[17, 68, 42],
-	[17, 50, 22, 6, 51, 23],
-	[19, 46, 16, 6, 47, 17],
+      // 14
+      [3, 145, 115, 1, 146, 116],
+      [4, 64, 40, 5, 65, 41],
+      [11, 36, 16, 5, 37, 17],
+      [11, 36, 12, 5, 37, 13],
 
-	// 22
-	[2, 139, 111, 7, 140, 112],
-	[17, 74, 46],
-	[7, 54, 24, 16, 55, 25],
-	[34, 37, 13],
+      // 15
+      [5, 109, 87, 1, 110, 88],
+      [5, 65, 41, 5, 66, 42],
+      [5, 54, 24, 7, 55, 25],
+      [11, 36, 12],
 
-	// 23
-	[4, 151, 121, 5, 152, 122],
-	[4, 75, 47, 14, 76, 48],
-	[11, 54, 24, 14, 55, 25],
-	[16, 45, 15, 14, 46, 16],
+      // 16
+      [5, 122, 98, 1, 123, 99],
+      [7, 73, 45, 3, 74, 46],
+      [15, 43, 19, 2, 44, 20],
+      [3, 45, 15, 13, 46, 16],
 
-	// 24
-	[6, 147, 117, 4, 148, 118],
-	[6, 73, 45, 14, 74, 46],
-	[11, 54, 24, 16, 55, 25],
-	[30, 46, 16, 2, 47, 17],
+      // 17
+      [1, 135, 107, 5, 136, 108],
+      [10, 74, 46, 1, 75, 47],
+      [1, 50, 22, 15, 51, 23],
+      [2, 42, 14, 17, 43, 15],
 
-	// 25
-	[8, 132, 106, 4, 133, 107],
-	[8, 75, 47, 13, 76, 48],
-	[7, 54, 24, 22, 55, 25],
-	[22, 45, 15, 13, 46, 16],
+      // 18
+      [5, 150, 120, 1, 151, 121],
+      [9, 69, 43, 4, 70, 44],
+      [17, 50, 22, 1, 51, 23],
+      [2, 42, 14, 19, 43, 15],
 
-	// 26
-	[10, 142, 114, 2, 143, 115],
-	[19, 74, 46, 4, 75, 47],
-	[28, 50, 22, 6, 51, 23],
-	[33, 46, 16, 4, 47, 17],
+      // 19
+      [3, 141, 113, 4, 142, 114],
+      [3, 70, 44, 11, 71, 45],
+      [17, 47, 21, 4, 48, 22],
+      [9, 39, 13, 16, 40, 14],
 
-	// 27
-	[8, 152, 122, 4, 153, 123],
-	[22, 73, 45, 3, 74, 46],
-	[8, 53, 23, 26, 54, 24],
-	[12, 45, 15, 28, 46, 16],
+      // 20
+      [3, 135, 107, 5, 136, 108],
+      [3, 67, 41, 13, 68, 42],
+      [15, 54, 24, 5, 55, 25],
+      [15, 43, 15, 10, 44, 16],
 
-	// 28
-	[3, 147, 117, 10, 148, 118],
-	[3, 73, 45, 23, 74, 46],
-	[4, 54, 24, 31, 55, 25],
-	[11, 45, 15, 31, 46, 16],
+      // 21
+      [4, 144, 116, 4, 145, 117],
+      [17, 68, 42],
+      [17, 50, 22, 6, 51, 23],
+      [19, 46, 16, 6, 47, 17],
 
-	// 29
-	[7, 146, 116, 7, 147, 117],
-	[21, 73, 45, 7, 74, 46],
-	[1, 53, 23, 37, 54, 24],
-	[19, 45, 15, 26, 46, 16],
+      // 22
+      [2, 139, 111, 7, 140, 112],
+      [17, 74, 46],
+      [7, 54, 24, 16, 55, 25],
+      [34, 37, 13],
 
-	// 30
-	[5, 145, 115, 10, 146, 116],
-	[19, 75, 47, 10, 76, 48],
-	[15, 54, 24, 25, 55, 25],
-	[23, 45, 15, 25, 46, 16],
+      // 23
+      [4, 151, 121, 5, 152, 122],
+      [4, 75, 47, 14, 76, 48],
+      [11, 54, 24, 14, 55, 25],
+      [16, 45, 15, 14, 46, 16],
 
-	// 31
-	[13, 145, 115, 3, 146, 116],
-	[2, 74, 46, 29, 75, 47],
-	[42, 54, 24, 1, 55, 25],
-	[23, 45, 15, 28, 46, 16],
+      // 24
+      [6, 147, 117, 4, 148, 118],
+      [6, 73, 45, 14, 74, 46],
+      [11, 54, 24, 16, 55, 25],
+      [30, 46, 16, 2, 47, 17],
 
-	// 32
-	[17, 145, 115],
-	[10, 74, 46, 23, 75, 47],
-	[10, 54, 24, 35, 55, 25],
-	[19, 45, 15, 35, 46, 16],
+      // 25
+      [8, 132, 106, 4, 133, 107],
+      [8, 75, 47, 13, 76, 48],
+      [7, 54, 24, 22, 55, 25],
+      [22, 45, 15, 13, 46, 16],
 
-	// 33
-	[17, 145, 115, 1, 146, 116],
-	[14, 74, 46, 21, 75, 47],
-	[29, 54, 24, 19, 55, 25],
-	[11, 45, 15, 46, 46, 16],
+      // 26
+      [10, 142, 114, 2, 143, 115],
+      [19, 74, 46, 4, 75, 47],
+      [28, 50, 22, 6, 51, 23],
+      [33, 46, 16, 4, 47, 17],
 
-	// 34
-	[13, 145, 115, 6, 146, 116],
-	[14, 74, 46, 23, 75, 47],
-	[44, 54, 24, 7, 55, 25],
-	[59, 46, 16, 1, 47, 17],
+      // 27
+      [8, 152, 122, 4, 153, 123],
+      [22, 73, 45, 3, 74, 46],
+      [8, 53, 23, 26, 54, 24],
+      [12, 45, 15, 28, 46, 16],
 
-	// 35
-	[12, 151, 121, 7, 152, 122],
-	[12, 75, 47, 26, 76, 48],
-	[39, 54, 24, 14, 55, 25],
-	[22, 45, 15, 41, 46, 16],
+      // 28
+      [3, 147, 117, 10, 148, 118],
+      [3, 73, 45, 23, 74, 46],
+      [4, 54, 24, 31, 55, 25],
+      [11, 45, 15, 31, 46, 16],
 
-	// 36
-	[6, 151, 121, 14, 152, 122],
-	[6, 75, 47, 34, 76, 48],
-	[46, 54, 24, 10, 55, 25],
-	[2, 45, 15, 64, 46, 16],
+      // 29
+      [7, 146, 116, 7, 147, 117],
+      [21, 73, 45, 7, 74, 46],
+      [1, 53, 23, 37, 54, 24],
+      [19, 45, 15, 26, 46, 16],
 
-	// 37
-	[17, 152, 122, 4, 153, 123],
-	[29, 74, 46, 14, 75, 47],
-	[49, 54, 24, 10, 55, 25],
-	[24, 45, 15, 46, 46, 16],
+      // 30
+      [5, 145, 115, 10, 146, 116],
+      [19, 75, 47, 10, 76, 48],
+      [15, 54, 24, 25, 55, 25],
+      [23, 45, 15, 25, 46, 16],
 
-	// 38
-	[4, 152, 122, 18, 153, 123],
-	[13, 74, 46, 32, 75, 47],
-	[48, 54, 24, 14, 55, 25],
-	[42, 45, 15, 32, 46, 16],
+      // 31
+      [13, 145, 115, 3, 146, 116],
+      [2, 74, 46, 29, 75, 47],
+      [42, 54, 24, 1, 55, 25],
+      [23, 45, 15, 28, 46, 16],
 
-	// 39
-	[20, 147, 117, 4, 148, 118],
-	[40, 75, 47, 7, 76, 48],
-	[43, 54, 24, 22, 55, 25],
-	[10, 45, 15, 67, 46, 16],
+      // 32
+      [17, 145, 115],
+      [10, 74, 46, 23, 75, 47],
+      [10, 54, 24, 35, 55, 25],
+      [19, 45, 15, 35, 46, 16],
 
-	// 40
-	[19, 148, 118, 6, 149, 119],
-	[18, 75, 47, 31, 76, 48],
-	[34, 54, 24, 34, 55, 25],
-	[20, 45, 15, 61, 46, 16]
-];
+      // 33
+      [17, 145, 115, 1, 146, 116],
+      [14, 74, 46, 21, 75, 47],
+      [29, 54, 24, 19, 55, 25],
+      [11, 45, 15, 46, 46, 16],
 
-QRRSBlock.getRSBlocks = function(typeNumber, errorCorrectLevel) {
-	
-	var rsBlock = QRRSBlock.getRsBlockTable(typeNumber, errorCorrectLevel);
-	
-	if (rsBlock === undefined) {
-		throw new Error("bad rs block @ typeNumber:" + typeNumber + "/errorCorrectLevel:" + errorCorrectLevel);
-	}
+      // 34
+      [13, 145, 115, 6, 146, 116],
+      [14, 74, 46, 23, 75, 47],
+      [44, 54, 24, 7, 55, 25],
+      [59, 46, 16, 1, 47, 17],
 
-	var length = rsBlock.length / 3;
-	
-	var list = [];
-	
-	for (var i = 0; i < length; i++) {
+      // 35
+      [12, 151, 121, 7, 152, 122],
+      [12, 75, 47, 26, 76, 48],
+      [39, 54, 24, 14, 55, 25],
+      [22, 45, 15, 41, 46, 16],
 
-		var count = rsBlock[i * 3 + 0];
-		var totalCount = rsBlock[i * 3 + 1];
-		var dataCount  = rsBlock[i * 3 + 2];
+      // 36
+      [6, 151, 121, 14, 152, 122],
+      [6, 75, 47, 34, 76, 48],
+      [46, 54, 24, 10, 55, 25],
+      [2, 45, 15, 64, 46, 16],
 
-		for (var j = 0; j < count; j++) {
-			list.push(new QRRSBlock(totalCount, dataCount) );	
-		}
-	}
-	
-	return list;
-};
+      // 37
+      [17, 152, 122, 4, 153, 123],
+      [29, 74, 46, 14, 75, 47],
+      [49, 54, 24, 10, 55, 25],
+      [24, 45, 15, 46, 46, 16],
 
-QRRSBlock.getRsBlockTable = function(typeNumber, errorCorrectLevel) {
+      // 38
+      [4, 152, 122, 18, 153, 123],
+      [13, 74, 46, 32, 75, 47],
+      [48, 54, 24, 14, 55, 25],
+      [42, 45, 15, 32, 46, 16],
 
-	switch(errorCorrectLevel) {
-	case QRErrorCorrectLevel.L :
-		return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 0];
-	case QRErrorCorrectLevel.M :
-		return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 1];
-	case QRErrorCorrectLevel.Q :
-		return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 2];
-	case QRErrorCorrectLevel.H :
-		return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 3];
-	default :
-		return undefined;
-	}
-};
+      // 39
+      [20, 147, 117, 4, 148, 118],
+      [40, 75, 47, 7, 76, 48],
+      [43, 54, 24, 22, 55, 25],
+      [10, 45, 15, 67, 46, 16],
 
-module.exports = QRRSBlock;
+      // 40
+      [19, 148, 118, 6, 149, 119],
+      [18, 75, 47, 31, 76, 48],
+      [34, 54, 24, 34, 55, 25],
+      [20, 45, 15, 61, 46, 16]
+    ];
+
+    QRRSBlock.getRSBlocks = function (typeNumber, errorCorrectLevel) {
+
+      var rsBlock = QRRSBlock.getRsBlockTable(typeNumber, errorCorrectLevel);
+
+      if (rsBlock === undefined) {
+        throw new Error("bad rs block @ typeNumber:" + typeNumber + "/errorCorrectLevel:" + errorCorrectLevel);
+      }
+
+      var length = rsBlock.length / 3;
+
+      var list = [];
+
+      for (var i = 0; i < length; i++) {
+
+        var count = rsBlock[i * 3 + 0];
+        var totalCount = rsBlock[i * 3 + 1];
+        var dataCount = rsBlock[i * 3 + 2];
+
+        for (var j = 0; j < count; j++) {
+          list.push(new QRRSBlock(totalCount, dataCount));
+        }
+      }
+
+      return list;
+    };
+
+    QRRSBlock.getRsBlockTable = function (typeNumber, errorCorrectLevel) {
+
+      switch (errorCorrectLevel) {
+        case QRErrorCorrectLevel.L:
+          return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 0];
+        case QRErrorCorrectLevel.M:
+          return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 1];
+        case QRErrorCorrectLevel.Q:
+          return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 2];
+        case QRErrorCorrectLevel.H:
+          return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 3];
+        default:
+          return undefined;
+      }
+    };
+
+    module.exports = QRRSBlock;
 
   };
   __defs['QRUtil'] = function (module, exports, require) {
-var QRMode = require('./QRMode');
-var QRPolynomial = require('./QRPolynomial');
-var QRMath = require('./QRMath');
-var QRMaskPattern = require('./QRMaskPattern');
+    var QRMode = require('./QRMode');
+    var QRPolynomial = require('./QRPolynomial');
+    var QRMath = require('./QRMath');
+    var QRMaskPattern = require('./QRMaskPattern');
 
-var QRUtil = {
+    var QRUtil = {
 
-    PATTERN_POSITION_TABLE : [
+      PATTERN_POSITION_TABLE: [
         [],
         [6, 18],
         [6, 22],
@@ -2447,7 +2515,7 @@ var QRUtil = {
         [6, 24, 42],
         [6, 26, 46],
         [6, 28, 50],
-        [6, 30, 54],        
+        [6, 30, 54],
         [6, 32, 58],
         [6, 34, 62],
         [6, 26, 46, 66],
@@ -2477,695 +2545,695 @@ var QRUtil = {
         [6, 32, 58, 84, 110, 136, 162],
         [6, 26, 54, 82, 110, 138, 166],
         [6, 30, 58, 86, 114, 142, 170]
-    ],
+      ],
 
-    G15 : (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | (1 << 0),
-    G18 : (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | (1 << 0),
-    G15_MASK : (1 << 14) | (1 << 12) | (1 << 10)    | (1 << 4) | (1 << 1),
+      G15: (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | (1 << 0),
+      G18: (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | (1 << 0),
+      G15_MASK: (1 << 14) | (1 << 12) | (1 << 10) | (1 << 4) | (1 << 1),
 
-    getBCHTypeInfo : function(data) {
+      getBCHTypeInfo: function (data) {
         var d = data << 10;
         while (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G15) >= 0) {
-            d ^= (QRUtil.G15 << (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G15) ) );    
+          d ^= (QRUtil.G15 << (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G15)));
         }
-        return ( (data << 10) | d) ^ QRUtil.G15_MASK;
-    },
+        return ((data << 10) | d) ^ QRUtil.G15_MASK;
+      },
 
-    getBCHTypeNumber : function(data) {
+      getBCHTypeNumber: function (data) {
         var d = data << 12;
         while (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G18) >= 0) {
-            d ^= (QRUtil.G18 << (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G18) ) );    
+          d ^= (QRUtil.G18 << (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G18)));
         }
         return (data << 12) | d;
-    },
+      },
 
-    getBCHDigit : function(data) {
+      getBCHDigit: function (data) {
 
         var digit = 0;
 
         while (data !== 0) {
-            digit++;
-            data >>>= 1;
+          digit++;
+          data >>>= 1;
         }
 
         return digit;
-    },
+      },
 
-    getPatternPosition : function(typeNumber) {
+      getPatternPosition: function (typeNumber) {
         return QRUtil.PATTERN_POSITION_TABLE[typeNumber - 1];
-    },
+      },
 
-    getMask : function(maskPattern, i, j) {
-        
+      getMask: function (maskPattern, i, j) {
+
         switch (maskPattern) {
-            
-        case QRMaskPattern.PATTERN000 : return (i + j) % 2 === 0;
-        case QRMaskPattern.PATTERN001 : return i % 2 === 0;
-        case QRMaskPattern.PATTERN010 : return j % 3 === 0;
-        case QRMaskPattern.PATTERN011 : return (i + j) % 3 === 0;
-        case QRMaskPattern.PATTERN100 : return (Math.floor(i / 2) + Math.floor(j / 3) ) % 2 === 0;
-        case QRMaskPattern.PATTERN101 : return (i * j) % 2 + (i * j) % 3 === 0;
-        case QRMaskPattern.PATTERN110 : return ( (i * j) % 2 + (i * j) % 3) % 2 === 0;
-        case QRMaskPattern.PATTERN111 : return ( (i * j) % 3 + (i + j) % 2) % 2 === 0;
 
-        default :
+          case QRMaskPattern.PATTERN000: return (i + j) % 2 === 0;
+          case QRMaskPattern.PATTERN001: return i % 2 === 0;
+          case QRMaskPattern.PATTERN010: return j % 3 === 0;
+          case QRMaskPattern.PATTERN011: return (i + j) % 3 === 0;
+          case QRMaskPattern.PATTERN100: return (Math.floor(i / 2) + Math.floor(j / 3)) % 2 === 0;
+          case QRMaskPattern.PATTERN101: return (i * j) % 2 + (i * j) % 3 === 0;
+          case QRMaskPattern.PATTERN110: return ((i * j) % 2 + (i * j) % 3) % 2 === 0;
+          case QRMaskPattern.PATTERN111: return ((i * j) % 3 + (i + j) % 2) % 2 === 0;
+
+          default:
             throw new Error("bad maskPattern:" + maskPattern);
         }
-    },
+      },
 
-    getErrorCorrectPolynomial : function(errorCorrectLength) {
+      getErrorCorrectPolynomial: function (errorCorrectLength) {
 
         var a = new QRPolynomial([1], 0);
 
         for (var i = 0; i < errorCorrectLength; i++) {
-            a = a.multiply(new QRPolynomial([1, QRMath.gexp(i)], 0) );
+          a = a.multiply(new QRPolynomial([1, QRMath.gexp(i)], 0));
         }
 
         return a;
-    },
+      },
 
-    getLengthInBits : function(mode, type) {
+      getLengthInBits: function (mode, type) {
 
         if (1 <= type && type < 10) {
 
-            // 1 - 9
+          // 1 - 9
 
-            switch(mode) {
-            case QRMode.MODE_NUMBER     : return 10;
-            case QRMode.MODE_ALPHA_NUM  : return 9;
-            case QRMode.MODE_8BIT_BYTE  : return 8;
-            case QRMode.MODE_KANJI      : return 8;
-            default :
-                throw new Error("mode:" + mode);
-            }
+          switch (mode) {
+            case QRMode.MODE_NUMBER: return 10;
+            case QRMode.MODE_ALPHA_NUM: return 9;
+            case QRMode.MODE_8BIT_BYTE: return 8;
+            case QRMode.MODE_KANJI: return 8;
+            default:
+              throw new Error("mode:" + mode);
+          }
 
         } else if (type < 27) {
 
-            // 10 - 26
+          // 10 - 26
 
-            switch(mode) {
-            case QRMode.MODE_NUMBER     : return 12;
-            case QRMode.MODE_ALPHA_NUM  : return 11;
-            case QRMode.MODE_8BIT_BYTE  : return 16;
-            case QRMode.MODE_KANJI      : return 10;
-            default :
-                throw new Error("mode:" + mode);
-            }
+          switch (mode) {
+            case QRMode.MODE_NUMBER: return 12;
+            case QRMode.MODE_ALPHA_NUM: return 11;
+            case QRMode.MODE_8BIT_BYTE: return 16;
+            case QRMode.MODE_KANJI: return 10;
+            default:
+              throw new Error("mode:" + mode);
+          }
 
         } else if (type < 41) {
 
-            // 27 - 40
+          // 27 - 40
 
-            switch(mode) {
-            case QRMode.MODE_NUMBER     : return 14;
-            case QRMode.MODE_ALPHA_NUM  : return 13;
-            case QRMode.MODE_8BIT_BYTE  : return 16;
-            case QRMode.MODE_KANJI      : return 12;
-            default :
-                throw new Error("mode:" + mode);
-            }
+          switch (mode) {
+            case QRMode.MODE_NUMBER: return 14;
+            case QRMode.MODE_ALPHA_NUM: return 13;
+            case QRMode.MODE_8BIT_BYTE: return 16;
+            case QRMode.MODE_KANJI: return 12;
+            default:
+              throw new Error("mode:" + mode);
+          }
 
         } else {
-            throw new Error("type:" + type);
+          throw new Error("type:" + type);
         }
-    },
+      },
 
-    getLostPoint : function(qrCode) {
-        
+      getLostPoint: function (qrCode) {
+
         var moduleCount = qrCode.getModuleCount();
         var lostPoint = 0;
-        var row = 0; 
+        var row = 0;
         var col = 0;
 
-        
+
         // LEVEL1
-        
+
         for (row = 0; row < moduleCount; row++) {
 
-            for (col = 0; col < moduleCount; col++) {
+          for (col = 0; col < moduleCount; col++) {
 
-                var sameCount = 0;
-                var dark = qrCode.isDark(row, col);
+            var sameCount = 0;
+            var dark = qrCode.isDark(row, col);
 
-                for (var r = -1; r <= 1; r++) {
+            for (var r = -1; r <= 1; r++) {
 
-                    if (row + r < 0 || moduleCount <= row + r) {
-                        continue;
-                    }
+              if (row + r < 0 || moduleCount <= row + r) {
+                continue;
+              }
 
-                    for (var c = -1; c <= 1; c++) {
+              for (var c = -1; c <= 1; c++) {
 
-                        if (col + c < 0 || moduleCount <= col + c) {
-                            continue;
-                        }
-
-                        if (r === 0 && c === 0) {
-                            continue;
-                        }
-
-                        if (dark === qrCode.isDark(row + r, col + c) ) {
-                            sameCount++;
-                        }
-                    }
+                if (col + c < 0 || moduleCount <= col + c) {
+                  continue;
                 }
 
-                if (sameCount > 5) {
-                    lostPoint += (3 + sameCount - 5);
+                if (r === 0 && c === 0) {
+                  continue;
                 }
+
+                if (dark === qrCode.isDark(row + r, col + c)) {
+                  sameCount++;
+                }
+              }
             }
+
+            if (sameCount > 5) {
+              lostPoint += (3 + sameCount - 5);
+            }
+          }
         }
 
         // LEVEL2
 
         for (row = 0; row < moduleCount - 1; row++) {
-            for (col = 0; col < moduleCount - 1; col++) {
-                var count = 0;
-                if (qrCode.isDark(row,     col    ) ) count++;
-                if (qrCode.isDark(row + 1, col    ) ) count++;
-                if (qrCode.isDark(row,     col + 1) ) count++;
-                if (qrCode.isDark(row + 1, col + 1) ) count++;
-                if (count === 0 || count === 4) {
-                    lostPoint += 3;
-                }
+          for (col = 0; col < moduleCount - 1; col++) {
+            var count = 0;
+            if (qrCode.isDark(row, col)) count++;
+            if (qrCode.isDark(row + 1, col)) count++;
+            if (qrCode.isDark(row, col + 1)) count++;
+            if (qrCode.isDark(row + 1, col + 1)) count++;
+            if (count === 0 || count === 4) {
+              lostPoint += 3;
             }
+          }
         }
 
         // LEVEL3
 
         for (row = 0; row < moduleCount; row++) {
-            for (col = 0; col < moduleCount - 6; col++) {
-                if (qrCode.isDark(row, col) && 
-                        !qrCode.isDark(row, col + 1) && 
-                         qrCode.isDark(row, col + 2) && 
-                         qrCode.isDark(row, col + 3) && 
-                         qrCode.isDark(row, col + 4) && 
-                        !qrCode.isDark(row, col + 5) && 
-                         qrCode.isDark(row, col + 6) ) {
-                    lostPoint += 40;
-                }
+          for (col = 0; col < moduleCount - 6; col++) {
+            if (qrCode.isDark(row, col) &&
+              !qrCode.isDark(row, col + 1) &&
+              qrCode.isDark(row, col + 2) &&
+              qrCode.isDark(row, col + 3) &&
+              qrCode.isDark(row, col + 4) &&
+              !qrCode.isDark(row, col + 5) &&
+              qrCode.isDark(row, col + 6)) {
+              lostPoint += 40;
             }
+          }
         }
 
         for (col = 0; col < moduleCount; col++) {
-            for (row = 0; row < moduleCount - 6; row++) {
-                if (qrCode.isDark(row, col) &&
-                        !qrCode.isDark(row + 1, col) &&
-                         qrCode.isDark(row + 2, col) &&
-                         qrCode.isDark(row + 3, col) &&
-                         qrCode.isDark(row + 4, col) &&
-                        !qrCode.isDark(row + 5, col) &&
-                         qrCode.isDark(row + 6, col) ) {
-                    lostPoint += 40;
-                }
+          for (row = 0; row < moduleCount - 6; row++) {
+            if (qrCode.isDark(row, col) &&
+              !qrCode.isDark(row + 1, col) &&
+              qrCode.isDark(row + 2, col) &&
+              qrCode.isDark(row + 3, col) &&
+              qrCode.isDark(row + 4, col) &&
+              !qrCode.isDark(row + 5, col) &&
+              qrCode.isDark(row + 6, col)) {
+              lostPoint += 40;
             }
+          }
         }
 
         // LEVEL4
-        
+
         var darkCount = 0;
 
         for (col = 0; col < moduleCount; col++) {
-            for (row = 0; row < moduleCount; row++) {
-                if (qrCode.isDark(row, col) ) {
-                    darkCount++;
-                }
+          for (row = 0; row < moduleCount; row++) {
+            if (qrCode.isDark(row, col)) {
+              darkCount++;
             }
+          }
         }
-        
+
         var ratio = Math.abs(100 * darkCount / moduleCount / moduleCount - 50) / 5;
         lostPoint += ratio * 10;
 
-        return lostPoint;       
-    }
+        return lostPoint;
+      }
 
-};
+    };
 
-module.exports = QRUtil;
+    module.exports = QRUtil;
 
   };
   __defs['index'] = function (module, exports, require) {
-//---------------------------------------------------------------------
-// QRCode for JavaScript
-//
-// Copyright (c) 2009 Kazuhiko Arase
-//
-// URL: http://www.d-project.com/
-//
-// Licensed under the MIT license:
-//   http://www.opensource.org/licenses/mit-license.php
-//
-// The word "QR Code" is registered trademark of 
-// DENSO WAVE INCORPORATED
-//   http://www.denso-wave.com/qrcode/faqpatent-e.html
-//
-//---------------------------------------------------------------------
-// Modified to work in node for this project (and some refactoring)
-//---------------------------------------------------------------------
+    //---------------------------------------------------------------------
+    // QRCode for JavaScript
+    //
+    // Copyright (c) 2009 Kazuhiko Arase
+    //
+    // URL: http://www.d-project.com/
+    //
+    // Licensed under the MIT license:
+    //   http://www.opensource.org/licenses/mit-license.php
+    //
+    // The word "QR Code" is registered trademark of 
+    // DENSO WAVE INCORPORATED
+    //   http://www.denso-wave.com/qrcode/faqpatent-e.html
+    //
+    //---------------------------------------------------------------------
+    // Modified to work in node for this project (and some refactoring)
+    //---------------------------------------------------------------------
 
-var QR8bitByte = require('./QR8bitByte');
-var QRUtil = require('./QRUtil');
-var QRPolynomial = require('./QRPolynomial');
-var QRRSBlock = require('./QRRSBlock');
-var QRBitBuffer = require('./QRBitBuffer');
+    var QR8bitByte = require('./QR8bitByte');
+    var QRUtil = require('./QRUtil');
+    var QRPolynomial = require('./QRPolynomial');
+    var QRRSBlock = require('./QRRSBlock');
+    var QRBitBuffer = require('./QRBitBuffer');
 
-function QRCode(typeNumber, errorCorrectLevel) {
-	this.typeNumber = typeNumber;
-	this.errorCorrectLevel = errorCorrectLevel;
-	this.modules = null;
-	this.moduleCount = 0;
-	this.dataCache = null;
-	this.dataList = [];
-}
+    function QRCode(typeNumber, errorCorrectLevel) {
+      this.typeNumber = typeNumber;
+      this.errorCorrectLevel = errorCorrectLevel;
+      this.modules = null;
+      this.moduleCount = 0;
+      this.dataCache = null;
+      this.dataList = [];
+    }
 
-QRCode.prototype = {
-	
-	addData : function(data) {
-		var newData = new QR8bitByte(data);
-		this.dataList.push(newData);
-		this.dataCache = null;
-	},
-	
-	isDark : function(row, col) {
-		if (row < 0 || this.moduleCount <= row || col < 0 || this.moduleCount <= col) {
-			throw new Error(row + "," + col);
-		}
-		return this.modules[row][col];
-	},
+    QRCode.prototype = {
 
-	getModuleCount : function() {
-		return this.moduleCount;
-	},
-	
-	make : function() {
-		// Calculate automatically typeNumber if provided is < 1
-		if (this.typeNumber < 1 ){
-			var typeNumber = 1;
-			for (typeNumber = 1; typeNumber < 40; typeNumber++) {
-				var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, this.errorCorrectLevel);
+      addData: function (data) {
+        var newData = new QR8bitByte(data);
+        this.dataList.push(newData);
+        this.dataCache = null;
+      },
 
-				var buffer = new QRBitBuffer();
-				var totalDataCount = 0;
-				for (var i = 0; i < rsBlocks.length; i++) {
-					totalDataCount += rsBlocks[i].dataCount;
-				}
+      isDark: function (row, col) {
+        if (row < 0 || this.moduleCount <= row || col < 0 || this.moduleCount <= col) {
+          throw new Error(row + "," + col);
+        }
+        return this.modules[row][col];
+      },
 
-				for (var x = 0; x < this.dataList.length; x++) {
-					var data = this.dataList[x];
-					buffer.put(data.mode, 4);
-					buffer.put(data.getLength(), QRUtil.getLengthInBits(data.mode, typeNumber) );
-					data.write(buffer);
-				}
-				if (buffer.getLengthInBits() <= totalDataCount * 8)
-					break;
-			}
-			this.typeNumber = typeNumber;
-		}
-		this.makeImpl(false, this.getBestMaskPattern() );
-	},
-	
-	makeImpl : function(test, maskPattern) {
-		
-		this.moduleCount = this.typeNumber * 4 + 17;
-		this.modules = new Array(this.moduleCount);
-		
-		for (var row = 0; row < this.moduleCount; row++) {
-			
-			this.modules[row] = new Array(this.moduleCount);
-			
-			for (var col = 0; col < this.moduleCount; col++) {
-				this.modules[row][col] = null;//(col + row) % 3;
-			}
-		}
-	
-		this.setupPositionProbePattern(0, 0);
-		this.setupPositionProbePattern(this.moduleCount - 7, 0);
-		this.setupPositionProbePattern(0, this.moduleCount - 7);
-		this.setupPositionAdjustPattern();
-		this.setupTimingPattern();
-		this.setupTypeInfo(test, maskPattern);
-		
-		if (this.typeNumber >= 7) {
-			this.setupTypeNumber(test);
-		}
-	
-		if (this.dataCache === null) {
-			this.dataCache = QRCode.createData(this.typeNumber, this.errorCorrectLevel, this.dataList);
-		}
-	
-		this.mapData(this.dataCache, maskPattern);
-	},
+      getModuleCount: function () {
+        return this.moduleCount;
+      },
 
-	setupPositionProbePattern : function(row, col)  {
-		
-		for (var r = -1; r <= 7; r++) {
-			
-			if (row + r <= -1 || this.moduleCount <= row + r) continue;
-			
-			for (var c = -1; c <= 7; c++) {
-				
-				if (col + c <= -1 || this.moduleCount <= col + c) continue;
-				
-				if ( (0 <= r && r <= 6 && (c === 0 || c === 6) ) || 
-                     (0 <= c && c <= 6 && (r === 0 || r === 6) ) || 
-                     (2 <= r && r <= 4 && 2 <= c && c <= 4) ) {
-					this.modules[row + r][col + c] = true;
-				} else {
-					this.modules[row + r][col + c] = false;
-				}
-			}		
-		}		
-	},
-	
-	getBestMaskPattern : function() {
-	
-		var minLostPoint = 0;
-		var pattern = 0;
-	
-		for (var i = 0; i < 8; i++) {
-			
-			this.makeImpl(true, i);
-	
-			var lostPoint = QRUtil.getLostPoint(this);
-	
-			if (i === 0 || minLostPoint >  lostPoint) {
-				minLostPoint = lostPoint;
-				pattern = i;
-			}
-		}
-	
-		return pattern;
-	},
-	
-	createMovieClip : function(target_mc, instance_name, depth) {
-	
-		var qr_mc = target_mc.createEmptyMovieClip(instance_name, depth);
-		var cs = 1;
-	
-		this.make();
+      make: function () {
+        // Calculate automatically typeNumber if provided is < 1
+        if (this.typeNumber < 1) {
+          var typeNumber = 1;
+          for (typeNumber = 1; typeNumber < 40; typeNumber++) {
+            var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, this.errorCorrectLevel);
 
-		for (var row = 0; row < this.modules.length; row++) {
-			
-			var y = row * cs;
-			
-			for (var col = 0; col < this.modules[row].length; col++) {
-	
-				var x = col * cs;
-				var dark = this.modules[row][col];
-			
-				if (dark) {
-					qr_mc.beginFill(0, 100);
-					qr_mc.moveTo(x, y);
-					qr_mc.lineTo(x + cs, y);
-					qr_mc.lineTo(x + cs, y + cs);
-					qr_mc.lineTo(x, y + cs);
-					qr_mc.endFill();
-				}
-			}
-		}
-		
-		return qr_mc;
-	},
+            var buffer = new QRBitBuffer();
+            var totalDataCount = 0;
+            for (var i = 0; i < rsBlocks.length; i++) {
+              totalDataCount += rsBlocks[i].dataCount;
+            }
 
-	setupTimingPattern : function() {
-		
-		for (var r = 8; r < this.moduleCount - 8; r++) {
-			if (this.modules[r][6] !== null) {
-				continue;
-			}
-			this.modules[r][6] = (r % 2 === 0);
-		}
-	
-		for (var c = 8; c < this.moduleCount - 8; c++) {
-			if (this.modules[6][c] !== null) {
-				continue;
-			}
-			this.modules[6][c] = (c % 2 === 0);
-		}
-	},
-	
-	setupPositionAdjustPattern : function() {
-	
-		var pos = QRUtil.getPatternPosition(this.typeNumber);
-		
-		for (var i = 0; i < pos.length; i++) {
-		
-			for (var j = 0; j < pos.length; j++) {
-			
-				var row = pos[i];
-				var col = pos[j];
-				
-				if (this.modules[row][col] !== null) {
-					continue;
-				}
-				
-				for (var r = -2; r <= 2; r++) {
-				
-					for (var c = -2; c <= 2; c++) {
-					
-						if (Math.abs(r) === 2 || 
-                            Math.abs(c) === 2 ||
-                            (r === 0 && c === 0) ) {
-							this.modules[row + r][col + c] = true;
-						} else {
-							this.modules[row + r][col + c] = false;
-						}
-					}
-				}
-			}
-		}
-	},
-	
-	setupTypeNumber : function(test) {
-	
-		var bits = QRUtil.getBCHTypeNumber(this.typeNumber);
+            for (var x = 0; x < this.dataList.length; x++) {
+              var data = this.dataList[x];
+              buffer.put(data.mode, 4);
+              buffer.put(data.getLength(), QRUtil.getLengthInBits(data.mode, typeNumber));
+              data.write(buffer);
+            }
+            if (buffer.getLengthInBits() <= totalDataCount * 8)
+              break;
+          }
+          this.typeNumber = typeNumber;
+        }
+        this.makeImpl(false, this.getBestMaskPattern());
+      },
+
+      makeImpl: function (test, maskPattern) {
+
+        this.moduleCount = this.typeNumber * 4 + 17;
+        this.modules = new Array(this.moduleCount);
+
+        for (var row = 0; row < this.moduleCount; row++) {
+
+          this.modules[row] = new Array(this.moduleCount);
+
+          for (var col = 0; col < this.moduleCount; col++) {
+            this.modules[row][col] = null;//(col + row) % 3;
+          }
+        }
+
+        this.setupPositionProbePattern(0, 0);
+        this.setupPositionProbePattern(this.moduleCount - 7, 0);
+        this.setupPositionProbePattern(0, this.moduleCount - 7);
+        this.setupPositionAdjustPattern();
+        this.setupTimingPattern();
+        this.setupTypeInfo(test, maskPattern);
+
+        if (this.typeNumber >= 7) {
+          this.setupTypeNumber(test);
+        }
+
+        if (this.dataCache === null) {
+          this.dataCache = QRCode.createData(this.typeNumber, this.errorCorrectLevel, this.dataList);
+        }
+
+        this.mapData(this.dataCache, maskPattern);
+      },
+
+      setupPositionProbePattern: function (row, col) {
+
+        for (var r = -1; r <= 7; r++) {
+
+          if (row + r <= -1 || this.moduleCount <= row + r) continue;
+
+          for (var c = -1; c <= 7; c++) {
+
+            if (col + c <= -1 || this.moduleCount <= col + c) continue;
+
+            if ((0 <= r && r <= 6 && (c === 0 || c === 6)) ||
+              (0 <= c && c <= 6 && (r === 0 || r === 6)) ||
+              (2 <= r && r <= 4 && 2 <= c && c <= 4)) {
+              this.modules[row + r][col + c] = true;
+            } else {
+              this.modules[row + r][col + c] = false;
+            }
+          }
+        }
+      },
+
+      getBestMaskPattern: function () {
+
+        var minLostPoint = 0;
+        var pattern = 0;
+
+        for (var i = 0; i < 8; i++) {
+
+          this.makeImpl(true, i);
+
+          var lostPoint = QRUtil.getLostPoint(this);
+
+          if (i === 0 || minLostPoint > lostPoint) {
+            minLostPoint = lostPoint;
+            pattern = i;
+          }
+        }
+
+        return pattern;
+      },
+
+      createMovieClip: function (target_mc, instance_name, depth) {
+
+        var qr_mc = target_mc.createEmptyMovieClip(instance_name, depth);
+        var cs = 1;
+
+        this.make();
+
+        for (var row = 0; row < this.modules.length; row++) {
+
+          var y = row * cs;
+
+          for (var col = 0; col < this.modules[row].length; col++) {
+
+            var x = col * cs;
+            var dark = this.modules[row][col];
+
+            if (dark) {
+              qr_mc.beginFill(0, 100);
+              qr_mc.moveTo(x, y);
+              qr_mc.lineTo(x + cs, y);
+              qr_mc.lineTo(x + cs, y + cs);
+              qr_mc.lineTo(x, y + cs);
+              qr_mc.endFill();
+            }
+          }
+        }
+
+        return qr_mc;
+      },
+
+      setupTimingPattern: function () {
+
+        for (var r = 8; r < this.moduleCount - 8; r++) {
+          if (this.modules[r][6] !== null) {
+            continue;
+          }
+          this.modules[r][6] = (r % 2 === 0);
+        }
+
+        for (var c = 8; c < this.moduleCount - 8; c++) {
+          if (this.modules[6][c] !== null) {
+            continue;
+          }
+          this.modules[6][c] = (c % 2 === 0);
+        }
+      },
+
+      setupPositionAdjustPattern: function () {
+
+        var pos = QRUtil.getPatternPosition(this.typeNumber);
+
+        for (var i = 0; i < pos.length; i++) {
+
+          for (var j = 0; j < pos.length; j++) {
+
+            var row = pos[i];
+            var col = pos[j];
+
+            if (this.modules[row][col] !== null) {
+              continue;
+            }
+
+            for (var r = -2; r <= 2; r++) {
+
+              for (var c = -2; c <= 2; c++) {
+
+                if (Math.abs(r) === 2 ||
+                  Math.abs(c) === 2 ||
+                  (r === 0 && c === 0)) {
+                  this.modules[row + r][col + c] = true;
+                } else {
+                  this.modules[row + r][col + c] = false;
+                }
+              }
+            }
+          }
+        }
+      },
+
+      setupTypeNumber: function (test) {
+
+        var bits = QRUtil.getBCHTypeNumber(this.typeNumber);
         var mod;
-	
-		for (var i = 0; i < 18; i++) {
-			mod = (!test && ( (bits >> i) & 1) === 1);
-			this.modules[Math.floor(i / 3)][i % 3 + this.moduleCount - 8 - 3] = mod;
-		}
-	
-		for (var x = 0; x < 18; x++) {
-			mod = (!test && ( (bits >> x) & 1) === 1);
-			this.modules[x % 3 + this.moduleCount - 8 - 3][Math.floor(x / 3)] = mod;
-		}
-	},
-	
-	setupTypeInfo : function(test, maskPattern) {
-	
-		var data = (this.errorCorrectLevel << 3) | maskPattern;
-		var bits = QRUtil.getBCHTypeInfo(data);
+
+        for (var i = 0; i < 18; i++) {
+          mod = (!test && ((bits >> i) & 1) === 1);
+          this.modules[Math.floor(i / 3)][i % 3 + this.moduleCount - 8 - 3] = mod;
+        }
+
+        for (var x = 0; x < 18; x++) {
+          mod = (!test && ((bits >> x) & 1) === 1);
+          this.modules[x % 3 + this.moduleCount - 8 - 3][Math.floor(x / 3)] = mod;
+        }
+      },
+
+      setupTypeInfo: function (test, maskPattern) {
+
+        var data = (this.errorCorrectLevel << 3) | maskPattern;
+        var bits = QRUtil.getBCHTypeInfo(data);
         var mod;
-	
-		// vertical		
-		for (var v = 0; v < 15; v++) {
-	
-			mod = (!test && ( (bits >> v) & 1) === 1);
-	
-			if (v < 6) {
-				this.modules[v][8] = mod;
-			} else if (v < 8) {
-				this.modules[v + 1][8] = mod;
-			} else {
-				this.modules[this.moduleCount - 15 + v][8] = mod;
-			}
-		}
-	
-		// horizontal
-		for (var h = 0; h < 15; h++) {
-	
-			mod = (!test && ( (bits >> h) & 1) === 1);
-			
-			if (h < 8) {
-				this.modules[8][this.moduleCount - h - 1] = mod;
-			} else if (h < 9) {
-				this.modules[8][15 - h - 1 + 1] = mod;
-			} else {
-				this.modules[8][15 - h - 1] = mod;
-			}
-		}
-	
-		// fixed module
-		this.modules[this.moduleCount - 8][8] = (!test);
-	
-	},
-	
-	mapData : function(data, maskPattern) {
-		
-		var inc = -1;
-		var row = this.moduleCount - 1;
-		var bitIndex = 7;
-		var byteIndex = 0;
-		
-		for (var col = this.moduleCount - 1; col > 0; col -= 2) {
-	
-			if (col === 6) col--;
-	
-			while (true) {
-	
-				for (var c = 0; c < 2; c++) {
-					
-					if (this.modules[row][col - c] === null) {
-						
-						var dark = false;
-	
-						if (byteIndex < data.length) {
-							dark = ( ( (data[byteIndex] >>> bitIndex) & 1) === 1);
-						}
-	
-						var mask = QRUtil.getMask(maskPattern, row, col - c);
-	
-						if (mask) {
-							dark = !dark;
-						}
-						
-						this.modules[row][col - c] = dark;
-						bitIndex--;
-	
-						if (bitIndex === -1) {
-							byteIndex++;
-							bitIndex = 7;
-						}
-					}
-				}
-								
-				row += inc;
-	
-				if (row < 0 || this.moduleCount <= row) {
-					row -= inc;
-					inc = -inc;
-					break;
-				}
-			}
-		}
-		
-	}
 
-};
+        // vertical		
+        for (var v = 0; v < 15; v++) {
 
-QRCode.PAD0 = 0xEC;
-QRCode.PAD1 = 0x11;
+          mod = (!test && ((bits >> v) & 1) === 1);
 
-QRCode.createData = function(typeNumber, errorCorrectLevel, dataList) {
-	
-	var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, errorCorrectLevel);
-	
-	var buffer = new QRBitBuffer();
-	
-	for (var i = 0; i < dataList.length; i++) {
-		var data = dataList[i];
-		buffer.put(data.mode, 4);
-		buffer.put(data.getLength(), QRUtil.getLengthInBits(data.mode, typeNumber) );
-		data.write(buffer);
-	}
+          if (v < 6) {
+            this.modules[v][8] = mod;
+          } else if (v < 8) {
+            this.modules[v + 1][8] = mod;
+          } else {
+            this.modules[this.moduleCount - 15 + v][8] = mod;
+          }
+        }
 
-	// calc num max data.
-	var totalDataCount = 0;
-	for (var x = 0; x < rsBlocks.length; x++) {
-		totalDataCount += rsBlocks[x].dataCount;
-	}
+        // horizontal
+        for (var h = 0; h < 15; h++) {
 
-	if (buffer.getLengthInBits() > totalDataCount * 8) {
-		throw new Error("code length overflow. (" + 
-            buffer.getLengthInBits() + 
-            ">" +  
-            totalDataCount * 8 + 
-            ")");
-	}
+          mod = (!test && ((bits >> h) & 1) === 1);
 
-	// end code
-	if (buffer.getLengthInBits() + 4 <= totalDataCount * 8) {
-		buffer.put(0, 4);
-	}
+          if (h < 8) {
+            this.modules[8][this.moduleCount - h - 1] = mod;
+          } else if (h < 9) {
+            this.modules[8][15 - h - 1 + 1] = mod;
+          } else {
+            this.modules[8][15 - h - 1] = mod;
+          }
+        }
 
-	// padding
-	while (buffer.getLengthInBits() % 8 !== 0) {
-		buffer.putBit(false);
-	}
+        // fixed module
+        this.modules[this.moduleCount - 8][8] = (!test);
 
-	// padding
-	while (true) {
-		
-		if (buffer.getLengthInBits() >= totalDataCount * 8) {
-			break;
-		}
-		buffer.put(QRCode.PAD0, 8);
-		
-		if (buffer.getLengthInBits() >= totalDataCount * 8) {
-			break;
-		}
-		buffer.put(QRCode.PAD1, 8);
-	}
+      },
 
-	return QRCode.createBytes(buffer, rsBlocks);
-};
+      mapData: function (data, maskPattern) {
 
-QRCode.createBytes = function(buffer, rsBlocks) {
+        var inc = -1;
+        var row = this.moduleCount - 1;
+        var bitIndex = 7;
+        var byteIndex = 0;
 
-	var offset = 0;
-	
-	var maxDcCount = 0;
-	var maxEcCount = 0;
-	
-	var dcdata = new Array(rsBlocks.length);
-	var ecdata = new Array(rsBlocks.length);
-	
-	for (var r = 0; r < rsBlocks.length; r++) {
+        for (var col = this.moduleCount - 1; col > 0; col -= 2) {
 
-		var dcCount = rsBlocks[r].dataCount;
-		var ecCount = rsBlocks[r].totalCount - dcCount;
+          if (col === 6) col--;
 
-		maxDcCount = Math.max(maxDcCount, dcCount);
-		maxEcCount = Math.max(maxEcCount, ecCount);
-		
-		dcdata[r] = new Array(dcCount);
-		
-		for (var i = 0; i < dcdata[r].length; i++) {
-			dcdata[r][i] = 0xff & buffer.buffer[i + offset];
-		}
-		offset += dcCount;
-		
-		var rsPoly = QRUtil.getErrorCorrectPolynomial(ecCount);
-		var rawPoly = new QRPolynomial(dcdata[r], rsPoly.getLength() - 1);
+          while (true) {
 
-		var modPoly = rawPoly.mod(rsPoly);
-		ecdata[r] = new Array(rsPoly.getLength() - 1);
-		for (var x = 0; x < ecdata[r].length; x++) {
-            var modIndex = x + modPoly.getLength() - ecdata[r].length;
-			ecdata[r][x] = (modIndex >= 0)? modPoly.get(modIndex) : 0;
-		}
+            for (var c = 0; c < 2; c++) {
 
-	}
-	
-	var totalCodeCount = 0;
-	for (var y = 0; y < rsBlocks.length; y++) {
-		totalCodeCount += rsBlocks[y].totalCount;
-	}
+              if (this.modules[row][col - c] === null) {
 
-	var data = new Array(totalCodeCount);
-	var index = 0;
+                var dark = false;
 
-	for (var z = 0; z < maxDcCount; z++) {
-		for (var s = 0; s < rsBlocks.length; s++) {
-			if (z < dcdata[s].length) {
-				data[index++] = dcdata[s][z];
-			}
-		}
-	}
+                if (byteIndex < data.length) {
+                  dark = (((data[byteIndex] >>> bitIndex) & 1) === 1);
+                }
 
-	for (var xx = 0; xx < maxEcCount; xx++) {
-		for (var t = 0; t < rsBlocks.length; t++) {
-			if (xx < ecdata[t].length) {
-				data[index++] = ecdata[t][xx];
-			}
-		}
-	}
+                var mask = QRUtil.getMask(maskPattern, row, col - c);
 
-	return data;
+                if (mask) {
+                  dark = !dark;
+                }
 
-};
+                this.modules[row][col - c] = dark;
+                bitIndex--;
 
-module.exports = QRCode;
+                if (bitIndex === -1) {
+                  byteIndex++;
+                  bitIndex = 7;
+                }
+              }
+            }
+
+            row += inc;
+
+            if (row < 0 || this.moduleCount <= row) {
+              row -= inc;
+              inc = -inc;
+              break;
+            }
+          }
+        }
+
+      }
+
+    };
+
+    QRCode.PAD0 = 0xEC;
+    QRCode.PAD1 = 0x11;
+
+    QRCode.createData = function (typeNumber, errorCorrectLevel, dataList) {
+
+      var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, errorCorrectLevel);
+
+      var buffer = new QRBitBuffer();
+
+      for (var i = 0; i < dataList.length; i++) {
+        var data = dataList[i];
+        buffer.put(data.mode, 4);
+        buffer.put(data.getLength(), QRUtil.getLengthInBits(data.mode, typeNumber));
+        data.write(buffer);
+      }
+
+      // calc num max data.
+      var totalDataCount = 0;
+      for (var x = 0; x < rsBlocks.length; x++) {
+        totalDataCount += rsBlocks[x].dataCount;
+      }
+
+      if (buffer.getLengthInBits() > totalDataCount * 8) {
+        throw new Error("code length overflow. (" +
+          buffer.getLengthInBits() +
+          ">" +
+          totalDataCount * 8 +
+          ")");
+      }
+
+      // end code
+      if (buffer.getLengthInBits() + 4 <= totalDataCount * 8) {
+        buffer.put(0, 4);
+      }
+
+      // padding
+      while (buffer.getLengthInBits() % 8 !== 0) {
+        buffer.putBit(false);
+      }
+
+      // padding
+      while (true) {
+
+        if (buffer.getLengthInBits() >= totalDataCount * 8) {
+          break;
+        }
+        buffer.put(QRCode.PAD0, 8);
+
+        if (buffer.getLengthInBits() >= totalDataCount * 8) {
+          break;
+        }
+        buffer.put(QRCode.PAD1, 8);
+      }
+
+      return QRCode.createBytes(buffer, rsBlocks);
+    };
+
+    QRCode.createBytes = function (buffer, rsBlocks) {
+
+      var offset = 0;
+
+      var maxDcCount = 0;
+      var maxEcCount = 0;
+
+      var dcdata = new Array(rsBlocks.length);
+      var ecdata = new Array(rsBlocks.length);
+
+      for (var r = 0; r < rsBlocks.length; r++) {
+
+        var dcCount = rsBlocks[r].dataCount;
+        var ecCount = rsBlocks[r].totalCount - dcCount;
+
+        maxDcCount = Math.max(maxDcCount, dcCount);
+        maxEcCount = Math.max(maxEcCount, ecCount);
+
+        dcdata[r] = new Array(dcCount);
+
+        for (var i = 0; i < dcdata[r].length; i++) {
+          dcdata[r][i] = 0xff & buffer.buffer[i + offset];
+        }
+        offset += dcCount;
+
+        var rsPoly = QRUtil.getErrorCorrectPolynomial(ecCount);
+        var rawPoly = new QRPolynomial(dcdata[r], rsPoly.getLength() - 1);
+
+        var modPoly = rawPoly.mod(rsPoly);
+        ecdata[r] = new Array(rsPoly.getLength() - 1);
+        for (var x = 0; x < ecdata[r].length; x++) {
+          var modIndex = x + modPoly.getLength() - ecdata[r].length;
+          ecdata[r][x] = (modIndex >= 0) ? modPoly.get(modIndex) : 0;
+        }
+
+      }
+
+      var totalCodeCount = 0;
+      for (var y = 0; y < rsBlocks.length; y++) {
+        totalCodeCount += rsBlocks[y].totalCount;
+      }
+
+      var data = new Array(totalCodeCount);
+      var index = 0;
+
+      for (var z = 0; z < maxDcCount; z++) {
+        for (var s = 0; s < rsBlocks.length; s++) {
+          if (z < dcdata[s].length) {
+            data[index++] = dcdata[s][z];
+          }
+        }
+      }
+
+      for (var xx = 0; xx < maxEcCount; xx++) {
+        for (var t = 0; t < rsBlocks.length; t++) {
+          if (xx < ecdata[t].length) {
+            data[index++] = ecdata[t][xx];
+          }
+        }
+      }
+
+      return data;
+
+    };
+
+    module.exports = QRCode;
 
   };
   return { QRCode: __req('index'), ECL: __req('QRErrorCorrectLevel') };
@@ -3234,7 +3302,7 @@ function invoiceData(m, r) {
   if (isInv) { const paid = paidOf(r); if (paid) after.push({ label: "Amount Paid", value: invMoney(paid) }, { label: "Balance Due", value: invMoney(Math.max(0, balanceOf(r))) }); }
   const meta = isInv ? [["Invoice #", r.number, true], ["Invoice Date", ddmmyyyy(r.invoiceDate), true], ["Due Date", ddmmyyyy(r.dueDate), false]]
     : isPro ? [["Proforma #", r.number, true], ["Date", ddmmyyyy(r.piDate || String(r.createdAt || "").slice(0, 10)), true], ["Valid Until", ddmmyyyy(r.validUntil), false]]
-    : [["Quote #", r.number, true], ["Date", ddmmyyyy(String(r.createdAt || "").slice(0, 10)), true], ["Valid Until", ddmmyyyy(r.validUntil), false]];
+      : [["Quote #", r.number, true], ["Date", ddmmyyyy(String(r.createdAt || "").slice(0, 10)), true], ["Valid Until", ddmmyyyy(r.validUntil), false]];
   const bank = (isInv || isPro) ? [["Account Name", st.accountName || st.legalName || st.company], ["Bank Name", st.bankName], ["Account Number", st.accountNo], ["IFSC Code", st.ifsc], ["Branch", st.branch], ["UPI ID", st.upiId]].filter(x => x[1] && (x[0] !== "Account Name" || st.bankName || st.accountNo)).map(([label, value]) => ({ label, value })) : [];
   return {
     title: isInv ? (r.noGst ? "INVOICE" : "TAX INVOICE") : isPro ? "PROFORMA INVOICE" : "QUOTATION",
@@ -3505,7 +3573,7 @@ function openEmail(m, id, opt = {}) {
     <div class="mf"><a class="btn" id="emMailto" target="_blank" rel="noopener">${ic("mail")}Open in mail app</a>${doc ? `<button class="btn" id="emDl">${ic("download")}PDF</button>` : ""}<span style="flex:1"></span>
       ${window.HEX_CONFIG ? "" : `<button class="btn" id="emDraft">Save as Gmail draft</button>`}<button class="btn pri" id="emSend">${ic("send")}${window.HEX_CONFIG ? "Send email" : "Send via Gmail"}</button></div>`);
   const updMailto = () => { $("#emMailto").href = `mailto:${encodeURIComponent($("#emTo").value)}?cc=${encodeURIComponent($("#emCc").value)}&subject=${encodeURIComponent($("#emSub").value)}&body=${encodeURIComponent($("#emBody").value)}`; };
-  updMailto(); ["#emTo", "#emCc", "#emSub", "#emBody"].forEach(s => $(s).addEventListener("input", updMailto));
+  updMailto();["#emTo", "#emCc", "#emSub", "#emBody"].forEach(s => $(s).addEventListener("input", updMailto));
   $("#emTpl").onchange = e => { const t = byId("templates", e.target.value); $("#emSub").value = t ? fillTemplate(t.subject, vals) : ""; $("#emBody").value = t ? fillTemplate(t.body, vals) : ""; updMailto(); };
   $("#emDl") && ($("#emDl").onclick = () => downloadDocPdf(m, id));
   $("#emMailto").onclick = () => { logMessage(m, id, `✉ Email opened in mail app to ${$("#emTo").value}\nSubject: ${$("#emSub").value}\n\n${$("#emBody").value}`); };
@@ -3658,7 +3726,7 @@ function renderAutomation() {
 function renderAssign() {
   const users = S.settings.users || [];
   return ASSIGN_MODULES.map(m => {
-    const c = assignCfg(m); const pool = (c.users || []).filter(u => users.includes(u)); const nextUser = pool.length ? pool[(Number(c.next) || 0) % pool.length] : "";
+    const c = assignCfg(m); const pool = (c.users || []).filter(u => users.includes(u) && isUserActive(u)); const nextUser = pool.length ? pool[(Number(c.next) || 0) % pool.length] : "";
     return `<div class="card sec"><div class="cardH"><h3>New ${esc(MODULES[m].label.toLowerCase())}</h3><span class="pill ${c.mode === "off" ? "" : "green"}">${c.mode === "off" ? "Off" : c.mode === "rules" ? "Rules + round robin" : "Round robin"}</span><span class="sp"></span>${nextUser && c.mode !== "off" ? `<span class="muted" style="font-size:12.5px">Next in line: <b>${esc(nextUser)}</b></span>` : ""}${canEditAuto() ? `<button class="btn sm" data-act="editAssign" data-m="${m}">${ic("edit")}Edit</button>` : ""}</div>
       <div class="cardB"><div class="rule">${c.mode === "off" ? `New ${esc(MODULES[m].label.toLowerCase())} are owned by whoever creates them.` : `${(c.rules || []).length ? `First, matching rules decide: ${(c.rules || []).map(x => `<div>• if <code>${esc(fieldOf(m, x.field)?.l || x.field)}</code> ${esc(x.op)} <code>${esc(x.value)}</code> → <b>${esc(x.user)}</b></div>`).join("")}Otherwise, records` : "Records"} rotate between <b>${pool.map(esc).join(", ") || "nobody yet"}</b>.`}</div>
       <p class="hint" style="margin-bottom:0">Applies to records created from forms (choose “Auto-assign” as owner), web forms and CSV imports without an owner column.</p></div></div>`;
@@ -3724,10 +3792,10 @@ function renderWebForms() {
   return `<div class="ph"><div class="muted">Put a form on your website; every submission becomes a new lead, auto-assigned and scored.</div><span class="sp"></span>${canEditAuto() ? `<button class="btn pri" data-act="wfNewForm">${ic("plus")}Create Web Form</button>` : ""}</div>
     ${endpoint ? "" : `<div class="banner" style="border-radius:8px;margin-bottom:14px">Your website can send submissions here once HEX CRM is deployed (e.g. on Vercel) — until then, use <b>Preview & test</b> to try a form, and the <b>Embed code</b> is ready to paste.</div>`}
     <div class="card">${forms.map(f => {
-      const subs = S.data.leads.filter(l => l.webFormId === f.id).length;
-      return `<div class="wf">${ic("form")}<div class="body"><div class="t">${esc(f.name)}</div><div class="rule">${(f.fields || []).length} fields · lead source <code>${esc(f.source || "Web Form")}</code>${f.campaignId ? ` · campaign <code>${esc(lookupName("campaigns", f.campaignId))}</code>` : ""} · ${subs} lead${subs === 1 ? "" : "s"} captured</div></div>
+    const subs = S.data.leads.filter(l => l.webFormId === f.id).length;
+    return `<div class="wf">${ic("form")}<div class="body"><div class="t">${esc(f.name)}</div><div class="rule">${(f.fields || []).length} fields · lead source <code>${esc(f.source || "Web Form")}</code>${f.campaignId ? ` · campaign <code>${esc(lookupName("campaigns", f.campaignId))}</code>` : ""} · ${subs} lead${subs === 1 ? "" : "s"} captured</div></div>
         <button class="btn sm" data-act="wfTest" data-id="${f.id}">${ic("eye")}Preview & test</button><button class="btn sm" data-act="wfEmbed" data-id="${f.id}">${ic("copy")}Embed code</button>${canEditAuto() ? `<button class="btn sm" data-act="wfEditForm" data-id="${f.id}">${ic("edit")}Edit</button>${isAdmin() ? `<button class="iconBtn" data-act="wfDelForm" data-id="${f.id}" aria-label="Delete form">${ic("trash")}</button>` : ""}` : ""}</div>`;
-    }).join("") || `<div class="empty"><b>No web forms yet</b>Create a “Contact us” form for your website in a minute.</div>`}</div>`;
+  }).join("") || `<div class="empty"><b>No web forms yet</b>Create a “Contact us” form for your website in a minute.</div>`}</div>`;
 }
 function webFormForm(existing) {
   if (!guard() || !needRole(isManagerUp)) return;
@@ -3915,7 +3983,7 @@ function autoAssignPlan() {
   const today = todayStr();
   const newToday = S.data.leads.filter(r => String(r.createdAt || "").slice(0, 10) === today);
   const todo = newToday.filter(r => !r.owner);
-  const reps = (S.settings.users || []).filter(u => roleOf(u) === "Sales Rep");
+  const reps = (S.settings.users || []).filter(u => roleOf(u) === "Sales Rep" && isUserActive(u));
   const load = new Map(reps.map(u => [u, newToday.filter(r => r.owner === u).length]));
   const before = new Map(load);
   const speaks = (u, l) => (profileOf(u).languages || []).includes(l);
@@ -3952,9 +4020,9 @@ function autoAssignLeads() {
   const n = P.moves.length;
   const tile = (label, v, cls = "") => `<div class="aaTile ${cls}"><span>${label}</span><b>${v}</b></div>`;
   const body = !P.newToday.length ? `<div class="empty"><b>No new leads today yet</b>Run this after today's leads come in from the Google Sheet.</div>`
-    : !P.reps.length ? `<div class="empty"><b>No Sales Reps to assign to</b>Add Sales Reps with their languages and state in Settings → Users & roles.</div>`
-    : !P.todo.length ? `<div class="empty"><b>All ${P.newToday.length} of today's leads already have an owner</b>Nothing to assign.</div>`
-    : `<h4 class="aaH">By state</h4><div class="tblWrap"><table class="items aaT"><thead><tr><th>State</th><th class="num">Leads</th><th>Matched by</th><th>Matching reps</th><th>Will go to</th></tr></thead><tbody>${stateRows}${unRows}</tbody></table></div>
+    : !P.reps.length ? `<div class="empty"><b>No active Sales Reps to assign to</b>Add or set Sales Reps to Active in Settings → Users &amp; roles.</div>`
+      : !P.todo.length ? `<div class="empty"><b>All ${P.newToday.length} of today's leads already have an owner</b>Nothing to assign.</div>`
+        : `<h4 class="aaH">By state</h4><div class="tblWrap"><table class="items aaT"><thead><tr><th>State</th><th class="num">Leads</th><th>Matched by</th><th>Matching reps</th><th>Will go to</th></tr></thead><tbody>${stateRows}${unRows}</tbody></table></div>
        <h4 class="aaH">By rep (today)</h4><div class="tblWrap"><table class="items aaT"><thead><tr><th>Sales Rep</th><th class="num">Had</th><th class="num">New</th><th class="num">Total</th></tr></thead><tbody>${repRows}</tbody></table></div>
        ${P.reps.some(u => !(profileOf(u).languages || []).length && !statesOf(u).length) ? `<p class="hint">Reps without states or languages only get leads that match nobody. Set them in Settings → Users & roles (✎).</p>` : ""}`;
   openModal(`<div class="mh"><h2>Auto-assign today's leads</h2><button class="iconBtn" data-act="closeModal" aria-label="Close">${ic("x")}</button></div>
@@ -4015,22 +4083,25 @@ function setUsers() {
     ${(st.users || []).map(u => `<div class="u">${avatar(u)}<span class="sp">${esc(u)}${u === S.me ? ' <span class="pill blue">You</span>' : ""}${profileLine(u)}</span>
       ${isAdmin() && window.HEX_SETPROFILE ? `<button class="iconBtn" data-act="editProfile" data-v="${esc(u)}" aria-label="Languages and states" title="Languages and states">${ic("edit")}</button>` : ""}
       <select data-change="setRole" data-u="${esc(u)}" ${isAdmin() ? "" : "disabled"} aria-label="Role">${ROLES.map(r => `<option ${r === roleOf(u) ? "selected" : ""}>${r}</option>`).join("")}</select>
+      <select class="uStatus${isUserActive(u) ? "" : " off"}" data-change="setUserStatus" data-u="${esc(u)}" ${isAdmin() ? "" : "disabled"} aria-label="Auto-assign status"><option value="Active" ${isUserActive(u) ? "selected" : ""}>Active</option><option value="Inactive" ${!isUserActive(u) ? "selected" : ""}>Inactive</option></select>
       <span class="muted" style="font-size:12px;width:80px;text-align:right">${MOD_KEYS.reduce((s, m) => s + S.data[m].filter(r => r.owner === u).length, 0)} records</span>
       ${isAdmin() && window.HEX_RESETPW && u !== S.me ? `<button class="iconBtn" data-act="resetPw" data-v="${esc(u)}" aria-label="Reset password" title="Reset password">${ic("lock")}</button>` : ""}${isAdmin() && (st.users || []).length > 1 ? `<button class="iconBtn" data-act="delUser" data-v="${esc(u)}" aria-label="Remove user">${ic("trash")}</button>` : ""}</div>`).join("")}
     ${isAdmin() && window.HEX_INVITE ? `<div class="noteBox" style="margin-top:10px;flex-wrap:wrap"><input id="newUser" class="q" style="flex:1;min-width:160px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Full name"><input id="newEmail" type="email" class="q" style="flex:1;min-width:180px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Work email"><select id="newRole" style="border:1px solid var(--line);border-radius:7px">${ROLES.map(r => `<option ${r === "Sales Rep" ? "selected" : ""}>${r}</option>`).join("")}</select><div class="newProfile">${langPicker("newLangs")}${statePicker("newStates")}<button class="btn pri" data-act="inviteUser">${ic("send")}Invite</button></div></div><p class="hint">Languages and the states they cover are needed for every new user. You get a temporary password to give them; they choose their own when they first sign in.</p>` : ""}
     ${isAdmin() && !window.HEX_INVITE ? `<div class="noteBox" style="margin-top:10px"><input id="newUser" class="q" style="flex:1;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Full name of a teammate"><select id="newRole" style="border:1px solid var(--line);border-radius:7px">${ROLES.map(r => `<option ${r === "Sales Rep" ? "selected" : ""}>${r}</option>`).join("")}</select><button class="btn" data-act="addUser">${ic("plus")}Add</button></div>` : ""}</div></div>
-    <div class="card"><div class="cardH"><h3>What each role can do</h3></div><div class="cardB">
-      <table class="items"><thead><tr><th></th><th>Admin</th><th>Manager</th><th>Sales Rep</th></tr></thead><tbody>
-      ${[["See everyone's records", 1, 1, 0], ["Edit & delete others' records", 1, 1, 0], ["Automation, targets", 1, 1, 0], ["Products & campaigns", 1, 1, 0], ["Pipelines", 1, 1, 0], ["Company, users, roles, fields", 1, 0, 0]].map(([l, a, b, c]) => `<tr><td>${l}</td>${[a, b, c].map(x => `<td>${x ? "✅" : "—"}</td>`).join("")}</tr>`).join("")}</tbody></table>
-      <p class="hint">Sales Reps see only the leads, contacts, accounts, deals, quotes, invoices, cases and activities they own. They can use products and campaigns but not change them. Each person signs in with their own email and password, and these rules are enforced by the database, not just the screen.</p></div></div></div>`;
+    <div class="card"><div class="cardH"><h3>Tab &amp; module access</h3></div><div class="cardB">
+      <table class="items permTbl"><thead><tr><th>Tab</th><th>Admin</th><th>Manager</th><th>Sales Rep</th></tr></thead><tbody>
+      ${PERM_MODULES.map(([k, l]) => `<tr><td>${esc(l)}</td><td><input type="checkbox" class="permChk" checked disabled aria-label="Admin access to ${esc(l)}"></td>${PERM_ROLES.map(r => `<td><input type="checkbox" class="permChk" data-change="setRolePerm" data-r="${esc(r)}" data-m="${esc(k)}" ${canOpenAs(r, k) ? "checked" : ""} ${isAdmin() ? "" : "disabled"} aria-label="${esc(r)} access to ${esc(l)}"></td>`).join("")}</tr>`).join("")}</tbody></table>
+      <p class="hint">Only an Admin can check or uncheck tabs for Manager and Sales Rep. Unchecked tabs are hidden from that role and blocked in the database. Sales Reps still only see records they own in owned modules.</p></div></div></div>`;
 }
 function setPipelines() {
   const can = isManagerUp();
   return `<div class="ph"><div class="muted">Run different sales processes side by side — e.g. direct sales and partner/channel deals — each with its own stages.</div><span class="sp"></span>${can ? `<button class="btn pri" data-act="editPipe">${ic("plus")}New Pipeline</button>` : ""}</div>
-    <div class="card">${pipelines().map(p => { const n = S.data.deals.filter(d => pipeIdOf(d) === p.id); const open = n.filter(isOpenDeal); return `<div class="wf">${ic("deals")}<div class="body"><div class="t">${esc(p.name)} ${p.id === pipelines()[0].id ? `<span class="pill">Default</span>` : ""}</div>
+    <div class="card">${pipelines().map(p => {
+    const n = S.data.deals.filter(d => pipeIdOf(d) === p.id); const open = n.filter(isOpenDeal); return `<div class="wf">${ic("deals")}<div class="body"><div class="t">${esc(p.name)} ${p.id === pipelines()[0].id ? `<span class="pill">Default</span>` : ""}</div>
       <div class="pipeStages">${p.stages.map((x, i) => `<span class="pill" style="background:${STAGE_PALETTE[i % STAGE_PALETTE.length]}22;color:${STAGE_PALETTE[i % STAGE_PALETTE.length]}">${esc(x.name)} · ${Number(x.prob) || 0}%</span>`).join("<span class='muted'>›</span>")}<span class="muted">›</span>${pill("Closed Won")}${pill("Closed Lost")}</div>
       <div class="rule" style="margin-top:6px">${n.length} deals · ${open.length} open worth ${money(open.reduce((s, d) => s + (Number(d.amount) || 0), 0), 1)}</div></div>
-      ${can ? `<button class="btn sm" data-act="editPipe" data-id="${esc(p.id)}">${ic("edit")}Edit</button>${pipelines().length > 1 && isAdmin() ? `<button class="iconBtn" data-act="delPipe" data-id="${esc(p.id)}" aria-label="Delete pipeline">${ic("trash")}</button>` : ""}` : ""}</div>`; }).join("")}</div>`;
+      ${can ? `<button class="btn sm" data-act="editPipe" data-id="${esc(p.id)}">${ic("edit")}Edit</button>${pipelines().length > 1 && isAdmin() ? `<button class="iconBtn" data-act="delPipe" data-id="${esc(p.id)}" aria-label="Delete pipeline">${ic("trash")}</button>` : ""}` : ""}</div>`;
+  }).join("")}</div>`;
 }
 function pipeForm(pid) {
   if (!guard() || !needRole(isManagerUp)) return;
@@ -4056,7 +4127,8 @@ function pipeForm(pid) {
     if (p.stages.some(x => /^closed/i.test(x.name))) { toast("Stage names can't start with “Closed” — those are added automatically", true); return; }
     if (new Set(p.stages.map(x => x.name)).size !== p.stages.length) { toast("Each stage needs a different name", true); return; }
     const list = clone(pipelines());
-    if (ex) { const oldNames = ex.stages.map(x => x.name); list[list.findIndex(x => x.id === ex.id)] = p;
+    if (ex) {
+      const oldNames = ex.stages.map(x => x.name); list[list.findIndex(x => x.id === ex.id)] = p;
       // deals sitting in a removed stage move to the first stage
       S.settings.pipelines = list;
       S.data.deals.filter(d => pipeIdOf(d) === p.id && isOpenDeal(d) && !p.stages.some(x => x.name === d.stage)).forEach(d => saveRecord("deals", { ...clone(d), stage: p.stages[0].name }, false));
@@ -4191,7 +4263,7 @@ Object.assign(ACT, {
   signatureRemove: () => { if (!guard() || !needRole(isAdmin)) return; S.settings.signature = ""; Store.saveSettings(); },
   sampleInvoice: () => { const inv = vis("invoices")[0]; if (!inv) { toast("Create an invoice first", true); return; } $$("[data-sk]").forEach(el => { S.settings[el.dataset.sk] = el.value.trim(); }); docPreview("invoices", inv.id); },
   addUser: () => { if (!guard() || !needRole(isAdmin)) return; const n = $("#newUser").value.trim(); if (!n) return; if ((S.settings.users || []).includes(n)) { toast("That user already exists", true); return; } S.settings.users = [...(S.settings.users || []), n]; S.settings.roles = { ...(S.settings.roles || {}), [n]: $("#newRole").value }; Store.saveSettings(); toast("User added"); },
-  delUser: el => { if (!guard() || !needRole(isAdmin)) return; const u = el.dataset.v; confirmBox(`Remove ${esc(u)}?`, "Their records keep their owner name; they just won't appear in owner lists or rotations.", async () => { if (window.HEX_DELUSER) { try { await window.HEX_DELUSER(u); } catch (e) { toast(`Couldn't remove ${u}: ${e.message || e}`, true); return; } } S.settings.users = S.settings.users.filter(x => x !== u); const r = { ...(S.settings.roles || {}) }; delete r[u]; S.settings.roles = r; if (S.me === u) S.me = S.settings.users[0]; Store.saveSettings(); }, "Remove"); },
+  delUser: el => { if (!guard() || !needRole(isAdmin)) return; const u = el.dataset.v; confirmBox(`Remove ${esc(u)}?`, "Their records keep their owner name; they just won't appear in owner lists or rotations.", async () => { if (window.HEX_DELUSER) { try { await window.HEX_DELUSER(u); } catch (e) { toast(`Couldn't remove ${u}: ${e.message || e}`, true); return; } } S.settings.users = S.settings.users.filter(x => x !== u); const r = { ...(S.settings.roles || {}) }; delete r[u]; S.settings.roles = r; const us = { ...(S.settings.userStatus || {}) }; delete us[u]; S.settings.userStatus = us; if (S.me === u) S.me = S.settings.users[0]; Store.saveSettings(); }, "Remove"); },
   editPipe: el => pipeForm(el.dataset.id),
   delPipe: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; const p = pipeById(el.dataset.id); const deals = S.data.deals.filter(d => pipeIdOf(d) === p.id); const dest = pipelines().find(x => x.id !== p.id); confirmBox(`Delete “${esc(p.name)}”?`, `${deals.length} deal(s) will move to “${esc(dest.name)}” (open deals go to its first stage).`, () => { S.settings.pipelines = pipelines().filter(x => x.id !== p.id); Store.saveSettings(); deals.forEach(d => saveRecord("deals", { ...clone(d), pipelineId: dest.id, stage: isOpenDeal(d) ? dest.stages[0].name : d.stage }, false)); if (S.pipe === p.id) S.pipe = dest.id; }); },
   cfNew: () => cfForm(S.cfMod || "leads"),
@@ -4214,8 +4286,8 @@ ACT.recMenu = el => {
   const m = el.dataset.m, r = byId(m, el.dataset.id);
   if (noCreate(m) && r) { // no Clone: these records come only from the import
     showMenu(el, [...(canTouch(m, r) ? [{ label: "Edit", icon: "edit", fn: () => openForm(m, r) }] : []),
-      ...(m === "invalidleads" && canAssignInvalid() ? [{ label: r.owner ? "Reassign" : "Assign to user", icon: "contacts", fn: () => assignInvalid([r.id]) }] : []),
-      ...(isAdmin() ? ["-", { label: "Delete", icon: "trash", fn: () => confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” will be permanently removed.`, () => { deleteRecord(m, r.id); S.detail = null; scheduleRender(); }) }] : [])]);
+    ...(m === "invalidleads" && canAssignInvalid() ? [{ label: r.owner ? "Reassign" : "Assign to user", icon: "contacts", fn: () => assignInvalid([r.id]) }] : []),
+    ...(isAdmin() ? ["-", { label: "Delete", icon: "trash", fn: () => confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” will be permanently removed.`, () => { deleteRecord(m, r.id); S.detail = null; scheduleRender(); }) }] : [])]);
     return;
   }
   if (m === "invoices" && r) {
@@ -4232,6 +4304,18 @@ Object.assign(CHANGE, {
   attUpload: el => uploadAttachments(el),
   tplCtx: el => { const [m, id] = el.value.split(":"); S.tplCtx = el.value ? { m, id } : null; scheduleRender(); },
   setRole: async el => { if (!guard() || !needRole(isAdmin)) { scheduleRender(); return; } const u = el.dataset.u, role = el.value; if (window.HEX_SETROLE) { try { await window.HEX_SETROLE(u, role); } catch (e) { toast(`Couldn't change the role: ${e.message || e}`, true); scheduleRender(); return; } } S.settings.roles = { ...(S.settings.roles || {}), [u]: role }; Store.saveSettings(); toast(`${u} is now ${role}`); },
+  setRolePerm: el => {
+    if (!guard() || !needRole(isAdmin)) { scheduleRender(); return; }
+    const r = el.dataset.r, m = el.dataset.m, on = !!el.checked;
+    if (!PERM_ROLES.includes(r) || !PERM_MODULES.some(x => x[0] === m)) return;
+    const cur = clone(S.settings.rolePerms || {});
+    cur[r] = { ...(cur[r] || {}), [m]: on };
+    S.settings.rolePerms = cur;
+    Store.saveSettings();
+    const label = PERM_MODULES.find(x => x[0] === m)?.[1] || m;
+    toast(`${r}: ${label} ${on ? "enabled" : "hidden"}`);
+  },
+  setUserStatus: el => { if (!guard() || !needRole(isAdmin)) { scheduleRender(); return; } const u = el.dataset.u, status = el.value === "Inactive" ? "Inactive" : "Active"; const next = { ...(S.settings.userStatus || {}) }; if (status === "Inactive") next[u] = "Inactive"; else delete next[u]; S.settings.userStatus = next; Store.saveSettings(); toast(`${u} is now ${status} for auto-assign`); },
   cfMod: el => { S.cfMod = el.value; scheduleRender(); },
   fcKey: el => { S.fcKey = el.value; scheduleRender(); },
   logoUpload: async el => { const f = el.files[0]; el.value = ""; if (!f || !guard() || !needRole(isAdmin)) return; try { S.settings.logo = await readLogo(f); Store.saveSettings(); toast("Logo updated"); } catch (e) { toast("That image couldn't be read", true); } },
@@ -4419,7 +4503,7 @@ function findDups(m, rec) {
 
 // ---------- Home: quick actions + getting-started checklist (Admins)
 function homeQuick() {
-  return `<div class="qa">${[["leads", "Lead"], ["deals", "Deal"], ["tasks", "Task"], ["meetings", "Meeting"], ["proformas", "Proforma"], ["invoices", "Invoice"]].map(([m, l]) => `<button class="btn" data-act="create" data-m="${m}">${ic("plus")}${l}</button>`).join("")}</div>`;
+  return `<div class="qa">${[["leads", "Lead"], ["deals", "Deal"], ["tasks", "Task"], ["meetings", "Meeting"], ["proformas", "Proforma"], ["invoices", "Invoice"]].filter(([m]) => canOpen(m)).map(([m, l]) => `<button class="btn" data-act="create" data-m="${m}">${ic("plus")}${l}</button>`).join("")}</div>`;
 }
 function gettingStarted() {
   if (!isAdmin()) return "";
@@ -4536,12 +4620,14 @@ function renderItemsEditor() {
   const dSel = (v, attrs) => `<select class="dt" ${attrs}><option value="%" ${v === "%" ? "selected" : ""}>%</option><option value="amt" ${v !== "%" ? "selected" : ""}>₹</option></select>`;
   box.innerHTML = `<div class="calcHead">${ic("calc")}<b>Items & pricing calculator</b><span class="muted">Pick products or type custom items · discount per line in % or ₹ · overall discount before GST</span></div>
     <div class="tblWrap"><table class="items calc"><thead><tr><th>Item</th><th class="r" style="width:74px">Qty</th><th class="r" style="width:118px">Rate (₹)</th><th class="r" style="width:150px">Discount</th><th class="r" style="width:120px">Amount</th><th style="width:34px"></th></tr></thead><tbody>
-    ${items.map((it, i) => { const custom = !it.productId && it.name != null; return `<tr><td><select data-it="${i}" data-f="productId">${prodOpts(it.productId, custom)}</select>${custom ? `<input data-it="${i}" data-f="name" class="cname" placeholder="Item name, e.g. Installation charges" value="${esc(it.name || "")}">` : ""}<input data-it="${i}" data-f="note" class="cname inote" placeholder="Description on invoice (optional), e.g. Validity: 1 Year" value="${esc(it.note || "")}"></td>
+    ${items.map((it, i) => {
+    const custom = !it.productId && it.name != null; return `<tr><td><select data-it="${i}" data-f="productId">${prodOpts(it.productId, custom)}</select>${custom ? `<input data-it="${i}" data-f="name" class="cname" placeholder="Item name, e.g. Installation charges" value="${esc(it.name || "")}">` : ""}<input data-it="${i}" data-f="note" class="cname inote" placeholder="Description on invoice (optional), e.g. Validity: 1 Year" value="${esc(it.note || "")}"></td>
       <td><input type="number" min="0" step="any" class="r" data-it="${i}" data-f="qty" value="${esc(it.qty)}"></td>
       <td><input type="number" step="any" class="r" data-it="${i}" data-f="price" value="${esc(it.price)}"></td>
       <td><div class="dwrap"><input type="number" min="0" step="any" class="r" data-it="${i}" data-f="discount" value="${esc(it.discount || 0)}">${dSel(it.discType, `data-it="${i}" data-f="discType"`)}</div></td>
       <td class="r"><b id="amt${i}"></b><div class="muted" id="unit${i}" style="font-size:11px"></div></td>
-      <td><button type="button" class="iconBtn" data-itdel="${i}" aria-label="Remove line">${ic("trash")}</button></td></tr>`; }).join("") || `<tr><td colspan="6" class="muted" style="padding:14px">No items yet — add a product or a custom item.</td></tr>`}
+      <td><button type="button" class="iconBtn" data-itdel="${i}" aria-label="Remove line">${ic("trash")}</button></td></tr>`;
+  }).join("") || `<tr><td colspan="6" class="muted" style="padding:14px">No items yet — add a product or a custom item.</td></tr>`}
     </tbody></table></div>
     <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="btn sm" id="addLine">${ic("plus")}Add product</button><button type="button" class="btn sm" id="addCustom">${ic("plus")}Add custom item</button></div>
     <div class="calcGrid">
@@ -4609,8 +4695,10 @@ function renderItemsEditor() {
 // ---------- items + totals on the record page
 function renderItemsView(m, r) {
   const t = lineTotals(r); const g = gstSplit(r); const isInv = m === "invoices";
-  const rows = (r.items || []).map((it, i) => { const p = byId("products", it.productId); const d = lineDisc(it);
-    return `<tr><td>${i + 1}</td><td>${p ? `<a data-open="products:${p.id}">${esc(p.name)}</a>` : esc(itemName(it))}</td><td class="r">${num(it.qty)}</td><td class="r">${money(it.price)}</td><td class="r">${d ? `${money(d)}${it.discType === "%" ? ` <span class="muted">(${num(it.discount)}%)</span>` : ""}` : "—"}</td><td class="r"><b>${money(lineAmt(it))}</b></td></tr>`; }).join("");
+  const rows = (r.items || []).map((it, i) => {
+    const p = byId("products", it.productId); const d = lineDisc(it);
+    return `<tr><td>${i + 1}</td><td>${p ? (canOpen("products") ? `<a data-open="products:${p.id}">${esc(p.name)}</a>` : esc(p.name)) : esc(itemName(it))}</td><td class="r">${num(it.qty)}</td><td class="r">${money(it.price)}</td><td class="r">${d ? `${money(d)}${it.discType === "%" ? ` <span class="muted">(${num(it.discount)}%)</span>` : ""}` : "—"}</td><td class="r"><b>${money(lineAmt(it))}</b></td></tr>`;
+  }).join("");
   const tax = g.intra ? `<div><span>CGST (${g.rate / 2}%)</span><span>${money(g.cgst)}</span></div><div><span>SGST (${g.rate / 2}%)</span><span>${money(g.sgst)}</span></div>` : `<div><span>IGST (${g.rate}%)</span><span>${money(g.igst)}</span></div>`;
   const paid = paidOf(r);
   const title = (MODULES[m].fields.find(f => f.t === "items") || {}).l || "Items";
@@ -4778,10 +4866,12 @@ function remAct(card, act, btn) {
   if (act === "done") { st[key] = "done"; remSave(st); close(); setField("tasks", id, "status", "Completed"); return; }
   if (act === "call") { st[key] = "done"; remSave(st); close(); bumpAttempt("leads", id, "callAttempts"); return; }
   if (act === "snooze") {
-    showMenu(btn, [["5 minutes", 5], ["10 minutes", 10], ["30 minutes", 30], ["1 hour", 60], ["Tomorrow 10 AM", -1]].map(([l, n]) => ({ label: l, fn: () => {
-      let t = Date.now() + n * 60000; if (n < 0) { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(10, 0, 0, 0); t = d.getTime(); }
-      const s2 = remState(); s2[key] = t; remSave(s2); _remShown.delete(key); close(); toast(`Snoozed until ${fmtDT(localDT(new Date(t)))}`);
-    } })));
+    showMenu(btn, [["5 minutes", 5], ["10 minutes", 10], ["30 minutes", 30], ["1 hour", 60], ["Tomorrow 10 AM", -1]].map(([l, n]) => ({
+      label: l, fn: () => {
+        let t = Date.now() + n * 60000; if (n < 0) { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(10, 0, 0, 0); t = d.getTime(); }
+        const s2 = remState(); s2[key] = t; remSave(s2); _remShown.delete(key); close(); toast(`Snoozed until ${fmtDT(localDT(new Date(t)))}`);
+      }
+    })));
   }
 }
 let _actx = null;
@@ -4989,14 +5079,14 @@ function xlsxFor(m, rows, kind) {
   const S1 = sheetXml([head, ...data], { freeze: true, widths, colStyle, validations, headerHeight: 22, filter: true });
   // instructions
   const ins = [[{ v: `How to import ${M.label} into HEXAENNEA CRM`, s: 7 }], [""],
-    ["1. Fill in one row per " + M.one.toLowerCase() + " on the first sheet (“" + M.label + "”). Don't rename or reorder the header row."],
-    ["2. Columns marked * (magenta) are required. Columns with a ▾ have a drop-down list — pick from it."],
-    ["3. Save the file (Excel .xlsx or CSV both work) and upload it in the CRM: " + M.label + " → Import / Export → Bulk import."],
-    ["4. The CRM checks every row before importing and shows you any problems first. Nothing is saved until you click Import."],
-    ["5. To update records in bulk: export to Excel, edit the rows, and import the file back. Rows that keep their Record ID update the existing record; rows with a blank Record ID are added as new."],
-    [""], [{ v: "Column", s: 1 }, { v: "Required", s: 1 }, { v: "What to enter", s: 1 }, { v: "Allowed values / example", s: 1 }],
-    ...fields.map(f => { const [what, ex] = fieldHelp(m, f); return [{ v: f.l, s: 5 }, f.req ? "Yes" : "", what, { v: ex, s: 3 }]; }),
-    [{ v: ID_HEAD, s: 5 }, "", "Filled in by the CRM on export. Leave blank for new records.", ""]];
+  ["1. Fill in one row per " + M.one.toLowerCase() + " on the first sheet (“" + M.label + "”). Don't rename or reorder the header row."],
+  ["2. Columns marked * (magenta) are required. Columns with a ▾ have a drop-down list — pick from it."],
+  ["3. Save the file (Excel .xlsx or CSV both work) and upload it in the CRM: " + M.label + " → Import / Export → Bulk import."],
+  ["4. The CRM checks every row before importing and shows you any problems first. Nothing is saved until you click Import."],
+  ["5. To update records in bulk: export to Excel, edit the rows, and import the file back. Rows that keep their Record ID update the existing record; rows with a blank Record ID are added as new."],
+  [""], [{ v: "Column", s: 1 }, { v: "Required", s: 1 }, { v: "What to enter", s: 1 }, { v: "Allowed values / example", s: 1 }],
+  ...fields.map(f => { const [what, ex] = fieldHelp(m, f); return [{ v: f.l, s: 5 }, f.req ? "Yes" : "", what, { v: ex, s: 3 }]; }),
+  [{ v: ID_HEAD, s: 5 }, "", "Filled in by the CRM on export. Leave blank for new records.", ""]];
   const S2 = sheetXml(ins, { widths: [30, 10, 46, 70] });
   const sheets = [{ name: M.label.slice(0, 31), xml: S1, filterName: `'${M.label.slice(0, 31)}'!$A$1:$${colName(head.length - 1)}$1` }, { name: "Instructions", xml: S2 }];
   if (lists.length) sheets.push({ name: "Lists", xml: sheetXml(listRows, { widths: lists.map(() => 26) }), hidden: false });
@@ -5263,7 +5353,7 @@ function bulkCard() {
       ${isManagerUp() ? `<button class="btn pri" data-act="bkGo" data-v="import">${ic("upload")}Bulk import…</button>` : ""}<button class="btn" data-act="bkGo" data-v="tplx">${ic("download")}Excel template</button><button class="btn" data-act="bkGo" data-v="tplc">CSV template</button><button class="btn" data-act="bkGo" data-v="expx">${ic("download")}Export all to Excel</button></div></div></div>`;
 }
 Object.assign(ACT, {
-  bulkMenu: el => bulkMenu(el, el.dataset.m),
+  bulkMenu: el => { if (isManagerUp()) bulkMenu(el, el.dataset.m); },
   bkGo: el => {
     const m = $("#bkMod").value; S.bulkMod = m;
     if (el.dataset.v === "import") bulkImport(m);
