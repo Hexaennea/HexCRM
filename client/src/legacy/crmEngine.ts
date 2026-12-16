@@ -217,7 +217,7 @@ const MODULES = {
       ...ADDR("Address Information"),
       F("description", "Description", "textarea", { sec: "Description Information", w: 1 }),
     ],
-    cols: ["_title", "company", "phone", "state", "adName", "leadStatus", "nfd", "callAttempts", "owner"],
+    cols: ["_title", "leadCreatedAt", "company", "phone", "state", "adName", "leadStatus", "nfd", "callAttempts", "owner"],
     filters: ["leadStatus", "adName", "leadSource", "state", "rating", "owner"],
     views: [
       ["all", "All Leads", () => true],
@@ -487,8 +487,9 @@ const MODULES = {
     ],
     cols: ["_title", "phoneNumber", "postCode", "state", "reasons", "status", "owner", "leadCreatedAt"],
     filters: ["status", "owner", "state"],
-    views: [["all", "All Invalid Leads", () => true], ["unassigned", "Unassigned", r => r.status !== "Assigned"],
-      ["assigned", "Assigned", r => r.status === "Assigned"], ["mine", "Assigned to me", r => r.owner === S.me]],
+    // assigning moves a lead to Leads (migration 0022); the record stays here, linked, under "Moved to Leads"
+    views: [["unassigned", "Unassigned", r => !r.leadId && r.status !== "Assigned"], ["moved", "Moved to Leads", r => !!r.leadId],
+      ["all", "All Invalid Leads", () => true]],
     related: [],
   },
 };
@@ -776,7 +777,9 @@ function runWorkflows(m, rec, old, isNew) {
 // Roles, custom fields, lead scoring, auto-assignment
 // =====================================================================
 const ROLES = ["Admin", "Manager", "Sales Rep", "Marketing"];
-const roleOf = name => (window.HEX_USER && name === window.HEX_USER.name) ? window.HEX_USER.role : ((S.settings.roles || {})[name] || "Admin");
+// signed in: the person's own role comes from their sign-in; anyone else unknown counts as the least access (Sales Rep).
+// Preview mode (no sign-in) keeps the original single-user default, Admin.
+const roleOf = name => (window.HEX_USER && name === window.HEX_USER.name) ? window.HEX_USER.role : ((S.settings.roles || {})[name] || (window.HEX_USER ? "Sales Rep" : "Admin"));
 const myRole = () => roleOf(S.me);
 const isAdmin = () => myRole() === "Admin";
 const isManagerUp = () => ["Admin", "Manager"].includes(myRole());
@@ -784,7 +787,7 @@ const isManagerUp = () => ["Admin", "Manager"].includes(myRole());
 const isMarketing = () => myRole() === "Marketing";
 const canAssignInvalid = () => isAdmin() || isMarketing();
 const canAutoAssign = () => isManagerUp() || isMarketing(); // "Auto-assign today's leads"
-const canSeeInvalid = () => isManagerUp() || isMarketing() || (S.data.invalidleads || []).some(r => r.owner === S.me);
+const canSeeInvalid = () => isManagerUp() || isMarketing(); // reps work the moved lead in Leads
 const MARKETING_ROUTES = ["leads", "invalidleads"];
 // What each role may open: sidebar tabs, pages (also by URL #route) and record pages.
 // Admin always opens everything (so nobody can lock the CRM's settings away from every Admin).
@@ -1015,9 +1018,11 @@ function listRows(m, ignoreView, noSort) {
   const q = st.q.trim().toLowerCase();
   const qKeys = q ? M.fields.filter(f => ["text", "email", "phone", "lookup", "select", "auto"].includes(f.t)).map(f => f.k) : [];
   const flt = Object.entries(st.flt).filter(([, set]) => set.size);
+  const dr = dateRange(st.date), dk = dateKeyOf(m);
   let rows = vis(m).filter(r => {
     if (!ignoreView && !viewFn(r)) return false;
     for (const [k, set] of flt) if (!set.has(String(r[k] ?? ""))) return false;
+    if (dr) { const d = String(r[dk] || r.createdAt || "").slice(0, 10); if (!d || (dr[0] && d < dr[0]) || (dr[1] && d > dr[1])) return false; }
     if (q) {
       const hay = [M.title(r), ...qKeys.map(k => plainVal(m, r, k))].join(" ").toLowerCase();
       if (!hay.includes(q)) return false;
@@ -1034,18 +1039,33 @@ function listRows(m, ignoreView, noSort) {
   return keyed.map(x => x[1]);
 }
 const SORT_COLLATOR = new Intl.Collator(undefined, { numeric: true });
-const colLabel = (m, k) => k === "_title" ? (MODULES[m].fields[0].k === "firstName" ? `${MODULES[m].one} Name` : MODULES[m].fields[0].l) : (fieldOf(m, k)?.l || k);
+const colLabel = (m, k) => k === "leadCreatedAt" ? "Created Date" : k === "_title" ? (MODULES[m].fields[0].k === "firstName" ? `${MODULES[m].one} Name` : MODULES[m].fields[0].l) : (fieldOf(m, k)?.l || k);
 
 function renderModule(m) {
   if (m === "deals" && S.dealMode === "kanban") return renderDealsKanban();
   if (m === "leads" && S.leadMode === "board" && !isMarketing()) return renderLeadsBoard();
   return `${moduleHeader(m)}${renderListBody(m)}`;
 }
+// the list's saved views as a drop-down with counts (S.viewOpen = the module whose list is open)
+function viewPicker(m) {
+  const M = MODULES[m], st = lvState(m);
+  const cur = M.views.find(v => v[0] === st.view) || M.views[0];
+  const open = S.viewOpen === m;
+  let list = "";
+  if (open) {
+    const rows = vis(m);
+    list = `<div class="fpop vpop" role="listbox" aria-label="List view">${M.views.map(([k, l, fn]) => {
+      const n = rows.filter(fn).length;
+      return `<button class="vopt ${k === cur[0] ? "on" : ""}" role="option" aria-selected="${k === cur[0]}" data-act="pickView" data-m="${m}" data-v="${k}"><span class="vck">${k === cur[0] ? ic("check") : ""}</span><span class="vl">${esc(l)}</span><span class="n">${n}</span></button>`;
+    }).join("")}</div><div class="fscrim" data-act="viewOpen" data-m=""></div>`;
+  }
+  return `<div class="fdrop vdrop"><button class="viewBtn" data-act="viewOpen" data-m="${m}" aria-haspopup="listbox" aria-expanded="${open}">${ic("list")}<span>${esc(cur[1])}</span>${ic("chevDown", "vchev")}</button>${list}</div>`;
+}
 function moduleHeader(m, extra = "") {
   const M = MODULES[m], st = lvState(m);
-  const tabs = MARKETING_ROUTES.includes(m) && canSeeInvalid() ? `<div class="seg leadTabs"><button class="${m === "leads" ? "on" : ""}" data-go="leads">Leads <span class="cnt">${vis("leads").length}</span></button><button class="${m === "invalidleads" ? "on" : ""}" data-go="invalidleads">Invalid Leads <span class="cnt">${(canAssignInvalid() ? vis("invalidleads").filter(r => r.status !== "Assigned") : vis("invalidleads")).length}</span></button></div>` : "";
+  const tabs = MARKETING_ROUTES.includes(m) && canSeeInvalid() ? `<div class="seg leadTabs"><button class="${m === "leads" ? "on" : ""}" data-go="leads">Leads <span class="cnt">${vis("leads").length}</span></button><button class="${m === "invalidleads" ? "on" : ""}" data-go="invalidleads">Invalid Leads <span class="cnt">${vis("invalidleads").filter(r => !r.leadId && r.status !== "Assigned").length}</span></button></div>` : "";
   return `<div class="ph">${tabs}
-    <select class="viewSel" data-change="setView" data-m="${m}" aria-label="List view">${M.views.map(v => `<option value="${v[0]}" ${v[0] === st.view ? "selected" : ""}>${esc(v[1])}</option>`).join("")}</select>
+    ${viewPicker(m)}
     ${extra}<span class="sp"></span>
     ${m === "leads" && !isMarketing() ? `<div class="seg"><button class="${S.leadMode !== "board" ? "on" : ""}" data-act="leadMode" data-v="list">${ic("list")}List</button><button class="${S.leadMode === "board" ? "on" : ""}" data-act="leadMode" data-v="board">${ic("kanban")}Board</button></div>` : ""}
     ${m === "deals" ? `<div class="seg"><button class="${S.dealMode === "kanban" ? "on" : ""}" data-act="dealMode" data-v="kanban">${ic("kanban")}Kanban</button><button class="${S.dealMode === "list" ? "on" : ""}" data-act="dealMode" data-v="list">${ic("list")}List</button></div>` : ""}
@@ -1056,20 +1076,46 @@ function moduleHeader(m, extra = "") {
     ${canTouch(m, null) && !noCreate(m) ? `<button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>` : ""}
   </div>`;
 }
+// ---- date filter: on the lead's own created time where the module has one, else the record's created date
+const DATE_PRESETS = [["", "Any time"], ["today", "Today"], ["yesterday", "Yesterday"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["month", "This month"], ["lastmonth", "Last month"], ["custom", "Custom range"]];
+const dateKeyOf = m => (fieldOf(m, "leadCreatedAt") ? "leadCreatedAt" : "createdAt");
+const dateLabelOf = () => "Created Date";
+function dateRange(d) { // → [from, to] as YYYY-MM-DD ("" = open end), or null for any time
+  if (!d || !d.p) return null;
+  const t = todayStr(), first = t.slice(0, 8) + "01";
+  switch (d.p) {
+    case "today": return [t, t];
+    case "yesterday": { const y = addDays(t, -1); return [y, y]; }
+    case "7d": return [addDays(t, -6), t];
+    case "30d": return [addDays(t, -29), t];
+    case "month": return [first, t];
+    case "lastmonth": { const end = addDays(first, -1); return [end.slice(0, 8) + "01", end]; }
+    case "custom": return d.from || d.to ? [d.from || "", d.to || ""] : null;
+  }
+  return null;
+}
+function dateText(d) {
+  const r = dateRange(d); if (!r) return "";
+  if (d.p !== "custom") return DATE_PRESETS.find(x => x[0] === d.p)[1];
+  return r[0] && r[1] ? `${fmtDate(r[0])} – ${fmtDate(r[1])}` : r[0] ? `From ${fmtDate(r[0])}` : `Until ${fmtDate(r[1])}`;
+}
+// filters as a row of drop-downs above the list (st.openFlt = the one that is open)
 function renderFilters(m) {
   const M = MODULES[m], st = lvState(m);
   const base = listRowsNoFilter(m);
+  const drop = (k, label, n, body, on = n > 0) => `<div class="fdrop"><button class="fbtn ${on ? "on" : ""}" data-act="fltOpen" data-m="${m}" data-k="${k}" aria-expanded="${st.openFlt === k}">${label}${n ? ` <span class="pill blue">${n}</span>` : ""}<span class="car">▾</span></button>${st.openFlt === k ? `<div class="fpop">${body}</div>` : ""}</div>`;
+  const dt = dateText(st.date);
+  const dateBody = DATE_PRESETS.map(([v, l]) => `<button class="dopt ${(st.date?.p || "") === v ? "on" : ""}" data-act="fltDate" data-m="${m}" data-v="${v}">${l}</button>`).join("")
+    + (st.date?.p === "custom" ? `<div class="drng"><label>From<input type="date" value="${esc(st.date.from || "")}" data-change="fltDateFrom" data-m="${m}"></label><label>To<input type="date" value="${esc(st.date.to || "")}" data-change="fltDateTo" data-m="${m}"></label></div>` : "");
   const groups = M.filters.map(k => {
     const f = fieldOf(m, k); const counts = {};
     base.forEach(r => { const v = String(r[k] ?? ""); counts[v] = (counts[v] || 0) + 1; });
-    const opts = Object.keys(counts).sort((a, b) => counts[b] - counts[a]).slice(0, 12);
+    const opts = Object.keys(counts).sort((a, b) => counts[b] - counts[a]).slice(0, 50);
     const set = st.flt[k] || new Set();
-    return `<details class="fgrp" ${set.size ? "open" : ""}><summary>${esc(f.l)}${set.size ? `<span class="pill blue">${set.size}</span>` : `<span class="muted">▾</span>`}</summary>
-      ${opts.map(v => `<label><input type="checkbox" data-change="flt" data-m="${m}" data-k="${k}" value="${esc(v)}" ${set.has(v) ? "checked" : ""}>${v === "" ? "<i class='muted'>None</i>" : esc(f.t === "lookup" ? lookupName(f.lk, v) || v : v)}<span class="n">${counts[v]}</span></label>`).join("")}
-    </details>`;
+    return drop(k, esc(f.l), set.size, opts.map(v => `<label><input type="checkbox" data-change="flt" data-m="${m}" data-k="${k}" value="${esc(v)}" ${set.has(v) ? "checked" : ""}>${v === "" ? "<i class='muted'>None</i>" : esc(f.t === "lookup" ? lookupName(f.lk, v) || v : v)}<span class="n">${counts[v]}</span></label>`).join("") || `<div class="muted">Nothing to filter</div>`);
   }).join("");
-  const any = Object.values(st.flt).some(s => s.size);
-  return `<div class="card filters"><h4>Filter ${esc(M.label)} by</h4>${groups}${any ? `<button class="btn sm" style="margin-top:8px" data-act="clearFlt" data-m="${m}">Clear filters</button>` : ""}</div>`;
+  const any = Object.values(st.flt).some(s => s.size) || !!dateRange(st.date);
+  return `<div class="fbar">${drop("_date", `${ic("cal")}${esc(dt ? `${dateLabelOf(m)}: ${dt}` : dateLabelOf(m))}`, 0, dateBody, !!dt)}${groups}${any ? `<button class="fbtn clr" data-act="clearFlt" data-m="${m}">Clear filters</button>` : ""}</div>${st.openFlt ? `<div class="fscrim" data-act="fltOpen" data-m="${m}" data-k=""></div>` : ""}`;
 }
 function listRowsNoFilter(m) { const st = lvState(m); const save = st.flt; st.flt = {}; const q = st.q; st.q = ""; const r = listRows(m, false, true); st.flt = save; st.q = q; return r; }
 
@@ -1088,8 +1134,9 @@ function renderListBody(m) {
       <button class="btn sm" data-act="exportCsv" data-m="${m}" data-sel="1">${ic("download")}Export to Excel</button>
       ${isAdmin() ? `<button class="btn sm danger" data-act="massDelete" data-m="${m}">${ic("trash")}Delete</button>` : ""}
       <button class="btn sm ghost" data-act="clearSel" data-m="${m}">Clear</button></div>` : "";
-  return `<div class="lv">${renderFilters(m)}<div class="card">
+  return `<div class="lv"><div class="card">
     <div class="lvBar"><input class="q" placeholder="Search ${esc(M.label.toLowerCase())}…" value="${esc(st.q)}" data-input="lvq" data-m="${m}" data-keep="lvq-${m}">
+      ${renderFilters(m)}
       <span class="meta">${rows.length} record${rows.length === 1 ? "" : "s"}</span></div>
     ${mass}
     ${rows.length ? `<div class="tblWrap"><table class="t"><thead><tr><th class="cb nos"><input type="checkbox" data-change="selAll" data-m="${m}" ${allSel ? "checked" : ""} aria-label="Select all"></th>${th}</tr></thead><tbody>${body}</tbody></table></div>
@@ -1177,7 +1224,8 @@ function renderDetail(m, r) {
   const REL_LABEL = { activities: "Activities", notes: "Notes", attachments: "Attachments", payments: "Payments" };
   const relNav = [...M.related.map(c => [c, REL_LABEL[c] || MODULES[c].label, relRows(c, m, r.id).length])];
   let acts = `<button class="btn" data-act="edit" data-m="${m}" data-id="${r.id}">${ic("edit")}Edit</button>`;
-  if (m === "invalidleads" && canAssignInvalid()) acts = `<button class="btn pri" data-act="assignInvalid" data-id="${r.id}">${ic("contacts")}${r.owner ? "Reassign" : "Assign to user"}</button>` + acts;
+  if (m === "invalidleads" && r.leadId) acts = `<button class="btn pri" data-act="openMovedLead" data-id="${r.id}">${ic("leads")}Open in Leads</button>` + acts;
+  else if (m === "invalidleads" && canAssignInvalid()) acts = `<button class="btn pri" data-act="assignInvalid" data-id="${r.id}">${ic("contacts")}Assign to user</button>` + acts;
   if (DOC_MODS.includes(m)) acts = `<button class="btn" data-act="docPreview" data-m="${m}" data-id="${r.id}">${ic("eye")}Preview & PDF</button>` + acts;
   if (m === "quotes") acts = `<button class="btn" data-act="quoteToInvoice" data-id="${r.id}">${ic("convert")}Convert to Invoice</button>` + acts;
   if (m === "proformas" && !["Converted", "Cancelled"].includes(r.status)) acts = `<button class="btn" data-act="proformaToInvoice" data-id="${r.id}">${ic("convert")}Convert to Invoice</button>` + acts;
@@ -1719,7 +1767,8 @@ async function offerDownload(filename, text, mime) {
 // records who assigned and when, see migration 0014)
 function assignInvalid(ids) {
   if (!guard() || !needRole(canAssignInvalid, "Only Marketing and Admins can assign invalid leads.")) return;
-  const recs = ids.map(id => byId("invalidleads", id)).filter(Boolean); if (!recs.length) return;
+  const recs = ids.map(id => byId("invalidleads", id)).filter(r => r && !r.leadId); // moved ones are reassigned in Leads
+  if (!recs.length) { toast("Already moved to Leads: reassign it from the Leads page", true); return; }
   const users = (S.settings.users || []).filter(u => roleOf(u) === "Sales Rep"); // active Sales Reps only
   const load = u => S.data.invalidleads.filter(r => r.owner === u).length;
   const cur = recs.length === 1 ? recs[0].owner || "" : "";
@@ -1727,17 +1776,16 @@ function assignInvalid(ids) {
     <div class="mb"><div class="fi"><label for="aiUser">Assign to</label><select id="aiUser">
       <option value="">Choose a user…</option>
       ${users.map(u => `<option value="${esc(u)}" ${u === cur ? "selected" : ""}>${esc(u)} · ${esc((S.settings.roles || {})[u] || "")} · ${load(u)} assigned</option>`).join("")}
-      ${recs.some(r => r.owner) ? `<option value="__none">— Unassign —</option>` : ""}
-    </select></div><p class="hint">Only active Sales Reps are listed. The assigned user sees the lead under Invalid Leads; the database records who assigned it and when.</p></div>
+    </select></div><p class="hint">Only active Sales Reps are listed. Assigning moves the lead to Leads, owned by that rep; it leaves this queue. The database records who assigned it and when.</p></div>
     <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="aiGo">Assign</button></div>`, "sm");
   $("#aiGo").onclick = () => {
     const v = $("#aiUser").value; if (!v) { toast("Choose a user", true); return; }
-    const owner = v === "__none" ? "" : v;
+    const owner = v;
     // force: "Assigned To" is read-only on the form, so saveRecord's change check doesn't see it
     // (the database writes the "Assigned to …" history entry itself)
     recs.forEach(r => { if ((r.owner || "") !== owner) saveRecord("invalidleads", { ...clone(r), owner }, false, { force: true }); });
     const st = lvState("invalidleads"); st.sel.clear();
-    closeModal(); toast(owner ? `Assigned ${recs.length} to ${owner}` : `Unassigned ${recs.length}`); scheduleRender();
+    closeModal(); toast(`Moved ${recs.length} to Leads, assigned to ${owner}`); scheduleRender();
   };
 }
 function massUpdate(m, ownerOnly) {
@@ -1795,7 +1843,11 @@ const ACT = {
   calNav: el => { const d = +el.dataset.d; if (!d) S.calMonth = null; else { const [y, mo] = (S.calMonth || todayStr().slice(0, 7)).split("-").map(Number); const n = new Date(y, mo - 1 + d, 1); S.calMonth = `${n.getFullYear()}-${pad(n.getMonth() + 1)}`; } scheduleRender(); },
   sort: el => { const st = lvState(el.dataset.m); st.sort = st.sort[0] === el.dataset.k ? [el.dataset.k, -st.sort[1]] : [el.dataset.k, 1]; scheduleRender(); },
   page: el => { const st = lvState(el.dataset.m); st.page = Math.max(0, st.page + +el.dataset.d); scheduleRender(); },
-  clearFlt: el => { lvState(el.dataset.m).flt = {}; scheduleRender(); },
+  clearFlt: el => { const st = lvState(el.dataset.m); st.flt = {}; st.date = null; st.openFlt = null; st.page = 0; scheduleRender(); },
+  viewOpen: el => { const m = el.dataset.m || null; S.viewOpen = S.viewOpen === m ? null : m; scheduleRender(); },
+  pickView: el => { const st = lvState(el.dataset.m); st.view = el.dataset.v; st.page = 0; st.sel.clear(); S.viewOpen = null; scheduleRender(); },
+  fltOpen: el => { const st = lvState(el.dataset.m); const k = el.dataset.k || null; st.openFlt = st.openFlt === k ? null : k; scheduleRender(); },
+  fltDate: el => { const st = lvState(el.dataset.m); const v = el.dataset.v; st.date = v ? { ...(st.date || {}), p: v } : null; if (v !== "custom") st.openFlt = null; st.page = 0; st.sel.clear(); scheduleRender(); },
   clearSel: el => { lvState(el.dataset.m).sel.clear(); scheduleRender(); },
   massDelete: el => { const m = el.dataset.m; const st = lvState(m); if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; confirmBox(`Delete ${st.sel.size} ${MODULES[m].label.toLowerCase()}?`, "This permanently removes the selected records and their notes.", () => { [...st.sel].forEach(id => deleteRecord(m, id)); toast(`Deleted ${st.sel.size} records`); st.sel.clear(); }); },
   massUpdate: el => massUpdate(el.dataset.m),
@@ -1837,6 +1889,8 @@ const ACT = {
   menu: () => $("#app").classList.toggle("open"),
 };
 const CHANGE = {
+  fltDateFrom: el => { const st = lvState(el.dataset.m); st.date = { ...(st.date || {}), p: "custom", from: el.value }; st.page = 0; scheduleRender(); },
+  fltDateTo: el => { const st = lvState(el.dataset.m); st.date = { ...(st.date || {}), p: "custom", to: el.value }; st.page = 0; scheduleRender(); },
   setView: el => { const st = lvState(el.dataset.m); st.view = el.value; st.page = 0; st.sel.clear(); scheduleRender(); },
   flt: el => { const st = lvState(el.dataset.m); const set = st.flt[el.dataset.k] || (st.flt[el.dataset.k] = new Set()); el.checked ? set.add(el.value) : set.delete(el.value); st.page = 0; scheduleRender(); },
   selRow: el => { const st = lvState(el.dataset.m); el.checked ? st.sel.add(el.dataset.id) : st.sel.delete(el.dataset.id); scheduleRender(); },
@@ -1894,6 +1948,8 @@ function afterRender() { }
 // ---------- boot
 async function boot() {
   wire();
+  // the signed-in person from the first frame: before the settings load, the placeholder "Me" counted as Admin
+  if (window.HEX_USER) S.me = window.HEX_USER.name;
   const h = location.hash.slice(1);
   if (h && (MODULES[h] || ["home", "activities", "reports", "automation", "settings", "templates", "forecasts"].includes(h))) S.route = h;
   if (["tasks", "meetings", "calls"].includes(S.route)) { S.actTab = S.route; S.route = "activities"; }
@@ -4213,9 +4269,14 @@ Object.assign(ACT, {
 });
 ACT.assignInvalid = el => assignInvalid(el.dataset.id ? [el.dataset.id] : [...lvState("invalidleads").sel]);
 // header button: the ticked leads, or else every unassigned lead in the current view and filters
+ACT.openMovedLead = el => {
+  const r = byId("invalidleads", el.dataset.id);
+  if (r?.leadId && byId("leads", r.leadId)) openRecord("leads", r.leadId);
+  else toast("That lead isn't on this page yet: find it under Leads", true);
+};
 ACT.bulkAssignInvalid = () => {
   const st = lvState("invalidleads");
-  const ids = st.sel.size ? [...st.sel] : listRows("invalidleads").filter(r => r.status !== "Assigned").map(r => r.id);
+  const ids = st.sel.size ? [...st.sel] : listRows("invalidleads").filter(r => !r.leadId && r.status !== "Assigned").map(r => r.id);
   if (!ids.length) { toast("No unassigned invalid leads in this view", true); return; }
   assignInvalid(ids);
 };
@@ -4225,7 +4286,8 @@ ACT.recMenu = el => {
   const m = el.dataset.m, r = byId(m, el.dataset.id);
   if (noCreate(m) && r) { // no Clone: these records come only from the import
     showMenu(el, [...(canTouch(m, r) ? [{ label: "Edit", icon: "edit", fn: () => openForm(m, r) }] : []),
-      ...(m === "invalidleads" && canAssignInvalid() ? [{ label: r.owner ? "Reassign" : "Assign to user", icon: "contacts", fn: () => assignInvalid([r.id]) }] : []),
+      ...(m === "invalidleads" && r.leadId ? [{ label: "Open in Leads", icon: "leads", fn: () => ACT.openMovedLead({ dataset: { id: r.id } }) }]
+        : m === "invalidleads" && canAssignInvalid() ? [{ label: "Assign to user", icon: "contacts", fn: () => assignInvalid([r.id]) }] : []),
       ...(isAdmin() ? ["-", { label: "Delete", icon: "trash", fn: () => confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” will be permanently removed.`, () => { deleteRecord(m, r.id); S.detail = null; scheduleRender(); }) }] : [])]);
     return;
   }
@@ -4343,6 +4405,7 @@ function pathBar(m, r) {
 
 // list cells: status pills become one-click dropdowns
 function cellVal(m, r, k) {
+  if (k === "leadCreatedAt") return r[k] ? esc(fmtDate(String(r[k]).slice(0, 10))) : "—"; // lists show the date only
   if ((QUICK_SET[m] || []).includes(k) && !S.readOnly && canTouch(m, r)) return `<button class="pillBtn" data-act="quickSet" data-m="${m}" data-id="${r.id}" data-k="${k}" title="Change ${esc(fieldOf(m, k)?.l || k)}">${showVal(m, r, k)}<span class="car">▾</span></button>`;
   return showVal(m, r, k);
 }

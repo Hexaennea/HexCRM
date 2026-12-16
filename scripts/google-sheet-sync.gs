@@ -1,10 +1,10 @@
-// Set HEXCRM_IMPORT_KEY in Script properties. Run hexCrmInstallSchedule once.
+// Set the CRM Script Properties and run hexCrmInstallSchedule once.
 const HEXCRM = {
+  INVALID_URL_PROPERTY: 'HEXCRM_INVALID_IMPORT_URL',
   URL: 'https://hexcrm-nine.vercel.app/api/import/leads',
-  INVALID_URL: 'https://hexcrm-nine.vercel.app/api/import/invalid-leads',
-  ID_COLUMNS: ['id', 'lead_id', 'leadgen_id'], // Sheet1's stable lead id (Meta's lead id), if present
   TIME_ZONE: 'Asia/Kolkata',
-  HOUR: 7,
+  STATUS_COLUMN: 20,
+  STATUS_HEADER: 'Migrated to CRM',
   BATCH: 200,
   SUMMARY: 'daily lead summary',
   FIELDS: ['created_time', 'ad_name', 'full_name', 'phone_number', 'email', 'city', 'post_code']
@@ -12,8 +12,7 @@ const HEXCRM = {
 
 function hexCrmInstallSchedule() {
   hexCrmRemoveSchedule();
-  ScriptApp.newTrigger('hexCrmDailyJob').timeBased()
-    .atHour(HEXCRM.HOUR).everyDays(1).inTimezone(HEXCRM.TIME_ZONE).create();
+  ScriptApp.newTrigger('hexCrmDailyJob').timeBased().everyMinutes(1).create();
 }
 
 function hexCrmRemoveSchedule() {
@@ -26,249 +25,257 @@ function hexCrmRemoveSchedule() {
   }
 }
 
-// Install one daily trigger on this entry point.
 function hexCrmDailyJob() {
-  runLeadJob_(false);
+  runPendingCrmJob_('live');
 }
 
 function hexCrmTest() {
-  runLeadJob_(true);
+  runPendingCrmJob_('test');
 }
 
-function yesterdayForLeads_() {
-  const today = Utilities.formatDate(new Date(), HEXCRM.TIME_ZONE, 'yyyy-MM-dd');
-  const [year, month, date] = today.split('-').map(Number);
-  return new Date(Date.UTC(year, month - 1, date - 1)).toISOString().slice(0, 10);
+function exportPendingLeads() {
+  runPendingCrmJob_('export');
 }
 
-function runLeadJob_(dryRun) {
+function runPendingCrmJob_(mode) {
   const lock = LockService.getDocumentLock();
-  lock.waitLock(30000);
+  if (!lock.tryLock(1000)) return;
   try {
+    const startedAt = Date.now();
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const day = yesterdayForLeads_();
-    const report = dryRun ? null : dailyReport_(ss, day);
-    if (report && report.done && report.invalid.done) {
-      console.log('Already completed for ' + day);
+    const source = ss.getSheetByName('Sheet1');
+    if (!source) throw new Error('Missing Sheet1.');
+    const data = readPendingLeads_(source);
+    if (mode === 'export' || data.pending.length || data.missingIds) {
+      refreshLeadTab_(ss, 'proper lead', data.headers, data.proper.map(item => item.row));
+      refreshLeadTab_(ss, 'invalid data lead', data.headers, data.invalid.map(item => item.row));
+      SpreadsheetApp.flush();
+    }
+    if (mode === 'live' && !data.pending.length) {
+      const summary = ss.getSheetByName(HEXCRM.SUMMARY);
+      if (summary && summary.getLastRow()) ensureCrmTotalColumn_(summary);
+    }
+    if (mode === 'export' || !data.pending.length) {
+      if (data.missingIds) console.log('Pending rows with missing or repeated Sheet1 id: ' + data.missingIds);
       return;
     }
 
-    let data;
+    const props = PropertiesService.getScriptProperties();
+    const key = (props.getProperty('HEXCRM_IMPORT_KEY') || '').trim();
+    if (!key) throw new Error('Set HEXCRM_IMPORT_KEY in Script properties.');
+    const invalidUrl = (props.getProperty(HEXCRM.INVALID_URL_PROPERTY) || '').trim();
+    const dryRun = mode === 'test';
+    const stats = {
+      proper: { created: 0, duplicates: 0, skipped: 0 },
+      invalid: { created: 0, duplicates: 0, skipped: 0 }
+    };
+    const errors = [];
+    for (const [type, url] of [['proper', HEXCRM.URL], ['invalid', invalidUrl]]) {
+      const items = data[type];
+      if (!items.length) continue;
+      if (!/^https:\/\//i.test(url) || (type === 'invalid' && url === HEXCRM.URL)) {
+        errors.push('Set HEXCRM_INVALID_IMPORT_URL to the separate HTTPS endpoint.');
+        continue;
+      }
+      try {
+        for (let i = 0; i < items.length && Date.now() - startedAt < 230000; i += HEXCRM.BATCH) {
+          const batch = items.slice(i, i + HEXCRM.BATCH);
+          importPendingBatch_(source, data, url, key, batch, dryRun, stats[type], startedAt);
+        }
+      } catch (error) {
+        errors.push(type + ': ' + error.message);
+      }
+    }
+    const details = errors.concat(data.missingIds
+      ? ['Rows with missing or repeated Sheet1 id: ' + data.missingIds] : []).join(' | ');
+    if (!dryRun) {
+      savePendingCrmSummary_(ss, stats, details);
+      for (const item of data.pending) {
+        if (data.states.has(item.pin)) item.row[7] = data.states.get(item.pin);
+      }
+      refreshLeadTab_(ss, 'proper lead', data.headers, data.proper.map(item => item.row));
+      refreshLeadTab_(ss, 'invalid data lead', data.headers, data.invalid.map(item => item.row));
+    }
+    console.log(JSON.stringify({ mode, stats, details }));
+    if (errors.length) throw new Error(errors.join(' | '));
+  } finally {
     try {
-      data = hexCrmExportForDate_(ss, day);
-      if (!data || data.day !== day || !Array.isArray(data.headers) ||
-          !Array.isArray(data.proper) || !Array.isArray(data.invalid)) {
-        throw new Error('Incomplete export for ' + day + '. Check hexCrmExportForDate_ in the project.');
-      }
-    } catch (error) {
-      if (report) {
-        if (!report.done) report.save(null, 'Export failed', error.message);
-        if (!report.invalid.done) report.saveInvalid('Export failed', error.message);
-      }
-      throw error;
+      SpreadsheetApp.flush();
+    } finally {
+      lock.releaseLock();
     }
-
-    // Proper and invalid leads are imported independently: each keeps its own status and
-    // progress, so a failure in one never makes the other run again.
-    const failures = [];
-    if (!report || !report.done) {
-      try {
-        hexCrmSync({ day, report, dryRun, data });
-      } catch (error) {
-        if (report) report.save(null, 'CRM failed', error.message);
-        failures.push('Proper leads: ' + error.message);
-      }
-    }
-    if (!report || !report.invalid.done) {
-      try {
-        hexCrmSyncInvalid_({ day, report, dryRun, data });
-      } catch (error) {
-        if (report) report.saveInvalid('CRM failed', error.message);
-        failures.push('Invalid leads: ' + error.message);
-      }
-    }
-    if (failures.length) throw new Error(failures.join(' | '));
-  } finally {
-    lock.releaseLock();
   }
 }
 
-// Manual runs of this function refresh the two tabs only.
-function exportYesterdayLeads() {
-  const lock = LockService.getDocumentLock();
-  lock.waitLock(30000);
-  try {
-    return hexCrmExportForDate_(SpreadsheetApp.getActiveSpreadsheet(), yesterdayForLeads_());
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function hexCrmSync(context) {
-  if (!context || !context.data || context.data.day !== context.day) {
-    throw new Error('Run hexCrmDailyJob to export and then sync.');
-  }
-  const { day, report, dryRun, data } = context;
-  const props = PropertiesService.getScriptProperties();
-  const leads = data.proper.map((row, index) => {
-    const lead = { row: index + 2 };
-    data.headers.forEach((field, column) => {
-      lead[field] = row[column].trim();
-    });
-    if (data.idColumn && data.properIds && data.properIds[index]) lead.id = data.properIds[index];
-    return lead;
-  });
-
-  const counts = report ? report.counts : { created: 0, duplicates: 0, skipped: 0 };
-  if (report) {
-    // Match the old script's sent marker during migration.
-    if (props.getProperty('HEXCRM_LAST_DATE') === day && !report.started) {
-      report.save(data, 'Previously sent', 'Earlier version sent this date. Counts unavailable.', true);
-      return;
-    }
-    // Resume only if confirmed batches still correspond to the same leads.
-    const identity = leads.map(lead => data.headers.slice(0, 7).map(field => lead[field]));
-    const fingerprint = Utilities.base64EncodeWebSafe(
-      Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify(identity))
-    );
-    if (report.processed && report.fingerprint !== fingerprint) {
-      report.save(null, 'Review required', 'Source changed after a confirmed batch. Review confirmed leads in the CRM.');
-      return;
-    }
-    report.fingerprint = fingerprint;
-    report.save(data, 'Syncing', '');
-  }
-
-  const key = (props.getProperty('HEXCRM_IMPORT_KEY') || '').trim();
-  if (leads.length && !key) throw new Error('Set HEXCRM_IMPORT_KEY in Script properties.');
-  const start = report ? report.processed : 0;
-  for (let i = start; i < leads.length; i += HEXCRM.BATCH) {
-    const batch = leads.slice(i, i + HEXCRM.BATCH);
-    const result = hexCrmSend_(key, batch, dryRun);
-    counts.created += result.created;
-    counts.duplicates += result.duplicates;
-    counts.skipped += result.skipped;
-    if (report) {
-      report.processed += batch.length;
-      report.save(data, 'Syncing', '');
-    }
-  }
-  const summary = 'Total ' + (leads.length + data.invalid.length) +
-    ', proper ' + leads.length + ', invalid ' + data.invalid.length +
-    ', created ' + counts.created + ', duplicates ' + counts.duplicates +
-    ', skipped ' + counts.skipped;
-  if (report) {
-    report.save(data, 'Completed', '');
-    props.setProperty('HEXCRM_LAST_DATE', day);
-  }
-  console.log((dryRun ? 'TEST - would process: ' : '') + summary);
-}
-
-function hexCrmExportForDate_(ss, day) {
-  const source = ss.getSheetByName('Sheet1');
-  if (!source) throw new Error('Missing Sheet1.');
+function readPendingLeads_(source) {
   const [head, ...rows] = source.getDataRange().getDisplayValues();
   const names = head.map(value => value.trim().toLowerCase());
+  const status = HEXCRM.STATUS_COLUMN - 1;
+  if (names[status] !== HEXCRM.STATUS_HEADER.toLowerCase()) {
+    throw new Error('Set Sheet1 column T header to ' + HEXCRM.STATUS_HEADER + '.');
+  }
+  const idIndex = names.indexOf('id');
+  if (idIndex < 0) throw new Error('Missing Sheet1 id column.');
   const indexes = HEXCRM.FIELDS.map(field => {
     const index = names.indexOf(field);
     if (index < 0) throw new Error('Missing Sheet1 column: ' + field);
     return index;
   });
   const headers = [...HEXCRM.FIELDS, 'state'];
-  const idIndex = HEXCRM.ID_COLUMNS.map(name => names.indexOf(name)).find(index => index >= 0);
   const proper = [];
   const invalid = [];
-  const properIds = [];
-  const invalidIds = [];
-  const invalidReasons = [];
+  const pending = [];
   const states = new Map();
-  let skippedTimestamps = 0;
-  for (const sourceRow of rows) {
-    // Preserve the original calendar date even when the source includes an offset.
-    const match = /^(\d{4}-\d{2}-\d{2})(?:T|\s|$)/.exec(sourceRow[indexes[0]].trim());
-    if (!match) {
-      if (sourceRow.some(value => value.trim())) skippedTimestamps++;
+  const ids = new Map();
+  for (const row of rows) {
+    const id = row[idIndex].trim();
+    if (id) ids.set(id, (ids.get(id) || 0) + 1);
+  }
+
+  let missingIds = 0;
+  for (const [index, sourceRow] of rows.entries()) {
+    if (sourceRow[status].trim()) continue;
+    const id = sourceRow[idIndex].trim();
+    const row = indexes.map(column => sourceRow[column]);
+    if (!id && !row.some(value => value.trim())) continue;
+    if (!id || ids.get(id) !== 1) {
+      missingIds++;
       continue;
     }
-    if (match[1] !== day) continue;
-    const row = indexes.map(index => sourceRow[index]);
     const phone = row[3].trim().replace(/^p:\s*/i, '').replace(/[\s()-]/g, '');
     const mobile = /^(?:\+91|0091|91|0)?([6-9]\d{9})$/.exec(phone);
     const pin = row[6].trim().replace(/^z:\s*/i, '');
     const validPin = /^[1-9]\d{5}$/.test(pin);
-    if (!states.has(pin)) states.set(pin, validPin ? getStateFromPincode_(pin) : 'Invalid PIN');
-    if (states.get(pin) === 'Lookup Failed') {
-      throw new Error('PIN lookup failed for ' + pin + '. Retry the daily job.');
-    }
-    row.push(states.get(pin));
-    const sourceId = sourceLeadId_(sourceRow, idIndex, indexes);
-    if (mobile && validPin) {
+    const reasons = [];
+    if (!mobile) reasons.push('invalid_phone');
+    if (!validPin) reasons.push('invalid_post_code');
+    // Resolve state only when preparing a batch, so large backlogs stay bounded.
+    row.push(validPin ? '' : 'Invalid PIN');
+    if (!reasons.length) {
       row[3] = '+91' + mobile[1];
       row[6] = pin;
-      proper.push(row);
-      properIds.push(sourceId);
-    } else {
-      invalid.push(row);
-      invalidIds.push(sourceId);
-      invalidReasons.push([
-        !phone ? 'Missing phone number' : mobile ? '' : 'Invalid phone number',
-        !pin ? 'Missing postcode' : validPin ? '' : 'Invalid postcode'
-      ].filter(Boolean).join('; '));
     }
+    const item = { id, row, pin: validPin ? pin : '', sourceRow: index + 2, reasons };
+    pending.push(item);
+    (reasons.length ? invalid : proper).push(item);
   }
-  refreshLeadTab_(ss, 'proper lead', headers, proper);
-  refreshLeadTab_(ss, 'invalid data lead', headers, invalid);
-  SpreadsheetApp.flush();
-  console.log('Export completed for ' + day + '. Proper: ' + proper.length +
-    ', invalid: ' + invalid.length + ', source rows without a readable date: ' + skippedTimestamps);
-  return { day, headers, proper, invalid, properIds, invalidIds, invalidReasons, idColumn: idIndex !== undefined };
+  proper.reverse();
+  invalid.reverse();
+  return { headers, pending, proper, invalid, missingIds, idIndex, states };
 }
 
-// The Sheet's stable lead id: Sheet1's id column (Meta's lead id) when it has one. Without it,
-// a fingerprint of the lead's original values (never the row number, which changes).
-function sourceLeadId_(sourceRow, idIndex, indexes) {
-  if (idIndex !== undefined && sourceRow[idIndex].trim()) return sourceRow[idIndex].trim().replace(/^l:\s*/i, '');
-  const values = indexes.map(index => sourceRow[index].trim());
-  return 'sheet:' + Utilities.base64EncodeWebSafe(
-    Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify(values))).slice(0, 32);
-}
-
-// Sends the "invalid data lead" rows to HEX CRM's Invalid Leads queue, in batches, with its
-// own progress in the daily summary (columns 13-19).
-function hexCrmSyncInvalid_(context) {
-  const { day, report, dryRun, data } = context;
-  const inv = report ? report.invalid : { processed: 0, fingerprint: '', counts: { created: 0, duplicates: 0, skipped: 0 } };
-  const leads = data.invalid.map((row, index) => {
-    const lead = { row: index + 2, source_id: data.invalidIds[index], reasons: data.invalidReasons[index] };
-    data.headers.forEach((field, column) => {
-      lead[field] = row[column]; // as received: the CRM keeps the original phone and postcode
+function importPendingBatch_(source, data, url, key, batch, dryRun, stats, startedAt) {
+  const prepared = [];
+  for (const item of batch) {
+    if (Date.now() - startedAt >= 230000) break;
+    const payload = { row: item.sourceRow, source_lead_id: item.id };
+    data.headers.forEach((field, index) => {
+      payload[field] = item.row[index].trim();
     });
-    return lead;
-  });
-  const fingerprint = Utilities.base64EncodeWebSafe(
-    Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify(data.invalidIds)));
-  if (report) {
-    if (inv.processed && inv.fingerprint !== fingerprint) {
-      report.saveInvalid('Review required', 'Invalid rows changed after a confirmed batch. Review Invalid Leads in the CRM.');
-      return;
+    if (item.pin) {
+      if (!data.states.has(item.pin)) data.states.set(item.pin, getStateFromPincode_(item.pin));
+      payload.state = data.states.get(item.pin);
     }
-    inv.fingerprint = fingerprint;
-    report.saveInvalid('Syncing', '');
+    if (item.reasons.length) payload.validation_reasons = item.reasons;
+    prepared.push(payload);
   }
-  const key = (PropertiesService.getScriptProperties().getProperty('HEXCRM_IMPORT_KEY') || '').trim();
-  if (leads.length && !key) throw new Error('Set HEXCRM_IMPORT_KEY in Script properties.');
-  for (let i = inv.processed; i < leads.length; i += HEXCRM.BATCH) {
-    const batch = leads.slice(i, i + HEXCRM.BATCH);
-    const result = hexCrmSend_(key, batch, dryRun, HEXCRM.INVALID_URL);
-    inv.counts.created += result.created;
-    inv.counts.duplicates += result.duplicates;
-    inv.counts.skipped += result.skipped;
-    inv.processed += batch.length;
-    if (report) report.saveInvalid('Syncing', '');
+  if (!prepared.length) return;
+  const result = hexCrmSend_(url, key, prepared, dryRun);
+  for (const field of ['created', 'duplicates', 'skipped']) stats[field] += result[field];
+  if (dryRun || result.skipped === prepared.length) return;
+
+  const confirmed = new Set();
+  if (!result.skipped) {
+    for (const lead of prepared) confirmed.add(lead.source_lead_id);
+  } else {
+    const outcomes = Array.isArray(result.results) ? result.results : [];
+    const successful = new Set(outcomes
+      .filter(item => item && ['created', 'duplicate'].includes(String(item.status).toLowerCase()))
+      .map(item => Number(item.row)));
+    for (const lead of prepared) {
+      if (successful.has(lead.row)) confirmed.add(lead.source_lead_id);
+    }
+    // Aggregate counts cannot identify individual rows in a partly skipped batch.
+    // Recheck only unresolved rows one at a time when the endpoint omits row results.
+    if (confirmed.size !== result.created + result.duplicates) {
+      confirmed.clear();
+      for (const lead of prepared) {
+        if (Date.now() - startedAt >= 230000) break;
+        const outcome = hexCrmSend_(url, key, [lead], false);
+        if (!outcome.skipped) confirmed.add(lead.source_lead_id);
+      }
+    }
   }
-  if (report) report.saveInvalid('Completed', '');
-  console.log((dryRun ? 'TEST - would process: ' : '') + 'Invalid leads ' + leads.length +
-    ', created ' + inv.counts.created + ', duplicates ' + inv.counts.duplicates + ', skipped ' + inv.counts.skipped);
+  if (!confirmed.size) return;
+
+  // Resolve row positions again in case someone sorted or inserted rows during the call.
+  const current = source.getDataRange().getDisplayValues();
+  const currentIds = new Map();
+  current.slice(1).forEach((row, index) => {
+    const id = row[data.idIndex].trim();
+    if (!confirmed.has(id)) return;
+    currentIds.set(id, currentIds.has(id) ? 0 : index + 2);
+  });
+  const cells = [...currentIds.values()]
+    .filter(row => row && !current[row - 1][HEXCRM.STATUS_COLUMN - 1].trim())
+    .map(row => 'T' + row);
+  if (cells.length) {
+    source.getRangeList(cells).setValue('MIGRATED');
+    SpreadsheetApp.flush();
+  }
+}
+
+function savePendingCrmSummary_(ss, stats, details) {
+  const sheet = ss.getSheetByName(HEXCRM.SUMMARY) || ss.insertSheet(HEXCRM.SUMMARY);
+  const headers = ['Lead date', 'Last run (IST)', 'Total records', 'Proper leads', 'Invalid leads',
+    'App sync count', 'Duplicates', 'Skipped', 'Status', 'Details', 'Confirmed rows', 'Source fingerprint',
+    'Invalid leads imported', 'Invalid duplicates', 'Invalid skipped', 'Invalid import status',
+    'Invalid confirmed rows', 'Invalid source fingerprint', 'Proper import status', 'Migrated to CRM run date'];
+  if (sheet.getMaxColumns() < headers.length) {
+    sheet.insertColumnsAfter(sheet.getMaxColumns(), headers.length - sheet.getMaxColumns());
+  }
+  if (sheet.getRange(1, 20).getDisplayValue() !== headers[19]) writeRows_(sheet, 1, [headers]);
+  const day = runTime_().slice(0, 10);
+  ensureCrmTotalColumn_(sheet);
+  const last = sheet.getLastRow();
+  const offset = last < 2 ? -1 : sheet.getRange(2, 20, last - 1, 1).getDisplayValues()
+    .findIndex(row => row[0] === day);
+  const line = offset < 0 ? last + 1 : offset + 2;
+  const old = offset < 0 ? [] : sheet.getRange(line, 1, 1, headers.length).getValues()[0];
+  const { proper, invalid } = stats;
+  const total = counts => counts.created + counts.duplicates + counts.skipped;
+  const status = details ? 'Needs review' : proper.skipped || invalid.skipped ? 'Some rows skipped' : 'Processed';
+  const properCreated = Number(old[5] || 0) + proper.created;
+  const invalidCreated = Number(old[12] || 0) + invalid.created;
+  writeRows_(sheet, line, [[day, runTime_(), Number(old[2] || 0) + total(proper) + total(invalid),
+    Number(old[3] || 0) + total(proper), Number(old[4] || 0) + total(invalid),
+    properCreated, Number(old[6] || 0) + proper.duplicates,
+    Number(old[7] || 0) + proper.skipped, status, details, '', '',
+    invalidCreated, Number(old[13] || 0) + invalid.duplicates,
+    Number(old[14] || 0) + invalid.skipped, '', '', '', '', day, properCreated + invalidCreated]]);
+}
+
+function ensureCrmTotalColumn_(sheet) {
+  const column = 21;
+  const header = 'Total imported to CRM';
+  if (sheet.getMaxColumns() < column) {
+    sheet.insertColumnsAfter(sheet.getMaxColumns(), column - sheet.getMaxColumns());
+  }
+  const heading = sheet.getRange(1, column);
+  if (heading.getDisplayValue() === header && !sheet.getRange(2, column).getFormula()) return;
+  const count = sheet.getLastRow() - 1;
+  if (count > 0) {
+    const history = sheet.getRange(2, 1, count, 13).getValues();
+    const totals = history.map(row => [
+      row[0] && (row[5] !== '' || row[12] !== '')
+        ? Number(row[5] || 0) + Number(row[12] || 0) : ''
+    ]);
+    const output = sheet.getRange(2, column, count, 1);
+    // Replace the optional U2 array formula before writing its former spill range.
+    sheet.getRange(2, column).clearContent();
+    output.setValues(totals);
+  }
+  heading.setValue(header);
 }
 
 function getStateFromPincode_(pin) {
@@ -292,8 +299,8 @@ function getStateFromPincode_(pin) {
   }
 }
 
-function hexCrmSend_(key, leads, dryRun, url) {
-  const response = UrlFetchApp.fetch(url || HEXCRM.URL, {
+function hexCrmSend_(url, key, leads, dryRun) {
+  const response = UrlFetchApp.fetch(url, {
     method: 'post',
     contentType: 'application/json',
     headers: { Authorization: 'Bearer ' + key },
@@ -309,65 +316,6 @@ function hexCrmSend_(key, leads, dryRun, url) {
     throw new Error('Unconfirmed CRM counts. Check CRM before retrying.');
   }
   return body;
-}
-
-function dailyReport_(ss, day) {
-  const sheet = ss.getSheetByName(HEXCRM.SUMMARY) || ss.insertSheet(HEXCRM.SUMMARY);
-  if (sheet.getMaxColumns() < 19) sheet.insertColumnsAfter(sheet.getMaxColumns(), 19 - sheet.getMaxColumns());
-  const headers = ['Lead date', 'Last run (IST)', 'Total records', 'Proper leads', 'Invalid leads',
-    'App sync count', 'Duplicates', 'Skipped', 'Status', 'Details', 'Confirmed rows', 'Source fingerprint',
-    'Invalid import status', 'Invalid created', 'Invalid duplicates', 'Invalid skipped', 'Invalid details',
-    'Invalid confirmed rows', 'Invalid fingerprint'];
-  if (!sheet.getLastRow()) {
-    sheet.appendRow(headers);
-    sheet.setFrozenRows(1);
-    sheet.hideColumns(11, 2);
-    sheet.hideColumns(18, 2);
-  } else if (sheet.getLastColumn() < headers.length) {
-    // an existing summary from before invalid-lead imports: add the new columns
-    writeRows_(sheet, 1, [headers]);
-    sheet.hideColumns(18, 2);
-  }
-  const last = sheet.getLastRow();
-  const dates = last > 1 ? sheet.getRange(2, 1, last - 1, 1).getDisplayValues() : [];
-  const index = dates.findIndex(row => row[0] === day);
-  const line = index < 0 ? last + 1 : index + 2;
-  const old = index < 0 ? [] : sheet.getRange(line, 1, 1, headers.length).getValues()[0];
-  let totals = old.length ? old.slice(2, 5) : ['', '', ''];
-  const invalid = {
-    done: old[12] === 'Completed',
-    status: old[12] || '', details: old[16] || '',
-    processed: Number(old[17] || 0),
-    fingerprint: old[18] || '',
-    counts: { created: Number(old[13] || 0), duplicates: Number(old[14] || 0), skipped: Number(old[15] || 0) }
-  };
-  const report = {
-    done: ['Completed', 'Previously sent'].includes(old[8]),
-    started: Boolean(old[11]),
-    processed: Number(old[10] || 0),
-    fingerprint: old[11] || '',
-    counts: { created: Number(old[5] || 0), duplicates: Number(old[6] || 0), skipped: Number(old[7] || 0) },
-    invalid,
-    status: old[8] || '', details: old[9] || '', unknown: old.length > 0 && old[5] === '',
-    save(data, status, details, unknown = false) {
-      if (data) totals = [data.proper.length + data.invalid.length, data.proper.length, data.invalid.length];
-      this.status = status; this.details = details; this.unknown = unknown;
-      write();
-    },
-    saveInvalid(status, details) {
-      invalid.status = status; invalid.details = details;
-      write();
-    }
-  };
-  function write() {
-    const counts = report.unknown ? ['', '', ''] : [report.counts.created, report.counts.duplicates, report.counts.skipped];
-    const row = [day, runTime_(), ...totals, ...counts, report.status, report.details, report.processed, report.fingerprint,
-      invalid.status, invalid.counts.created, invalid.counts.duplicates, invalid.counts.skipped, invalid.details,
-      invalid.processed, invalid.fingerprint];
-    writeRows_(sheet, line, [row]);
-    SpreadsheetApp.flush();
-  }
-  return report;
 }
 
 function runTime_() {

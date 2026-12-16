@@ -10,10 +10,11 @@ import { EMAIL_RE, LeadIntake, putDocs, toLocalDT, type Doc } from "./leads.js";
  * create leads, nothing else.
  *
  * Body: { leads: [{ created_time, ad_name, full_name, phone_number, email, city,
- *                   post_code, state, id? }], dryRun?: true }
+ *                   post_code, state, source_lead_id? (or id), row? }], dryRun?: true }
  *
  * Values are kept as sent (only Meta's "p:" / "z:" prefixes are removed). A lead whose
- * phone, email or Meta lead id is already in the CRM, or earlier in the same batch, is
+ * phone, email or Sheet lead id (source_lead_id, kept as the lead's Meta Lead ID) is already
+ * in the CRM, or earlier in the same batch, is
  * skipped as a duplicate, so sending the same rows twice never creates copies.
  * dryRun answers the same way without saving anything.
  */
@@ -104,7 +105,7 @@ async function handle(req: Request) {
     if (!name) { results.push({ row: n, status: "skipped", reason: "No name" }); continue; }
     if (email && !EMAIL_RE.test(email)) email = "";
 
-    const metaId = text(row.id, 80);
+    const metaId = text(row.source_lead_id ?? row.id ?? row.lead_id, 80); // Sheet1.id
     const p10 = digits10(phone), em = email.toLowerCase();
     const keys: [string, string][] = [];
     if (metaId) keys.push(["Meta lead id", "i:" + metaId]);
@@ -221,7 +222,8 @@ async function handleInvalid(req: Request) {
     candidates.push({ n, sourceId, name, rec: {
       id: invalidId(sourceId), source_id: sourceId,
       full_name: name || null, email: email || null, ad_name: text(row.ad_name, 200) || null,
-      city: text(row.city, 120) || null, state: text(row.state, 80) || null,
+      city: text(row.city, 120) || null,
+      state: (s => (s && !NOT_A_STATE.test(s) ? s : null))(text(row.state, 80)), // not the Sheet's "Invalid PIN" note
       phone_number: phone, post_code: pin,                 // exactly as received, blank included
       raw_created_time: createdRaw || null, lead_created_at: local || null,
       reasons: given || invalidReasons(phone, pin).join("; ") || "Failed the Sheet's validation",

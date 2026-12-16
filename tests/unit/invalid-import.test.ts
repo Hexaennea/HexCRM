@@ -61,6 +61,7 @@ check(a.phone_number === "p:98-76" && a.post_code === "600001", "malformed phone
 check(b.phone_number === "" && b.post_code === "", "blank phone and postcode kept (blank, not dropped)");
 check(b.reasons === "Missing phone number; Missing postcode", `reasons worked out when the Sheet sends none (got "${b.reasons}")`);
 check(a.reasons === "Invalid phone number", "reasons from the Sheet are used");
+check(a.state === "Tamil Nadu" && b.state == null, `the Sheet's "Invalid PIN" note isn't saved as a state (got ${JSON.stringify(b.state)})`);
 check(a.lead_created_at === "2026-12-13T09:15" && a.raw_created_time === "2026-12-13T09:15:00+05:30", "created time stored (local) and raw text kept");
 check(a.status === "Unassigned" && !a.owner_id, "arrives Unassigned");
 check(/^il_[0-9a-f]{24}$/.test(String(a.id)), "record id comes from the source id, not the row number");
