@@ -49,6 +49,7 @@ declare global {
     HEX_CHANGEPW?: () => void;
     HEX_RESETPW?: (name: string) => void;
     HEX_SIGN?: (assetId: string) => Promise<string>;
+    HEX_ASSIGN_LEADS?: (moves: { id: string; owner: string }[]) => Promise<number>;
   }
 }
 
@@ -233,6 +234,15 @@ export function installAccountHooks(sb: SupabaseClient, user: AuthUser) {
     location.reload();
   };
   window.HEX_CHANGEPW = changePasswordDialog;
+
+  // Auto-assign for Marketing, who can't edit leads: hands unowned leads to Sales Reps (migration 0021)
+  if (["Admin", "Manager", "Marketing"].includes(user.role)) {
+    window.HEX_ASSIGN_LEADS = async moves => {
+      const { data, error } = await sb.rpc("assign_leads", { p_moves: moves });
+      if (error) throw new Error(error.message);
+      return Number(data) || 0;
+    };
+  }
 
   if (user.role === "Admin") {
     // the engine updates its team list after each of these resolves

@@ -698,7 +698,8 @@ function saveRecord(m, rec, isNew, opts = {}) {
     if (MODULES[m].auto && !rec.number) rec.number = nextNumber(m);
     rec.timeline = [tlEntry(opts.createdMsg || "Record created")];
   } else {
-    if (!isManagerUp() && OWNED_MODULES.has(m) && old) rec.owner = old.owner; // only Managers and Admins hand records over
+    // only Managers and Admins hand records over (Marketing also assigns invalid leads)
+    if (!isManagerUp() && OWNED_MODULES.has(m) && old && !(m === "invalidleads" && canAssignInvalid())) rec.owner = old.owner;
     const changes = [];
     for (const f of MODULES[m].fields) {
       if (["items", "auto"].includes(f.t) || f.ro) continue;
@@ -782,6 +783,7 @@ const isManagerUp = () => ["Admin", "Manager"].includes(myRole());
 // Marketing: sees only the Leads page (valid leads view-only) and assigns invalid leads (migration 0014)
 const isMarketing = () => myRole() === "Marketing";
 const canAssignInvalid = () => isAdmin() || isMarketing();
+const canAutoAssign = () => isManagerUp() || isMarketing(); // "Auto-assign today's leads"
 const canSeeInvalid = () => isManagerUp() || isMarketing() || (S.data.invalidleads || []).some(r => r.owner === S.me);
 const MARKETING_ROUTES = ["leads", "invalidleads"];
 // What each role may open: sidebar tabs, pages (also by URL #route) and record pages.
@@ -1049,7 +1051,7 @@ function moduleHeader(m, extra = "") {
     ${m === "deals" ? `<div class="seg"><button class="${S.dealMode === "kanban" ? "on" : ""}" data-act="dealMode" data-v="kanban">${ic("kanban")}Kanban</button><button class="${S.dealMode === "list" ? "on" : ""}" data-act="dealMode" data-v="list">${ic("list")}List</button></div>` : ""}
     ${m === "invalidleads" && canAssignInvalid() ? `<button class="btn pri" data-act="bulkAssignInvalid">${ic("contacts")}Bulk assign${lvState(m).sel.size ? ` (${lvState(m).sel.size})` : ""}</button>` : ""}
     <button class="btn" data-act="bulkMenu" data-m="${m}">${ic(isManagerUp() ? "upload" : "download")}${isManagerUp() ? "Import / Export" : "Export"} ▾</button>
-    ${m === "leads" && isManagerUp() ? `<button class="btn" data-act="autoAssign">${ic("automation")}Auto-assign</button>` : ""}
+    ${m === "leads" && canAutoAssign() ? `<button class="btn" data-act="autoAssign">${ic("automation")}Auto-assign</button>` : ""}
     <button class="btn" data-act="moduleMenu" data-m="${m}" aria-label="More actions">${ic("more")}</button>
     ${canTouch(m, null) && !noCreate(m) ? `<button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>` : ""}
   </div>`;
@@ -1731,7 +1733,9 @@ function assignInvalid(ids) {
   $("#aiGo").onclick = () => {
     const v = $("#aiUser").value; if (!v) { toast("Choose a user", true); return; }
     const owner = v === "__none" ? "" : v;
-    recs.forEach(r => { if ((r.owner || "") !== owner) saveRecord("invalidleads", { ...clone(r), owner }, false); });
+    // force: "Assigned To" is read-only on the form, so saveRecord's change check doesn't see it
+    // (the database writes the "Assigned to …" history entry itself)
+    recs.forEach(r => { if ((r.owner || "") !== owner) saveRecord("invalidleads", { ...clone(r), owner }, false, { force: true }); });
     const st = lvState("invalidleads"); st.sel.clear();
     closeModal(); toast(owner ? `Assigned ${recs.length} to ${owner}` : `Unassigned ${recs.length}`); scheduleRender();
   };
@@ -3964,6 +3968,13 @@ function autoAssignLeads() {
   $("#aaGo").onclick = () => {
     if (!guard()) return;
     const fresh = autoAssignPlan(); // someone may have assigned some meanwhile
+    if (isMarketing()) { // Marketing can't edit leads: the database assigns them (unowned leads only, Sales Reps only)
+      const moves = fresh.moves.filter(([r]) => !byId("leads", r.id)?.owner).map(([r, u]) => ({ id: r.id, owner: u }));
+      if (!window.HEX_ASSIGN_LEADS) { toast("Auto-assign isn't available here", true); return; }
+      $("#aaGo").disabled = true;
+      window.HEX_ASSIGN_LEADS(moves).then(n => { closeModal(); toast(`Assigned ${n} lead${n === 1 ? "" : "s"} to ${new Set(moves.map(x => x.owner)).size} reps`); }, e => { $("#aaGo") && ($("#aaGo").disabled = false); toast(e.message || "Couldn't assign the leads", true); });
+      return;
+    }
     let done = 0;
     for (const [r, u] of fresh.moves) {
       const cur = byId("leads", r.id); if (!cur || cur.owner) continue;
@@ -4248,7 +4259,7 @@ Object.assign(ACT, {
   resetPw: el => window.HEX_RESETPW && window.HEX_RESETPW(el.dataset.v),
   editProfile: el => { if (needRole(isAdmin)) editProfile(el.dataset.v); },
   combo: el => openCombo(el),
-  autoAssign: () => { if (guard() && needRole(isManagerUp, "Only Managers and Admins assign leads.")) autoAssignLeads(); },
+  autoAssign: () => { if (guard() && needRole(canAutoAssign, "Only Admins, Managers and Marketing assign leads.")) autoAssignLeads(); },
   inviteUser: async el => {
     if (!guard() || !needRole(isAdmin)) return;
     const name = $("#newUser").value.trim(), email = $("#newEmail").value.trim(), role = $("#newRole").value;
