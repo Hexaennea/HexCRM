@@ -19,6 +19,8 @@ import { rateLimit } from "./security.js";
  *   POST /api/me/password       change your own password (checks the current one)
  *   POST /api/web-form?form=id  public: website form submissions → new lead (see webform.ts)
  *   POST /api/import/leads      Google Sheet sync, needs SHEET_IMPORT_KEY (see sheetImport.ts)
+ *   GET  /api/email/status      signed in: is SMTP email sending set up? (see email.ts)
+ *   POST /api/email/send        signed in: send an email through the configured SMTP account
  */
 
 export type Role = "Admin" | "Manager" | "Sales Rep" | "Marketing";
@@ -44,7 +46,7 @@ declare global {
   }
 }
 
-class Fail extends Error {
+export class Fail extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }
 /** Optional SETUP_CODE: when set, creating the first admin also needs this code. */
@@ -108,7 +110,7 @@ async function findAuthUserByEmail(email: string) {
 }
 
 /** Bearer token → signed-in Supabase user, and their member row if any. */
-const signedIn: RequestHandler = async (req, _res, next) => {
+export const signedIn: RequestHandler = async (req, _res, next) => {
   try {
     const token = /^Bearer (.+)$/.exec(req.get("Authorization") ?? "")?.[1];
     if (!token) throw new Fail(401, "unauthenticated", "Please sign in.");
@@ -126,7 +128,7 @@ const adminOnly: RequestHandler = (req, _res, next) => {
   if (!m || !m.active || m.must_change || m.role !== "Admin") { next(new Fail(403, "forbidden", "Only admins can do that.")); return; }
   next();
 };
-const wrap = (fn: (req: Request, res: Response) => Promise<void>): RequestHandler =>
+export const wrap = (fn: (req: Request, res: Response) => Promise<void>): RequestHandler =>
   (req, res, next) => { fn(req, res).catch(next); };
 
 async function assertAnotherAdmin(exceptUserId: string) {
