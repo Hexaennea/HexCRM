@@ -13,7 +13,9 @@ export interface StatusSlice { status: string; count: number; color: string }
 export interface LeadActivityProps {
   user: string;
   users: string[];          // more than one only for Managers and Admins
-  days: number;             // 0 = all time, 1 = today
+  days: number;             // 0 = all time, 1 = today, -1 = custom range
+  fromDate?: string;
+  toDate?: string;
   allLeadsCount: number;    // total visible leads in the CRM (or owned by the Sales Rep)
   todayLeadsCount: number;  // leads created today across all visible leads
   assignedCount: number;    // leads assigned to the user in the period
@@ -24,9 +26,11 @@ export interface LeadActivityProps {
   chart: { label: string; count: number }[]; // oldest first
   onUser: (u: string) => void;
   onDays: (d: number) => void;
+  onFromDate?: (v: string) => void;
+  onToDate?: (v: string) => void;
 }
 
-const RANGES: [number, string][] = [[1, "Today"], [7, "Last 7 days"], [30, "Last 30 days"], [90, "Last 90 days"], [0, "All time"]];
+const RANGES: [number, string][] = [[1, "Today"], [7, "Last 7 days"], [30, "Last 30 days"], [90, "Last 90 days"], [0, "All time"], [-1, "Custom range"]];
 const pct = (n: number, t: number) => (t ? Math.round((n / t) * 1000) / 10 : 0);
 
 function StatusTip({ active, payload, total }: { active?: boolean; payload?: { payload: StatusSlice }[]; total: number }) {
@@ -57,6 +61,12 @@ function LeadActivity(p: LeadActivityProps) {
         <select className="viewSel" aria-label="Period" value={p.days} onChange={e => p.onDays(Number(e.target.value))}>
           {RANGES.map(([d, l]) => <option key={d} value={d}>{l}</option>)}
         </select>
+        {p.days === -1 && (
+          <div className="laCustom">
+            <label><span>From</span><input type="date" aria-label="From date" value={p.fromDate || ""} max={p.toDate || undefined} onChange={e => p.onFromDate?.(e.target.value)} /></label>
+            <label><span>To</span><input type="date" aria-label="To date" value={p.toDate || ""} min={p.fromDate || undefined} onChange={e => p.onToDate?.(e.target.value)} /></label>
+          </div>
+        )}
       </div>
       <div className="cardB">
         <div className={`laKpis${isAll ? " laKpis5" : ""}`}>
