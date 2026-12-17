@@ -330,7 +330,7 @@ table.items .r{text-align:right}
 .loading{padding:60px;text-align:center;color:var(--ink3)}
 .spin{width:28px;height:28px;border:3px solid var(--line);border-top-color:var(--pri);border-radius:50%;animation:sp 0.8s linear infinite;margin:0 auto 12px}
 @keyframes sp{to{transform:rotate(360deg)}}
-.users .u{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line2)}
+.users .u{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:8px 0;border-bottom:1px solid var(--line2)}
 .users .u .sp{flex:1}
 .users .u .uMeta{display:block;font-size:12px;color:var(--ink3);margin-top:2px}
 .newProfile{flex-basis:100%;display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto;gap:8px;align-items:start}
@@ -435,6 +435,16 @@ a.btn.dis{opacity:.55}
 .pipeStages{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:6px}
 .rule div{margin:2px 0}
 .users .u select{border:1px solid var(--line);border-radius:6px;padding:4px 6px;background:#fff}
+/* user Active / Inactive picker (Settings → Users) */
+.users .u select.uStatus{color:var(--ok);border-color:#c6e8d5;background:#f3fbf6;font-weight:600}
+.users .u select.uStatus.off{color:var(--bad);border-color:#f3c6c6;background:#fdf3f3}
+/* role permission checkboxes (Settings → Roles: tab & module access) */
+table.items input.permChk{appearance:none;-webkit-appearance:none;width:16px;min-width:16px;height:16px;padding:0;border:1.5px solid #cbd5e1;border-radius:4px;background:#fff;cursor:pointer;display:inline-grid;place-content:center;vertical-align:middle;margin:0;transition:background-color .15s,border-color .15s}
+table.items input.permChk::before{content:"";width:9px;height:5px;border-left:2px solid #fff;border-bottom:2px solid #fff;transform:rotate(-45deg) scale(0);margin-top:-2px;transition:transform .12s ease}
+table.items input.permChk:checked{background:#22c55e;border-color:#22c55e}
+table.items input.permChk:checked::before{transform:rotate(-45deg) scale(1)}
+table.items input.permChk:disabled{opacity:.75;cursor:default}
+.permTbl th:not(:first-child),.permTbl td:not(:first-child){width:82px}
 .tabs{overflow-x:auto}
 .tabs button{white-space:nowrap}
 @media (max-width:820px){.dpB{grid-template-columns:1fr}.chkGrid{grid-template-columns:1fr}.tplGrid{grid-template-columns:1fr}}

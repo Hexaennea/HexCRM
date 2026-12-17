@@ -10,6 +10,7 @@
    ===================================================================== */
 import INITIAL_DATA from "@shared/initial-data.json";
 import DEFAULT_TEMPLATES_DATA from "@shared/default-templates.json";
+import { mountLeadActivity } from "../dashboard/LeadActivity";
 import { renderInvoiceHtml, ensureInvoiceStyles, fitInvoicePreview, invoicePdfBytes, invMoney, placeOfSupply, splitTerms } from "../invoice/invoiceTemplate";
 const SAMPLE = INITIAL_DATA;
 "use strict";
@@ -545,6 +546,12 @@ function invStatus(r) {
   return r.status === "Partially Paid" ? "Sent" : r.status;
 }
 const invOverdue = r => !["Paid", "Cancelled"].includes(invStatus(r)) && r.dueDate && r.dueDate < todayStr();
+function leadAssignDate(r) {
+  if (r.assignedAt) return r.assignedAt;
+  if (!r.owner) return "";
+  const ev = [...(r.timeline || [])].reverse().find(e => /^Lead Owner changed to /i.test(e?.msg || ""));
+  return ev?.at || r.createdAt || "";
+}
 function getVal(m, r, k) {
   if (k === "_title") return MODULES[m].title(r);
   if (m === "leads" && ["fullName", "firstName", "lastName"].includes(k)) return personName(r);
@@ -589,7 +596,7 @@ function showVal(m, r, k, link = true) {
     case "phone": return `<a href="tel:${esc(String(v).replace(/[^\d+]/g, ""))}">${esc(v)}</a>`;
     case "email": return `<a href="mailto:${esc(v)}" target="_blank" rel="noopener">${esc(v)}</a>`;
     case "url": return `<a href="${esc(/^https?:/.test(v) ? v : "https://" + v)}" target="_blank" rel="noopener">${esc(v)}</a>`;
-    case "lookup": { const n = lookupName(f.lk, v); return n ? (link ? `<a data-open="${f.lk}:${v}">${esc(n)}</a>` : esc(n)) : `<span class="muted">—</span>`; }
+    case "lookup": { const n = lookupName(f.lk, v); return n ? (link && canOpen(f.lk) ? `<a data-open="${f.lk}:${v}">${esc(n)}</a>` : esc(n)) : `<span class="muted">—</span>`; }
     case "related": return r.relatedModule && byId(r.relatedModule, r.relatedId) ? `<a data-open="${r.relatedModule}:${r.relatedId}">${esc(v)}</a>` : `<span class="muted">—</span>`;
     default: return esc(v);
   }
@@ -696,11 +703,16 @@ function saveRecord(m, rec, isNew, opts = {}) {
     if (rec.owner === AUTO_OWNER || opts.auto) rec.owner = autoAssign(m, rec) || (rec.owner === AUTO_OWNER ? "" : rec.owner);
     rec.owner = rec.owner || S.me;
     if (!isManagerUp() && OWNED_MODULES.has(m)) rec.owner = S.me; // Sales Reps own what they create (the database enforces it)
+    if (m === "leads" && rec.owner && !rec.assignedAt) rec.assignedAt = rec.createdAt;
     if (MODULES[m].auto && !rec.number) rec.number = nextNumber(m);
     rec.timeline = [tlEntry(opts.createdMsg || "Record created")];
   } else {
     // only Managers and Admins hand records over (Marketing also assigns invalid leads)
     if (!isManagerUp() && OWNED_MODULES.has(m) && old && !(m === "invalidleads" && canAssignInvalid())) rec.owner = old.owner;
+    if (m === "leads" && old && (rec.owner || "") !== (old.owner || "")) {
+      if (rec.owner) rec.assignedAt = nowStr();
+      else delete rec.assignedAt;
+    }
     const changes = [];
     for (const f of MODULES[m].fields) {
       if (["items", "auto"].includes(f.t) || f.ro) continue;
@@ -798,9 +810,9 @@ const MARKETING_ROUTES = ["leads", "invalidleads"];
 // choices for changes to each module's data (migration 0017).
 const PERM_MODULES = [["home", "Home"], ["leads", "Leads"], ["contacts", "Contacts"], ["accounts", "Accounts"], ["deals", "Deals"], ["activities", "Activities"], ["products", "Products"], ["quotes", "Quotes"], ["proformas", "Proformas"], ["invoices", "Invoices"], ["campaigns", "Campaigns"], ["cases", "Cases"], ["reports", "Reports"], ["forecasts", "Forecasts"], ["templates", "Templates"], ["automation", "Automation"], ["settings", "Settings"]];
 const PERM_ROLES = ["Manager", "Sales Rep"];
-// defaults follow the "What each role can do" summary: templates are Admin-only; a Sales Rep's
-// Automation and Settings pages are view-only for them, so those are hidden too (an Admin can tick them back on)
-const permDefault = (role, key) => key !== "templates" && !(role === "Sales Rep" && ["automation", "settings"].includes(key));
+// defaults follow the "What each role can do" summary: templates are Admin-only; Products,
+// Campaigns, Automation and Settings are hidden for Sales Reps (an Admin can tick them back on)
+const permDefault = (role, key) => key !== "templates" && !(role === "Sales Rep" && ["products", "campaigns", "automation", "settings"].includes(key));
 const routeKey = k => (["tasks", "meetings", "calls"].includes(k) ? "activities" : k === "invalidleads" ? "leads" : k);
 function canOpenAs(role, key) {
   key = routeKey(key);
@@ -855,12 +867,14 @@ function scoreChip(v) {
 // ---- auto-assignment (round robin, with optional rules first)
 const AUTO_OWNER = "__auto";
 const ASSIGN_MODULES = ["leads", "cases"];
+const isUserActive = u => (S.settings.userStatus || {})[u] !== "Inactive";
 function assignCfg(m) { return ((S.settings.assign || {})[m]) || { mode: "off", users: [], rules: [], next: 0 }; }
 function autoAssign(m, rec) {
   const c = assignCfg(m);
   if (!c || c.mode === "off") return null;
-  for (const x of c.rules || []) if (x.user && condMatch(m, rec, x)) return x.user;
-  const pool = (c.users || []).filter(u => (S.settings.users || []).includes(u));
+  const users = S.settings.users || [];
+  for (const x of c.rules || []) if (x.user && users.includes(x.user) && isUserActive(x.user) && condMatch(m, rec, x)) return x.user;
+  const pool = (c.users || []).filter(u => users.includes(u) && isUserActive(u));
   if (!pool.length) return null;
   const i = (Number(c.next) || 0) % pool.length;
   S.settings.assign = { ...(S.settings.assign || {}), [m]: { ...c, next: i + 1 } };
@@ -1070,7 +1084,7 @@ function moduleHeader(m, extra = "") {
     ${m === "leads" && !isMarketing() ? `<div class="seg"><button class="${S.leadMode !== "board" ? "on" : ""}" data-act="leadMode" data-v="list">${ic("list")}List</button><button class="${S.leadMode === "board" ? "on" : ""}" data-act="leadMode" data-v="board">${ic("kanban")}Board</button></div>` : ""}
     ${m === "deals" ? `<div class="seg"><button class="${S.dealMode === "kanban" ? "on" : ""}" data-act="dealMode" data-v="kanban">${ic("kanban")}Kanban</button><button class="${S.dealMode === "list" ? "on" : ""}" data-act="dealMode" data-v="list">${ic("list")}List</button></div>` : ""}
     ${m === "invalidleads" && canAssignInvalid() ? `<button class="btn pri" data-act="bulkAssignInvalid">${ic("contacts")}Bulk assign${lvState(m).sel.size ? ` (${lvState(m).sel.size})` : ""}</button>` : ""}
-    <button class="btn" data-act="bulkMenu" data-m="${m}">${ic(isManagerUp() ? "upload" : "download")}${isManagerUp() ? "Import / Export" : "Export"} ▾</button>
+    ${isManagerUp() ? `<button class="btn" data-act="bulkMenu" data-m="${m}">${ic("upload")}Import / Export ▾</button>` : ""}
     ${m === "leads" && canAutoAssign() ? `<button class="btn" data-act="autoAssign">${ic("automation")}Auto-assign</button>` : ""}
     <button class="btn" data-act="moduleMenu" data-m="${m}" aria-label="More actions">${ic("more")}</button>
     ${canTouch(m, null) && !noCreate(m) ? `<button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>` : ""}
@@ -1127,11 +1141,12 @@ function renderListBody(m) {
   [...st.sel].forEach(id => { if (!byId(m, id)) st.sel.delete(id); });
   const allSel = pageRows.length && pageRows.every(r => st.sel.has(r.id));
   const th = M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent", "score"].includes(f.t); const on = st.sort[0] === k; return `<th class="${n ? "num" : ""}" data-act="sort" data-m="${m}" data-k="${k}">${esc(colLabel(m, k))} ${on ? (st.sort[1] > 0 ? "▲" : "▼") : ""}</th>`; }).join("");
-  const body = pageRows.map(r => `<tr class="${st.sel.has(r.id) ? "sel" : ""}" data-row="${m}:${r.id}"><td class="cb"><input type="checkbox" data-change="selRow" data-m="${m}" data-id="${r.id}" ${st.sel.has(r.id) ? "checked" : ""} aria-label="Select"></td>${M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent"].includes(f.t); return `<td class="${n ? "num" : ""}">${k === M.cols[0] ? `<div class="nameCell">${cellVal(m, r, k)}${rowActs(m, r)}</div>` : cellVal(m, r, k)}</td>`; }).join("")}</tr>`).join("");
+  const nameCol = M.cols.includes("_title") ? "_title" : M.cols[0];
+  const body = pageRows.map(r => `<tr class="${st.sel.has(r.id) ? "sel" : ""}" data-row="${m}:${r.id}"><td class="cb"><input type="checkbox" data-change="selRow" data-m="${m}" data-id="${r.id}" ${st.sel.has(r.id) ? "checked" : ""} aria-label="Select"></td>${M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent"].includes(f.t); return `<td class="${n ? "num" : ""}">${k === nameCol ? `<div class="nameCell">${cellVal(m, r, k)}${rowActs(m, r)}</div>` : cellVal(m, r, k)}</td>`; }).join("")}</tr>`).join("");
   const mass = st.sel.size ? `<div class="massbar">${st.sel.size} selected <span style="flex:1"></span>
       ${m === "invalidleads" ? (canAssignInvalid() ? `<button class="btn sm pri" data-act="assignInvalid">${ic("contacts")}Assign to user</button>` : "") : `<button class="btn sm" data-act="massUpdate" data-m="${m}">${ic("edit")}Mass update</button>
       <button class="btn sm" data-act="massOwner" data-m="${m}">Change owner</button>`}
-      <button class="btn sm" data-act="exportCsv" data-m="${m}" data-sel="1">${ic("download")}Export to Excel</button>
+      ${isManagerUp() ? `<button class="btn sm" data-act="exportCsv" data-m="${m}" data-sel="1">${ic("download")}Export to Excel</button>` : ""}
       ${isAdmin() ? `<button class="btn sm danger" data-act="massDelete" data-m="${m}">${ic("trash")}Delete</button>` : ""}
       <button class="btn sm ghost" data-act="clearSel" data-m="${m}">Clear</button></div>` : "";
   return `<div class="lv"><div class="card">
@@ -1481,7 +1496,7 @@ function renderHome() {
   const months = []; const d0 = new Date(t + "T00:00:00");
   for (let i = 5; i >= 0; i--) { const d = new Date(d0.getFullYear(), d0.getMonth() - i, 1); months.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`); }
   const wonByMonth = months.map(mo => [MONTHS[+mo.slice(5) - 1], won.filter(d => String(d.closingDate).slice(0, 7) === mo).reduce((s, d) => s + (Number(d.amount) || 0), 0)]);
-  const recent = MOD_KEYS.flatMap(m => vis(m).map(r => [m, r])).sort((a, b) => String(b[1].updatedAt).localeCompare(String(a[1].updatedAt))).slice(0, 8);
+  const recent = MOD_KEYS.filter(canOpen).flatMap(m => vis(m).map(r => [m, r])).sort((a, b) => String(b[1].updatedAt).localeCompare(String(a[1].updatedAt))).slice(0, 8);
   const hr = new Date().getHours(); const greet = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
   return `<div class="ph"><div><h1>${greet}, ${esc(String(S.me).split(" ")[0])}</h1><div class="muted" style="margin-top:3px">Here's what's happening across ${esc(S.settings.company || "your business")} today, ${esc(fmtDate(t))}.</div></div><span class="sp"></span>${homeQuick()}</div>
     ${gettingStarted()}
@@ -1503,7 +1518,8 @@ function renderHome() {
       <div class="card"><div class="cardH"><h3>Leads by source</h3><span class="sp"></span><a data-go="leads">View leads</a></div><div class="cardB">${barList(bySource, v => v + "", "var(--vio)")}</div></div>
       <div class="card full"><div class="cardH"><h3>Recently modified</h3></div><div class="tblWrap"><table class="t"><thead><tr><th class="nos">Record</th><th class="nos">Module</th><th class="nos">Owner</th><th class="nos">Modified</th></tr></thead><tbody>
         ${recent.map(([m, r]) => `<tr><td>${showVal(m, r, "_title")}</td><td>${pill(MODULES[m].one)}</td><td>${ownerChip(r.owner)}</td><td class="muted">${esc(fmtAgo(r.updatedAt))}</td></tr>`).join("")}</tbody></table></div></div>
-    </div>`;
+    </div>
+    ${isMarketing() ? "" : `<div class="card" id="leadActivity"></div>`}`;
 }
 
 // ---------- activities & calendar
@@ -1607,7 +1623,7 @@ function reportForm(existing) {
     const nums = M.fields.filter(f => ["currency", "number", "percent"].includes(f.t)).concat(["quotes", "invoices"].includes(rp.module) ? [F("grandTotal", "Grand Total", "currency")] : []);
     $("#rpBody").innerHTML = `<div class="fg">
       <div class="fi w"><label>Report name <span class="req">*</span></label><input id="rpName" value="${esc(rp.name)}" placeholder="e.g. Deals by Lead Source"></div>
-      <div class="fi"><label>Module</label><select id="rpMod">${MOD_KEYS.map(k => `<option value="${k}" ${k === rp.module ? "selected" : ""}>${MODULES[k].label}</option>`).join("")}</select></div>
+      <div class="fi"><label>Module</label><select id="rpMod">${MOD_KEYS.filter(canOpen).map(k => `<option value="${k}" ${k === rp.module ? "selected" : ""}>${MODULES[k].label}</option>`).join("")}</select></div>
       <div class="fi"><label>Group by</label><select id="rpGrp">${groupable.map(f => `<option value="${f.k}" ${f.k === rp.groupBy ? "selected" : ""}>${esc(f.l)}</option>`).join("")}${dates.map(f => `<option value="month:${f.k}" ${"month:" + f.k === rp.groupBy ? "selected" : ""}>${esc(f.l)} (by month)</option>`).join("")}</select></div>
       <div class="fi"><label>Measure</label><select id="rpMeas"><option value="count">Record count</option>${nums.map(f => `<option value="sum:${f.k}" ${"sum:" + f.k === rp.measure ? "selected" : ""}>Sum of ${esc(f.l)}</option>`).join("")}</select></div>
       <div class="fi"><label>Filter (optional)</label><div class="rel2" style="grid-template-columns:1fr 110px 1fr"><select id="rpFf"><option value="">No filter</option>${M.fields.filter(f => !["items", "textarea", "related"].includes(f.t)).map(f => `<option value="${f.k}" ${f.k === rp.filter?.field ? "selected" : ""}>${esc(f.l)}</option>`).join("")}</select>
@@ -1763,8 +1779,8 @@ async function offerDownload(filename, text, mime) {
     <div class="mf"><button class="btn pri" id="dlCopy">${ic("copy")}Copy</button></div>`);
   $("#dlCopy").onclick = () => navigator.clipboard.writeText(text).then(() => toast("Copied"), () => { $("#dlText").select(); toast("Press Ctrl/Cmd+C to copy", true); });
 }
-// ---------- Invalid Leads: assign to a user (Managers and Admins; the database enforces it and
-// records who assigned and when, see migration 0014)
+// ---------- Invalid Leads: assign to a user (Admins, Managers and Marketing; the database enforces
+// it and records who assigned and when, see migrations 0014, 0015 and 0021)
 function assignInvalid(ids) {
   if (!guard() || !needRole(canAssignInvalid, "Only Marketing and Admins can assign invalid leads.")) return;
   const recs = ids.map(id => byId("invalidleads", id)).filter(r => r && !r.leadId); // moved ones are reassigned in Leads
@@ -1813,6 +1829,7 @@ function searchAll(q) {
   q = q.trim().toLowerCase(); if (q.length < 2) return [];
   const out = [];
   for (const m of MOD_KEYS) {
+    if (!canOpen(m)) continue;
     const M = MODULES[m]; const hits = [];
     for (const r of vis(m)) {
       const hay = [M.title(r), r.email, r.phone, r.mobile, r.company, r.number, r.code, lookupName("accounts", r.accountId)].filter(Boolean).join(" ").toLowerCase();
@@ -1852,10 +1869,10 @@ const ACT = {
   massDelete: el => { const m = el.dataset.m; const st = lvState(m); if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; confirmBox(`Delete ${st.sel.size} ${MODULES[m].label.toLowerCase()}?`, "This permanently removes the selected records and their notes.", () => { [...st.sel].forEach(id => deleteRecord(m, id)); toast(`Deleted ${st.sel.size} records`); st.sel.clear(); }); },
   massUpdate: el => massUpdate(el.dataset.m),
   massOwner: el => massUpdate(el.dataset.m, true),
-  exportCsv: el => { const m = el.dataset.m; const st = lvState(m); const rows = el.dataset.sel ? S.data[m].filter(r => st.sel.has(r.id)) : listRows(m); exportRows(m, rows, "xlsx"); },
+  exportCsv: el => { if (!isManagerUp()) return; const m = el.dataset.m; const st = lvState(m); const rows = el.dataset.sel ? S.data[m].filter(r => st.sel.has(r.id)) : listRows(m); exportRows(m, rows, "xlsx"); },
   importCsv: el => importCsv(el.dataset.m),
-  moduleMenu: el => { const m = el.dataset.m; showMenu(el, [...(DOC_MODS.includes(m) || noCreate(m) || !isManagerUp() ? [] : [{ label: `Bulk import ${MODULES[m].label} (Excel / CSV)`, icon: "upload", fn: () => bulkImport(m) }]), { label: "Export this view to Excel", icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") }, "-", { label: "Select all in view", icon: "check", fn: () => { const st = lvState(m); listRows(m).forEach(r => st.sel.add(r.id)); if (m === "deals") S.dealMode = "list"; scheduleRender(); } }]); },
-  createMenu: el => showMenu(el, [...MOD_KEYS.filter(m => !noCreate(m)).map(m => ({ label: MODULES[m].one, icon: MODULES[m].icon, fn: () => openForm(m) }))]),
+  moduleMenu: el => { const m = el.dataset.m; showMenu(el, [...(DOC_MODS.includes(m) || noCreate(m) || !isManagerUp() ? [] : [{ label: `Bulk import ${MODULES[m].label} (Excel / CSV)`, icon: "upload", fn: () => bulkImport(m) }]), ...(isManagerUp() ? [{ label: "Export this view to Excel", icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") }, "-"] : []), { label: "Select all in view", icon: "check", fn: () => { const st = lvState(m); listRows(m).forEach(r => st.sel.add(r.id)); if (m === "deals") S.dealMode = "list"; scheduleRender(); } }]); },
+  createMenu: el => showMenu(el, [...MOD_KEYS.filter(m => !noCreate(m) && canOpen(m) && canTouch(m, null)).map(m => ({ label: MODULES[m].one, icon: MODULES[m].icon, fn: () => openForm(m) }))]),
   recMenu: el => { const m = el.dataset.m, id = el.dataset.id; const r = byId(m, id); showMenu(el, [{ label: "Clone", icon: "copy", fn: () => { const c = clone(r); delete c.id; delete c.number; delete c.timeline; if (c.name) c.name += " (copy)"; else if (c.subject) c.subject += " (copy)"; openForm(m, null, c); } }, { label: "Edit", icon: "edit", fn: () => openForm(m, r) }, ...(isAdmin() ? ["-", { label: "Delete", icon: "trash", fn: () => { if (!guard()) return; confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” and its notes will be permanently removed.`, () => { deleteRecord(m, id); S.detail = null; toast(`${MODULES[m].one} deleted`); scheduleRender(); }); } }] : [])]); },
   dtab: el => { S.detail.tab = el.dataset.v; scheduleRender(); },
   jump: el => { if (S.detail.tab !== "overview") { S.detail.tab = "overview"; render(); } $("#" + el.dataset.v)?.scrollIntoView({ behavior: "smooth", block: "start" }); },
@@ -1943,7 +1960,58 @@ function wire() {
   });
   window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (h && (MODULES[h] || ["home", "activities", "reports", "automation", "settings", "templates", "forecasts"].includes(h)) && h !== S.route) go(h); });
 }
-function afterRender() { }
+function afterRender() {
+  const el = S.route === "home" && !S.detail ? document.getElementById("leadActivity") : null;
+  mountLeadActivity(el, el ? leadActivityProps() : null);
+}
+
+// ---------- lead activity & performance (Home, under the dashboard)
+// "Attended" = something this person did on a lead: a status or field change in the lead's
+// timeline, a call attempt, a note or an email (notes). Creating/importing a lead and handing it
+// to someone (owner change) don't count. A lead counts once per date; on different dates, once each.
+const LA_SKIP = /^(Record created|Lead Owner changed)/;
+const LA_COLORS = { "Not Contacted": "#8aa4d6", Prospecting: "#c77700", Engaged: "#4f7be0", Qualified: "#1f9d61", "Negotiation/Proposal Sent": "#7b4dd6", "Closed Won": "#0f7b4a", "Closed Lost": "#d23f3f", Junk: "#8a8f99", Converted: "#0e8f8f" };
+const LA_SPARE = ["#a3134f", "#e08a00", "#2f6fb0", "#5aa36a", "#b05a9e", "#6d7a8c", "#c0563a", "#3a9aa0"];
+const LA_ALL_USERS = "__all";
+function leadActivityData(user, days) {
+  const today = todayStr(); const since = days ? addDays(todayStr(), -(days - 1)) : "";
+  const isAll = user === LA_ALL_USERS;
+  const leads = vis("leads"); const byLead = new Map(leads.map(r => [r.id, r]));
+  const todayLeadsCount = leads.filter(r => String(r.createdAt || r.leadCreatedAt || "").slice(0, 10) === today).length;
+  const assignedCount = leads.filter(r => {
+    if (isAll ? !r.owner : r.owner !== user) return false;
+    if (!days) return true;
+    const d = String(leadAssignDate(r) || "").slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= since && d <= today;
+  }).length;
+  const perDay = new Map(); // date → Set(lead id)
+  const hit = (id, at) => { const d = String(at || "").slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < since || d > today) return; let set = perDay.get(d); if (!set) perDay.set(d, (set = new Set())); set.add(id); };
+  for (const r of leads) for (const t of r.timeline || []) if (t && (isAll ? !!t.by : t.by === user) && !LA_SKIP.test(String(t.msg || ""))) hit(r.id, t.at);
+  for (const n of S.data.notes || []) if (n.module === "leads" && (isAll ? !!n.by : n.by === user) && byLead.has(n.recordId)) hit(n.recordId, n.at);
+  const attended = new Set(); perDay.forEach(set => set.forEach(id => attended.add(id)));
+  const statusOf = r => r.leadStatus || "Not Contacted";
+  const counts = new Map(); attended.forEach(id => { const s = statusOf(byLead.get(id)); counts.set(s, (counts.get(s) || 0) + 1); });
+  const order = s => { const i = LEAD_STATUSES.indexOf(s); return i < 0 ? 99 : i; };
+  let spare = 0;
+  const statuses = [...counts].sort((a, b) => order(a[0]) - order(b[0]) || b[1] - a[1]).map(([status, count]) => ({ status, count, color: LA_COLORS[status] || LA_SPARE[spare++ % LA_SPARE.length] }));
+  const lab = d => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
+  // chart: every day in the period (zeros included); "All time" shows only days with activity
+  let chart;
+  if (days) { chart = []; for (let i = days - 1; i >= 0; i--) { const d = addDays(todayStr(), -i); chart.push({ label: lab(d).slice(0, 5), count: perDay.get(d)?.size || 0 }); } }
+  else { chart = [...perDay].sort((a, b) => a[0].localeCompare(b[0])).map(([date, set]) => ({ label: lab(date), count: set.size })); if (!chart.length) chart = [{ label: lab(today), count: 0 }]; }
+  let totalTouches = 0; perDay.forEach(set => { totalTouches += set.size; });
+  return { allLeadsCount: leads.length, todayLeadsCount, assignedCount, totalLeads: attended.size, totalTouches, activeDays: perDay.size, statuses, chart };
+}
+function leadActivityProps() {
+  const users = isManagerUp() ? [LA_ALL_USERS, ...new Set([S.me, ...(S.settings.users || [])])] : [S.me]; // a Sales Rep sees only their own
+  if (!users.includes(S.laUser)) S.laUser = S.me;
+  if (S.laDays == null) S.laDays = 30;
+  return {
+    user: S.laUser, users, days: S.laDays, ...leadActivityData(S.laUser, S.laDays),
+    onUser: u => { S.laUser = u; scheduleRender(); },
+    onDays: d => { S.laDays = d; scheduleRender(); },
+  };
+}
 
 // ---------- boot
 async function boot() {
@@ -3718,7 +3786,7 @@ function renderAutomation() {
 function renderAssign() {
   const users = S.settings.users || [];
   return ASSIGN_MODULES.map(m => {
-    const c = assignCfg(m); const pool = (c.users || []).filter(u => users.includes(u)); const nextUser = pool.length ? pool[(Number(c.next) || 0) % pool.length] : "";
+    const c = assignCfg(m); const pool = (c.users || []).filter(u => users.includes(u) && isUserActive(u)); const nextUser = pool.length ? pool[(Number(c.next) || 0) % pool.length] : "";
     return `<div class="card sec"><div class="cardH"><h3>New ${esc(MODULES[m].label.toLowerCase())}</h3><span class="pill ${c.mode === "off" ? "" : "green"}">${c.mode === "off" ? "Off" : c.mode === "rules" ? "Rules + round robin" : "Round robin"}</span><span class="sp"></span>${nextUser && c.mode !== "off" ? `<span class="muted" style="font-size:12.5px">Next in line: <b>${esc(nextUser)}</b></span>` : ""}${canEditAuto() ? `<button class="btn sm" data-act="editAssign" data-m="${m}">${ic("edit")}Edit</button>` : ""}</div>
       <div class="cardB"><div class="rule">${c.mode === "off" ? `New ${esc(MODULES[m].label.toLowerCase())} are owned by whoever creates them.` : `${(c.rules || []).length ? `First, matching rules decide: ${(c.rules || []).map(x => `<div>• if <code>${esc(fieldOf(m, x.field)?.l || x.field)}</code> ${esc(x.op)} <code>${esc(x.value)}</code> → <b>${esc(x.user)}</b></div>`).join("")}Otherwise, records` : "Records"} rotate between <b>${pool.map(esc).join(", ") || "nobody yet"}</b>.`}</div>
       <p class="hint" style="margin-bottom:0">Applies to records created from forms (choose “Auto-assign” as owner), web forms and CSV imports without an owner column.</p></div></div>`;
@@ -3975,7 +4043,7 @@ function autoAssignPlan() {
   const today = todayStr();
   const newToday = S.data.leads.filter(r => String(r.createdAt || "").slice(0, 10) === today);
   const todo = newToday.filter(r => !r.owner);
-  const reps = (S.settings.users || []).filter(u => roleOf(u) === "Sales Rep");
+  const reps = (S.settings.users || []).filter(u => roleOf(u) === "Sales Rep" && isUserActive(u));
   const load = new Map(reps.map(u => [u, newToday.filter(r => r.owner === u).length]));
   const before = new Map(load);
   const speaks = (u, l) => (profileOf(u).languages || []).includes(l);
@@ -4012,7 +4080,7 @@ function autoAssignLeads() {
   const n = P.moves.length;
   const tile = (label, v, cls = "") => `<div class="aaTile ${cls}"><span>${label}</span><b>${v}</b></div>`;
   const body = !P.newToday.length ? `<div class="empty"><b>No new leads today yet</b>Run this after today's leads come in from the Google Sheet.</div>`
-    : !P.reps.length ? `<div class="empty"><b>No Sales Reps to assign to</b>Add Sales Reps with their languages and state in Settings → Users & roles.</div>`
+    : !P.reps.length ? `<div class="empty"><b>No active Sales Reps to assign to</b>Add or set Sales Reps to Active in Settings → Users &amp; roles.</div>`
     : !P.todo.length ? `<div class="empty"><b>All ${P.newToday.length} of today's leads already have an owner</b>Nothing to assign.</div>`
     : `<h4 class="aaH">By state</h4><div class="tblWrap"><table class="items aaT"><thead><tr><th>State</th><th class="num">Leads</th><th>Matched by</th><th>Matching reps</th><th>Will go to</th></tr></thead><tbody>${stateRows}${unRows}</tbody></table></div>
        <h4 class="aaH">By rep (today)</h4><div class="tblWrap"><table class="items aaT"><thead><tr><th>Sales Rep</th><th class="num">Had</th><th class="num">New</th><th class="num">Total</th></tr></thead><tbody>${repRows}</tbody></table></div>
@@ -4082,22 +4150,25 @@ function setUsers() {
     ${(st.users || []).map(u => `<div class="u">${avatar(u)}<span class="sp">${esc(u)}${u === S.me ? ' <span class="pill blue">You</span>' : ""}${profileLine(u)}</span>
       ${isAdmin() && window.HEX_SETPROFILE ? `<button class="iconBtn" data-act="editProfile" data-v="${esc(u)}" aria-label="Languages and states" title="Languages and states">${ic("edit")}</button>` : ""}
       <select data-change="setRole" data-u="${esc(u)}" ${isAdmin() ? "" : "disabled"} aria-label="Role">${ROLES.map(r => `<option ${r === roleOf(u) ? "selected" : ""}>${r}</option>`).join("")}</select>
+      <select class="uStatus${isUserActive(u) ? "" : " off"}" data-change="setUserStatus" data-u="${esc(u)}" ${isAdmin() ? "" : "disabled"} aria-label="Auto-assign status"><option value="Active" ${isUserActive(u) ? "selected" : ""}>Active</option><option value="Inactive" ${!isUserActive(u) ? "selected" : ""}>Inactive</option></select>
       <span class="muted" style="font-size:12px;width:80px;text-align:right">${MOD_KEYS.reduce((s, m) => s + S.data[m].filter(r => r.owner === u).length, 0)} records</span>
       ${isAdmin() && window.HEX_RESETPW && u !== S.me ? `<button class="iconBtn" data-act="resetPw" data-v="${esc(u)}" aria-label="Reset password" title="Reset password">${ic("lock")}</button>` : ""}${isAdmin() && (st.users || []).length > 1 ? `<button class="iconBtn" data-act="delUser" data-v="${esc(u)}" aria-label="Remove user">${ic("trash")}</button>` : ""}</div>`).join("")}
     ${isAdmin() && window.HEX_INVITE ? `<div class="noteBox" style="margin-top:10px;flex-wrap:wrap"><input id="newUser" class="q" style="flex:1;min-width:160px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Full name"><input id="newEmail" type="email" class="q" style="flex:1;min-width:180px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Work email"><select id="newRole" style="border:1px solid var(--line);border-radius:7px">${ROLES.map(r => `<option ${r === "Sales Rep" ? "selected" : ""}>${r}</option>`).join("")}</select><div class="newProfile">${langPicker("newLangs")}${statePicker("newStates")}<button class="btn pri" data-act="inviteUser">${ic("send")}Invite</button></div></div><p class="hint">Languages and the states they cover are needed for every new user. You get a temporary password to give them; they choose their own when they first sign in.</p>` : ""}
     ${isAdmin() && !window.HEX_INVITE ? `<div class="noteBox" style="margin-top:10px"><input id="newUser" class="q" style="flex:1;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Full name of a teammate"><select id="newRole" style="border:1px solid var(--line);border-radius:7px">${ROLES.map(r => `<option ${r === "Sales Rep" ? "selected" : ""}>${r}</option>`).join("")}</select><button class="btn" data-act="addUser">${ic("plus")}Add</button></div>` : ""}</div></div>
-    <div class="card"><div class="cardH"><h3>What each role can do</h3></div><div class="cardB">
-      <table class="items"><thead><tr><th></th><th>Admin</th><th>Manager</th><th>Sales Rep</th></tr></thead><tbody>
-      ${[["See everyone's records", 1, 1, 0], ["Edit & delete others' records", 1, 1, 0], ["Automation, targets", 1, 1, 0], ["Products & campaigns", 1, 1, 0], ["Pipelines", 1, 1, 0], ["Company, users, roles, fields", 1, 0, 0]].map(([l, a, b, c]) => `<tr><td>${l}</td>${[a, b, c].map(x => `<td>${x ? "✅" : "—"}</td>`).join("")}</tr>`).join("")}</tbody></table>
-      <p class="hint">Sales Reps see only the leads, contacts, accounts, deals, quotes, invoices, cases and activities they own. They can use products and campaigns but not change them. Each person signs in with their own email and password, and these rules are enforced by the database, not just the screen.</p></div></div></div>`;
+    <div class="card"><div class="cardH"><h3>Tab &amp; module access</h3></div><div class="cardB">
+      <table class="items permTbl"><thead><tr><th>Tab</th><th>Admin</th><th>Manager</th><th>Sales Rep</th></tr></thead><tbody>
+      ${PERM_MODULES.map(([k, l]) => `<tr><td>${esc(l)}</td><td><input type="checkbox" class="permChk" checked disabled aria-label="Admin access to ${esc(l)}"></td>${PERM_ROLES.map(r => `<td><input type="checkbox" class="permChk" data-change="setRolePerm" data-r="${esc(r)}" data-m="${esc(k)}" ${canOpenAs(r, k) ? "checked" : ""} ${isAdmin() ? "" : "disabled"} aria-label="${esc(r)} access to ${esc(l)}"></td>`).join("")}</tr>`).join("")}</tbody></table>
+      <p class="hint">Only an Admin can check or uncheck tabs for Manager and Sales Rep. Unchecked tabs are hidden from that role and blocked in the database. Sales Reps still only see records they own in owned modules.</p></div></div></div>`;
 }
 function setPipelines() {
   const can = isManagerUp();
   return `<div class="ph"><div class="muted">Run different sales processes side by side — e.g. direct sales and partner/channel deals — each with its own stages.</div><span class="sp"></span>${can ? `<button class="btn pri" data-act="editPipe">${ic("plus")}New Pipeline</button>` : ""}</div>
-    <div class="card">${pipelines().map(p => { const n = S.data.deals.filter(d => pipeIdOf(d) === p.id); const open = n.filter(isOpenDeal); return `<div class="wf">${ic("deals")}<div class="body"><div class="t">${esc(p.name)} ${p.id === pipelines()[0].id ? `<span class="pill">Default</span>` : ""}</div>
+    <div class="card">${pipelines().map(p => {
+    const n = S.data.deals.filter(d => pipeIdOf(d) === p.id); const open = n.filter(isOpenDeal); return `<div class="wf">${ic("deals")}<div class="body"><div class="t">${esc(p.name)} ${p.id === pipelines()[0].id ? `<span class="pill">Default</span>` : ""}</div>
       <div class="pipeStages">${p.stages.map((x, i) => `<span class="pill" style="background:${STAGE_PALETTE[i % STAGE_PALETTE.length]}22;color:${STAGE_PALETTE[i % STAGE_PALETTE.length]}">${esc(x.name)} · ${Number(x.prob) || 0}%</span>`).join("<span class='muted'>›</span>")}<span class="muted">›</span>${pill("Closed Won")}${pill("Closed Lost")}</div>
       <div class="rule" style="margin-top:6px">${n.length} deals · ${open.length} open worth ${money(open.reduce((s, d) => s + (Number(d.amount) || 0), 0), 1)}</div></div>
-      ${can ? `<button class="btn sm" data-act="editPipe" data-id="${esc(p.id)}">${ic("edit")}Edit</button>${pipelines().length > 1 && isAdmin() ? `<button class="iconBtn" data-act="delPipe" data-id="${esc(p.id)}" aria-label="Delete pipeline">${ic("trash")}</button>` : ""}` : ""}</div>`; }).join("")}</div>`;
+      ${can ? `<button class="btn sm" data-act="editPipe" data-id="${esc(p.id)}">${ic("edit")}Edit</button>${pipelines().length > 1 && isAdmin() ? `<button class="iconBtn" data-act="delPipe" data-id="${esc(p.id)}" aria-label="Delete pipeline">${ic("trash")}</button>` : ""}` : ""}</div>`;
+  }).join("")}</div>`;
 }
 function pipeForm(pid) {
   if (!guard() || !needRole(isManagerUp)) return;
@@ -4123,7 +4194,8 @@ function pipeForm(pid) {
     if (p.stages.some(x => /^closed/i.test(x.name))) { toast("Stage names can't start with “Closed” — those are added automatically", true); return; }
     if (new Set(p.stages.map(x => x.name)).size !== p.stages.length) { toast("Each stage needs a different name", true); return; }
     const list = clone(pipelines());
-    if (ex) { const oldNames = ex.stages.map(x => x.name); list[list.findIndex(x => x.id === ex.id)] = p;
+    if (ex) {
+      const oldNames = ex.stages.map(x => x.name); list[list.findIndex(x => x.id === ex.id)] = p;
       // deals sitting in a removed stage move to the first stage
       S.settings.pipelines = list;
       S.data.deals.filter(d => pipeIdOf(d) === p.id && isOpenDeal(d) && !p.stages.some(x => x.name === d.stage)).forEach(d => saveRecord("deals", { ...clone(d), stage: p.stages[0].name }, false));
@@ -4258,7 +4330,7 @@ Object.assign(ACT, {
   signatureRemove: () => { if (!guard() || !needRole(isAdmin)) return; S.settings.signature = ""; Store.saveSettings(); },
   sampleInvoice: () => { const inv = vis("invoices")[0]; if (!inv) { toast("Create an invoice first", true); return; } $$("[data-sk]").forEach(el => { S.settings[el.dataset.sk] = el.value.trim(); }); docPreview("invoices", inv.id); },
   addUser: () => { if (!guard() || !needRole(isAdmin)) return; const n = $("#newUser").value.trim(); if (!n) return; if ((S.settings.users || []).includes(n)) { toast("That user already exists", true); return; } S.settings.users = [...(S.settings.users || []), n]; S.settings.roles = { ...(S.settings.roles || {}), [n]: $("#newRole").value }; Store.saveSettings(); toast("User added"); },
-  delUser: el => { if (!guard() || !needRole(isAdmin)) return; const u = el.dataset.v; confirmBox(`Remove ${esc(u)}?`, "Their records keep their owner name; they just won't appear in owner lists or rotations.", async () => { if (window.HEX_DELUSER) { try { await window.HEX_DELUSER(u); } catch (e) { toast(`Couldn't remove ${u}: ${e.message || e}`, true); return; } } S.settings.users = S.settings.users.filter(x => x !== u); const r = { ...(S.settings.roles || {}) }; delete r[u]; S.settings.roles = r; if (S.me === u) S.me = S.settings.users[0]; Store.saveSettings(); }, "Remove"); },
+  delUser: el => { if (!guard() || !needRole(isAdmin)) return; const u = el.dataset.v; confirmBox(`Remove ${esc(u)}?`, "Their records keep their owner name; they just won't appear in owner lists or rotations.", async () => { if (window.HEX_DELUSER) { try { await window.HEX_DELUSER(u); } catch (e) { toast(`Couldn't remove ${u}: ${e.message || e}`, true); return; } } S.settings.users = S.settings.users.filter(x => x !== u); const r = { ...(S.settings.roles || {}) }; delete r[u]; S.settings.roles = r; const us = { ...(S.settings.userStatus || {}) }; delete us[u]; S.settings.userStatus = us; if (S.me === u) S.me = S.settings.users[0]; Store.saveSettings(); }, "Remove"); },
   editPipe: el => pipeForm(el.dataset.id),
   delPipe: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; const p = pipeById(el.dataset.id); const deals = S.data.deals.filter(d => pipeIdOf(d) === p.id); const dest = pipelines().find(x => x.id !== p.id); confirmBox(`Delete “${esc(p.name)}”?`, `${deals.length} deal(s) will move to “${esc(dest.name)}” (open deals go to its first stage).`, () => { S.settings.pipelines = pipelines().filter(x => x.id !== p.id); Store.saveSettings(); deals.forEach(d => saveRecord("deals", { ...clone(d), pipelineId: dest.id, stage: isOpenDeal(d) ? dest.stages[0].name : d.stage }, false)); if (S.pipe === p.id) S.pipe = dest.id; }); },
   cfNew: () => cfForm(S.cfMod || "leads"),
@@ -4305,6 +4377,18 @@ Object.assign(CHANGE, {
   attUpload: el => uploadAttachments(el),
   tplCtx: el => { const [m, id] = el.value.split(":"); S.tplCtx = el.value ? { m, id } : null; scheduleRender(); },
   setRole: async el => { if (!guard() || !needRole(isAdmin)) { scheduleRender(); return; } const u = el.dataset.u, role = el.value; if (window.HEX_SETROLE) { try { await window.HEX_SETROLE(u, role); } catch (e) { toast(`Couldn't change the role: ${e.message || e}`, true); scheduleRender(); return; } } S.settings.roles = { ...(S.settings.roles || {}), [u]: role }; Store.saveSettings(); toast(`${u} is now ${role}`); },
+  setRolePerm: el => {
+    if (!guard() || !needRole(isAdmin)) { scheduleRender(); return; }
+    const r = el.dataset.r, m = el.dataset.m, on = !!el.checked;
+    if (!PERM_ROLES.includes(r) || !PERM_MODULES.some(x => x[0] === m)) return;
+    const cur = clone(S.settings.rolePerms || {});
+    cur[r] = { ...(cur[r] || {}), [m]: on };
+    S.settings.rolePerms = cur;
+    Store.saveSettings();
+    const label = PERM_MODULES.find(x => x[0] === m)?.[1] || m;
+    toast(`${r}: ${label} ${on ? "enabled" : "hidden"}`);
+  },
+  setUserStatus: el => { if (!guard() || !needRole(isAdmin)) { scheduleRender(); return; } const u = el.dataset.u, status = el.value === "Inactive" ? "Inactive" : "Active"; const next = { ...(S.settings.userStatus || {}) }; if (status === "Inactive") next[u] = "Inactive"; else delete next[u]; S.settings.userStatus = next; Store.saveSettings(); toast(`${u} is now ${status} for auto-assign`); },
   cfMod: el => { S.cfMod = el.value; scheduleRender(); },
   fcKey: el => { S.fcKey = el.value; scheduleRender(); },
   logoUpload: async el => { const f = el.files[0]; el.value = ""; if (!f || !guard() || !needRole(isAdmin)) return; try { S.settings.logo = await readLogo(f); Store.saveSettings(); toast("Logo updated"); } catch (e) { toast("That image couldn't be read", true); } },
@@ -4493,7 +4577,7 @@ function findDups(m, rec) {
 
 // ---------- Home: quick actions + getting-started checklist (Admins)
 function homeQuick() {
-  return `<div class="qa">${[["leads", "Lead"], ["deals", "Deal"], ["tasks", "Task"], ["meetings", "Meeting"], ["proformas", "Proforma"], ["invoices", "Invoice"]].map(([m, l]) => `<button class="btn" data-act="create" data-m="${m}">${ic("plus")}${l}</button>`).join("")}</div>`;
+  return `<div class="qa">${[["leads", "Lead"], ["deals", "Deal"], ["tasks", "Task"], ["meetings", "Meeting"], ["proformas", "Proforma"], ["invoices", "Invoice"]].filter(([m]) => canOpen(m)).map(([m, l]) => `<button class="btn" data-act="create" data-m="${m}">${ic("plus")}${l}</button>`).join("")}</div>`;
 }
 function gettingStarted() {
   if (!isAdmin()) return "";
@@ -4610,12 +4694,14 @@ function renderItemsEditor() {
   const dSel = (v, attrs) => `<select class="dt" ${attrs}><option value="%" ${v === "%" ? "selected" : ""}>%</option><option value="amt" ${v !== "%" ? "selected" : ""}>₹</option></select>`;
   box.innerHTML = `<div class="calcHead">${ic("calc")}<b>Items & pricing calculator</b><span class="muted">Pick products or type custom items · discount per line in % or ₹ · overall discount before GST</span></div>
     <div class="tblWrap"><table class="items calc"><thead><tr><th>Item</th><th class="r" style="width:74px">Qty</th><th class="r" style="width:118px">Rate (₹)</th><th class="r" style="width:150px">Discount</th><th class="r" style="width:120px">Amount</th><th style="width:34px"></th></tr></thead><tbody>
-    ${items.map((it, i) => { const custom = !it.productId && it.name != null; return `<tr><td><select data-it="${i}" data-f="productId">${prodOpts(it.productId, custom)}</select>${custom ? `<input data-it="${i}" data-f="name" class="cname" placeholder="Item name, e.g. Installation charges" value="${esc(it.name || "")}">` : ""}<input data-it="${i}" data-f="note" class="cname inote" placeholder="Description on invoice (optional), e.g. Validity: 1 Year" value="${esc(it.note || "")}"></td>
+    ${items.map((it, i) => {
+    const custom = !it.productId && it.name != null; return `<tr><td><select data-it="${i}" data-f="productId">${prodOpts(it.productId, custom)}</select>${custom ? `<input data-it="${i}" data-f="name" class="cname" placeholder="Item name, e.g. Installation charges" value="${esc(it.name || "")}">` : ""}<input data-it="${i}" data-f="note" class="cname inote" placeholder="Description on invoice (optional), e.g. Validity: 1 Year" value="${esc(it.note || "")}"></td>
       <td><input type="number" min="0" step="any" class="r" data-it="${i}" data-f="qty" value="${esc(it.qty)}"></td>
       <td><input type="number" step="any" class="r" data-it="${i}" data-f="price" value="${esc(it.price)}"></td>
       <td><div class="dwrap"><input type="number" min="0" step="any" class="r" data-it="${i}" data-f="discount" value="${esc(it.discount || 0)}">${dSel(it.discType, `data-it="${i}" data-f="discType"`)}</div></td>
       <td class="r"><b id="amt${i}"></b><div class="muted" id="unit${i}" style="font-size:11px"></div></td>
-      <td><button type="button" class="iconBtn" data-itdel="${i}" aria-label="Remove line">${ic("trash")}</button></td></tr>`; }).join("") || `<tr><td colspan="6" class="muted" style="padding:14px">No items yet — add a product or a custom item.</td></tr>`}
+      <td><button type="button" class="iconBtn" data-itdel="${i}" aria-label="Remove line">${ic("trash")}</button></td></tr>`;
+  }).join("") || `<tr><td colspan="6" class="muted" style="padding:14px">No items yet — add a product or a custom item.</td></tr>`}
     </tbody></table></div>
     <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="btn sm" id="addLine">${ic("plus")}Add product</button><button type="button" class="btn sm" id="addCustom">${ic("plus")}Add custom item</button></div>
     <div class="calcGrid">
@@ -4683,8 +4769,10 @@ function renderItemsEditor() {
 // ---------- items + totals on the record page
 function renderItemsView(m, r) {
   const t = lineTotals(r); const g = gstSplit(r); const isInv = m === "invoices";
-  const rows = (r.items || []).map((it, i) => { const p = byId("products", it.productId); const d = lineDisc(it);
-    return `<tr><td>${i + 1}</td><td>${p ? `<a data-open="products:${p.id}">${esc(p.name)}</a>` : esc(itemName(it))}</td><td class="r">${num(it.qty)}</td><td class="r">${money(it.price)}</td><td class="r">${d ? `${money(d)}${it.discType === "%" ? ` <span class="muted">(${num(it.discount)}%)</span>` : ""}` : "—"}</td><td class="r"><b>${money(lineAmt(it))}</b></td></tr>`; }).join("");
+  const rows = (r.items || []).map((it, i) => {
+    const p = byId("products", it.productId); const d = lineDisc(it);
+    return `<tr><td>${i + 1}</td><td>${p ? (canOpen("products") ? `<a data-open="products:${p.id}">${esc(p.name)}</a>` : esc(p.name)) : esc(itemName(it))}</td><td class="r">${num(it.qty)}</td><td class="r">${money(it.price)}</td><td class="r">${d ? `${money(d)}${it.discType === "%" ? ` <span class="muted">(${num(it.discount)}%)</span>` : ""}` : "—"}</td><td class="r"><b>${money(lineAmt(it))}</b></td></tr>`;
+  }).join("");
   const tax = g.intra ? `<div><span>CGST (${g.rate / 2}%)</span><span>${money(g.cgst)}</span></div><div><span>SGST (${g.rate / 2}%)</span><span>${money(g.sgst)}</span></div>` : `<div><span>IGST (${g.rate}%)</span><span>${money(g.igst)}</span></div>`;
   const paid = paidOf(r);
   const title = (MODULES[m].fields.find(f => f.t === "items") || {}).l || "Items";
@@ -4852,10 +4940,12 @@ function remAct(card, act, btn) {
   if (act === "done") { st[key] = "done"; remSave(st); close(); setField("tasks", id, "status", "Completed"); return; }
   if (act === "call") { st[key] = "done"; remSave(st); close(); bumpAttempt("leads", id, "callAttempts"); return; }
   if (act === "snooze") {
-    showMenu(btn, [["5 minutes", 5], ["10 minutes", 10], ["30 minutes", 30], ["1 hour", 60], ["Tomorrow 10 AM", -1]].map(([l, n]) => ({ label: l, fn: () => {
+    showMenu(btn, [["5 minutes", 5], ["10 minutes", 10], ["30 minutes", 30], ["1 hour", 60], ["Tomorrow 10 AM", -1]].map(([l, n]) => ({
+      label: l, fn: () => {
       let t = Date.now() + n * 60000; if (n < 0) { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(10, 0, 0, 0); t = d.getTime(); }
       const s2 = remState(); s2[key] = t; remSave(s2); _remShown.delete(key); close(); toast(`Snoozed until ${fmtDT(localDT(new Date(t)))}`);
-    } })));
+      }
+    })));
   }
 }
 let _actx = null;
@@ -5337,7 +5427,7 @@ function bulkCard() {
       ${isManagerUp() ? `<button class="btn pri" data-act="bkGo" data-v="import">${ic("upload")}Bulk import…</button>` : ""}<button class="btn" data-act="bkGo" data-v="tplx">${ic("download")}Excel template</button><button class="btn" data-act="bkGo" data-v="tplc">CSV template</button><button class="btn" data-act="bkGo" data-v="expx">${ic("download")}Export all to Excel</button></div></div></div>`;
 }
 Object.assign(ACT, {
-  bulkMenu: el => bulkMenu(el, el.dataset.m),
+  bulkMenu: el => { if (isManagerUp()) bulkMenu(el, el.dataset.m); },
   bkGo: el => {
     const m = $("#bkMod").value; S.bulkMod = m;
     if (el.dataset.v === "import") bulkImport(m);
