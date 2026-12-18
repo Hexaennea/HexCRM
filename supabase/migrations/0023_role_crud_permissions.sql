@@ -154,10 +154,11 @@ begin
                      x.tbl || '_perm_r', x.tbl, x.module, 'v');
     end if;
 
-    -- crm_put uses INSERT ... ON CONFLICT DO UPDATE, so existing rows pass INSERT check and hit UPDATE check
+    -- crm_put uses INSERT ... ON CONFLICT DO UPDATE, so existing rows pass INSERT check and hit UPDATE check.
+    -- The permission check (worked out once per statement) comes first, so the per-row lookup runs only when it fails.
     execute format('drop policy if exists %I on public.%I', x.tbl || '_perm_i', x.tbl);
-    execute format('create policy %I on public.%I as restrictive for insert to authenticated with check (private.row_exists(%L, id) or (select private.crud_ok(%L, %L)))',
-                   x.tbl || '_perm_i', x.tbl, x.tbl, x.module, 'c');
+    execute format('create policy %I on public.%I as restrictive for insert to authenticated with check ((select private.crud_ok(%L, %L)) or private.row_exists(%L, id))',
+                   x.tbl || '_perm_i', x.tbl, x.module, 'c', x.tbl);
 
     execute format('drop policy if exists %I on public.%I', x.tbl || '_perm_u', x.tbl);
     execute format('create policy %I on public.%I as restrictive for update to authenticated using ((select private.crud_ok(%L, %L))) with check ((select private.crud_ok(%L, %L)))',

@@ -741,8 +741,10 @@ function deleteRecord(m, id) {
   const rec = byId(m, id);
   if (!guard() || !canDelete(m, rec)) { toast("You don't have permission to delete this record.", true); return; }
   Store.del(m, id);
-  // clean up notes attached to the record
-  S.data.notes.filter(n => n.module === m && n.recordId === id).forEach(n => Store.del("notes", n.id));
+  // clean up notes attached to the record. The database removes them with the record (on delete
+  // cascade), and only an Admin may delete notes directly, so other roles just drop them locally.
+  if (isAdmin()) S.data.notes.filter(n => n.module === m && n.recordId === id).forEach(n => Store.del("notes", n.id));
+  else S.data.notes = S.data.notes.filter(n => !(n.module === m && n.recordId === id));
 }
 
 // workflow engine — returns follow-up actions (run after the record is saved)
@@ -849,7 +851,30 @@ function defaultCrud(role, key) {
   if (["settings.company", "settings.users", "settings.fields", "settings.data"].includes(key)) return { v: true, c: false, e: false, d: false };
   return { v: true, c: true, e: true, d: false };
 }
+// Ticks the database would refuse anyway, so the grid greys them out and they never save as on:
+// - Sales Reps: Products, Campaigns, Automation (workflows, web forms) and Settings are written only
+//   by Managers and Admins (migration 0005), templates only by Admins (0016), lead assignment and
+//   invalid-lead assignment by Admin / Manager / Marketing (0021, 0014), and imports are for Admins
+//   and Managers only (export stays under View)
+// - Managers: templates (Admin-only, 0016) and the Admin-only settings (company, users, custom fields, data)
+const WRITE_OPS = ["c", "e", "d"];
+function lockedOps(role, key) {
+  if (role === "Admin" || role === "Marketing" || ACCESS_MAP[key]) return [];
+  const parent = key.split(".")[0];
+  if (role === "Manager") {
+    if (parent === "templates" || ["settings.company", "settings.users", "settings.fields", "settings.data"].includes(key)) return WRITE_OPS;
+    return [];
+  }
+  if (["products", "campaigns", "automation", "settings", "templates"].includes(parent)) return WRITE_OPS;
+  if (key.endsWith(".import") || ["leads.assign", "leads.invalid", "forecasts.targets"].includes(key)) return WRITE_OPS;
+  return [];
+}
 function permCrud(role, key, source = S.settings) {
+  const p = permCrudBase(role, key, source);
+  for (const op of lockedOps(PERM_ROLES.includes(role) || role === "Admin" || role === "Marketing" ? role : "Sales Rep", key)) p[op] = false;
+  return p;
+}
+function permCrudBase(role, key, source = S.settings) {
   if (role === "Admin") return { ...FULL_CRUD };
   if (role === "Marketing") {
     if (key === "leads" || key === "leads.records") return { v: true, c: false, e: false, d: false };
@@ -914,7 +939,7 @@ function canDelete(m, r = null) {
   return !OWNED_MODULES.has(m) || !r || r.owner === S.me;
 }
 const hasImportSub = m => !!(ACCESS_MAP[m]?.subs || []).some(s => s.k === m + ".import");
-const canImportMod = m => !DOC_MODS.includes(m) && !noCreate(m) && !isMarketing() && (hasImportSub(m) ? canCreateSub(m + ".import") : canCreate(m));
+const canImportMod = m => !DOC_MODS.includes(m) && !noCreate(m) && isManagerUp() && (hasImportSub(m) ? canCreateSub(m + ".import") : canCreate(m));
 const canExportMod = m => !isMarketing() && (isAdmin() || (hasImportSub(m) ? canViewSub(m + ".import") : isManagerUp()));
 // Sales reps only see records they own in these modules
 const OWNED_MODULES = new Set(["leads", "contacts", "accounts", "deals", "quotes", "proformas", "invoices", "cases", "tasks", "meetings", "calls", "invalidleads"]);
@@ -1304,7 +1329,7 @@ function renderRelated(pm, rec, child) {
     const notes = relRows("notes", pm, id);
     return `<div class="card sec" id="rel-notes"><div class="cardH"><h3>Notes</h3><span class="pill">${notes.length}</span></div><div class="cardB">
       <div class="noteBox"><textarea id="noteText" placeholder="Add a note…" data-keep="note"></textarea><button class="btn pri" data-act="addNote" data-m="${pm}" data-id="${id}">Save</button></div>
-      ${notes.map(n => `<div class="note"><div class="h">${avatar(n.by)}<b style="color:var(--ink)">${esc(n.by)}</b><span>${esc(fmtAgo(n.at))}</span><span class="sp"></span>${canDelete(pm, rec) ? `<button class="iconBtn" data-act="delNote" data-id="${n.id}" aria-label="Delete note">${ic("trash")}</button>` : ""}</div><div style="margin:6px 0 0 36px;white-space:pre-wrap">${esc(n.text)}</div></div>`).join("") || `<div class="muted" style="padding:6px 0">No notes yet.</div>`}
+      ${notes.map(n => `<div class="note"><div class="h">${avatar(n.by)}<b style="color:var(--ink)">${esc(n.by)}</b><span>${esc(fmtAgo(n.at))}</span><span class="sp"></span>${isAdmin() ? `<button class="iconBtn" data-act="delNote" data-id="${n.id}" aria-label="Delete note">${ic("trash")}</button>` : ""}</div><div style="margin:6px 0 0 36px;white-space:pre-wrap">${esc(n.text)}</div></div>`).join("") || `<div class="muted" style="padding:6px 0">No notes yet.</div>`}
     </div></div>`;
   }
   if (child === "activities") {
@@ -1910,7 +1935,8 @@ function assignInvalid(ids) {
     const owner = v;
     // force: "Assigned To" is read-only on the form, so saveRecord's change check doesn't see it
     // (the database writes the "Assigned to …" history entry itself)
-    recs.forEach(r => { if ((r.owner || "") !== owner) saveRecord("invalidleads", { ...clone(r), owner }, false, { force: true }); });
+    // skipPerm: Marketing assigns without edit rights; assignInvalid checked canAssignInvalid above
+    recs.forEach(r => { if ((r.owner || "") !== owner) saveRecord("invalidleads", { ...clone(r), owner }, false, { force: true, skipPerm: true }); });
     const st = lvState("invalidleads"); st.sel.clear();
     closeModal(); toast(`Moved ${recs.length} to Leads, assigned to ${owner}`); scheduleRender();
   };
@@ -2004,7 +2030,7 @@ const ACT = {
     openForm(child, null, pre);
   },
   addNote: el => { const t = $("#noteText").value.trim(); if (!t) { $("#noteText").focus(); return; } if (!guard()) return; $("#noteText").value = ""; Store.put("notes", { id: uid("not"), module: el.dataset.m, recordId: el.dataset.id, text: t, by: S.me, at: nowStr() }); toast("Note added"); },
-  delNote: el => { const n = byId("notes", el.dataset.id); const pm = n?.module, rec = pm ? byId(pm, n.recordId) : null; if (!guard() || !(pm ? canDelete(pm, rec) : isAdmin())) { toast("You don't have permission to delete notes.", true); return; } confirmBox("Delete note?", "This note will be permanently removed.", () => Store.del("notes", el.dataset.id)); },
+  delNote: el => { if (!guard() || !isAdmin()) { toast("Only an Admin can delete notes.", true); return; } confirmBox("Delete note?", "This note will be permanently removed.", () => Store.del("notes", el.dataset.id)); },
   convertLead: el => convertLead(el.dataset.id),
   quoteToInvoice: el => quoteToInvoice(el.dataset.id),
   markPaid: el => { const r = byId("invoices", el.dataset.id); if (!guard() || !(canEdit("invoices", r) || canEditSub("invoices.payments"))) { toast("You don't have permission to update invoices.", true); return; } saveRecord("invoices", { ...clone(r), status: "Paid" }, false); toast("Invoice marked as paid"); },
@@ -2014,7 +2040,7 @@ const ACT = {
   pickReport: el => { S.report = el.dataset.v; scheduleRender(); },
   newReport: () => reportForm(),
   editReport: el => reportForm(byId("reports", el.dataset.v)),
-  delReport: el => { if (!guard() || !canDeleteSub("reports.custom")) { toast("You don't have permission to delete reports.", true); return; } confirmBox("Delete report?", "This saved report will be removed.", () => { Store.del("reports", el.dataset.v); S.report = "b_pipeline"; }); },
+  delReport: el => { const rp = byId("reports", el.dataset.v); if (!guard() || !canDeleteSub("reports.custom") || (!isManagerUp() && rp && rp.owner !== S.me)) { toast("You don't have permission to delete reports.", true); return; } confirmBox("Delete report?", "This saved report will be removed.", () => { Store.del("reports", el.dataset.v); S.report = "b_pipeline"; }); },
   exportReport: el => { const rp = [...BUILTIN_REPORTS, ...S.data.reports].find(r => r.id === el.dataset.v); const res = runReport(rp); offerDownload(`${rp.name.replace(/[^\w]+/g, "-")}.csv`, [[groupLabel(rp), "Records", measureLabel(rp)].map(csvEsc).join(","), ...res.rows.map(([k, v, n]) => [monthLabel(k), n, v].map(csvEsc).join(","))].join("\r\n"), "text/csv"); },
   newWf: () => wfForm(),
   editWf: el => wfForm(byId("workflows", el.dataset.id)),
@@ -3892,7 +3918,7 @@ const ASSET_TYPES = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg
 function renderAttachments(pm, rec) {
   const list = relRows("attachments", pm, rec.id);
   const can = (S.mode === "demo" || S.assetsOk) && (canCreate(pm) || canEdit(pm, rec));
-  const canDel = !S.readOnly && canDelete(pm, rec);
+  const canDel = !S.readOnly && isAdmin(); // only an Admin deletes files (migration 0013)
   return `<div class="card sec" id="rel-attachments"><div class="cardH"><h3>Attachments</h3><span class="pill">${list.length}</span><span class="sp"></span>
     ${can ? `<label class="btn sm">${ic("upload")}Attach file<input type="file" hidden multiple data-change="attUpload" data-m="${pm}" data-id="${rec.id}"></label>` : `<span class="muted" style="font-size:12px">Only permitted editors can attach files</span>`}</div>
     ${list.length ? `<div class="mini cardB">${list.map(a => `<div class="row">${ic(/^image\//.test(a.type) ? "eye" : "file")}<span class="sp">${window.HEX_SIGN ? `<a data-act="openAtt" data-id="${a.id}">${esc(a.name)}</a>` : `<a href="${esc(safeLink(a.url) || "/_blob/" + encodeURIComponent(a.assetId || ""))}" target="_blank" rel="noopener">${esc(a.name)}</a>`}<br><small class="muted">${fmtSize(a.size)} · ${esc(a.by)} · ${esc(fmtAgo(a.at))}</small></span>${canDel ? `<button class="iconBtn" data-act="delAtt" data-id="${a.id}" aria-label="Delete file">${ic("trash")}</button>` : ""}</div>`).join("")}</div>`
@@ -4355,7 +4381,7 @@ function renderPermMatrix() {
           return PERM_OPS.map(([op]) => {
             const all = subPerms.every(p => p[op]);
             const some = subPerms.some(p => p[op]);
-            return cell(t.k, op, all, some && !all, false, t.l);
+            return cell(t.k, op, all, some && !all, t.subs.every(s => lockedOps(selRole, s.k).includes(op)), t.l);
           }).join("");
         })();
     const childRows = isExp ? t.subs.map(s => {
@@ -4363,7 +4389,7 @@ function renderPermMatrix() {
         ? PERM_OPS.map(([op]) => cell(s.k, op, true, false, true, s.l)).join("")
         : (() => {
             const p = permCrud(selRole, s.k, src);
-            return PERM_OPS.map(([op]) => cell(s.k, op, p[op], false, false, s.l)).join("");
+            return PERM_OPS.map(([op]) => cell(s.k, op, p[op], false, lockedOps(selRole, s.k).includes(op), s.l)).join("");
           })();
       return `<tr class="permSub" data-parent="${esc(t.k)}"><td class="pmName"><span class="pmSubLbl">${esc(s.l)}</span></td>${cells}</tr>`;
     }).join("") : "";
@@ -4382,7 +4408,7 @@ function renderPermMatrix() {
       <tbody>${rows}</tbody>
     </table></div>
     <div class="permBar">
-      <p class="hint" style="margin:0;flex:1">${isAdmSel ? "Admin always has full View, Create, Edit, and Delete access. Select Manager or Sales Rep from the Role dropdown to check or uncheck permissions." : `Only an Admin can grant or remove permissions for <b>${esc(selRole)}</b> by checking and unchecking the boxes above. Unchecking View on all submodules hides the parent tab automatically.`}</p>
+      <p class="hint" style="margin:0;flex:1">${isAdmSel ? "Admin always has full View, Create, Edit, and Delete access. Select Manager or Sales Rep from the Role dropdown to check or uncheck permissions." : `Only an Admin can grant or remove permissions for <b>${esc(selRole)}</b> by checking and unchecking the boxes above. Greyed-out boxes are changes this role can never make. Unchecking View on all submodules hides the parent tab automatically.`}</p>
       <button type="button" class="btn" data-act="permCancel" ${dirty ? "" : "disabled"}>Cancel</button>
       <button type="button" class="btn pri" data-act="permSave" ${dirty ? "" : "disabled"}>Save Changes</button>
     </div></div></div>`;
@@ -4553,7 +4579,7 @@ Object.assign(ACT, {
   recordPayment: el => recordPayment(el.dataset.id),
   delPayment: el => { const r = byId("invoices", el.dataset.id); if (!r || !guard()) return; if (!canDeleteSub("invoices.payments") || (!isManagerUp() && r.owner !== S.me)) { toast("You don't have permission to delete payments.", true); return; } const i = +el.dataset.i; const p = r.payments[i]; confirmBox("Delete payment?", `${esc(money(p.amount))} on ${esc(fmtDate(p.date))} will be removed and the balance updated.`, () => { const rec = clone(r); rec.payments.splice(i, 1); if (rec.status === "Paid" || rec.status === "Partially Paid") rec.status = rec.payments.length ? "Partially Paid" : "Sent"; rec.timeline = [...(rec.timeline || []), tlEntry(`Payment of ${money(p.amount)} deleted`)]; saveRecord("invoices", rec, false, { force: true, skipPerm: true }); }); },
   markPaid: el => { const r = byId("invoices", el.dataset.id); if (!r || !guard()) return; if (!canEdit("invoices", r) && !canEditSub("invoices.payments")) { toast("You don't have permission to update invoices.", true); return; } const bal = balanceOf(r); const rec = clone(r); if (bal > 0) rec.payments = [...(rec.payments || []), { amount: bal, date: todayStr(), mode: "Other", ref: "Marked as paid", by: S.me, at: nowStr() }]; rec.status = "Paid"; saveRecord("invoices", rec, false, { force: true, skipPerm: true }); toast("Invoice marked as paid"); },
-  delAtt: el => { const a = byId("attachments", el.dataset.id); const rec = a?.module ? byId(a.module, a.recordId) : null; if (!guard() || !(a?.module ? canDelete(a.module, rec) : isAdmin())) { toast("You don't have permission to delete files.", true); return; } deleteAttachment(el.dataset.id); },
+  delAtt: el => { if (!guard() || !isAdmin()) { toast("Only an Admin can delete files.", true); return; } deleteAttachment(el.dataset.id); },
   tplTab: el => { S.tplTab = el.dataset.v; scheduleRender(); },
   tplNew: () => templateForm(),
   tplEdit: el => templateForm(byId("templates", el.dataset.id)),
