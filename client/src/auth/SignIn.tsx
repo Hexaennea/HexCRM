@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { BRAND_PNG } from "@/legacy/crmEngine";
-import { api, authMessage, changeOwnPassword, type AuthState, type AuthUser } from "./session";
+import { api, authMessage, changeOwnPassword, clearExpiredFlag, issueSessionToken, type AuthState, type AuthUser } from "./session";
+import { SessionExpiredModal } from "./SessionExpiredModal";
 
 type Mode = "setup" | "login" | "newPassword" | "recovery";
 
@@ -26,8 +27,9 @@ export function SignIn({ state, sb }: { state: AuthState; sb: SupabaseClient }) 
   );
   const [tempPw, setTempPw] = useState(""); // the temporary password just used, if known
   const [user, setUser] = useState<AuthUser | null>(state.user);
+  const [showExpired, setShowExpired] = useState(!!state.expired);
 
-  const done = () => { history.replaceState(null, "", location.pathname); location.reload(); };
+  const done = () => { clearExpiredFlag(); history.replaceState(null, "", location.pathname); location.reload(); };
   const signOut = async () => { await sb.auth.signOut().catch(() => {}); done(); };
 
   return (
@@ -52,6 +54,12 @@ export function SignIn({ state, sb }: { state: AuthState; sb: SupabaseClient }) 
           {mode !== "setup" && <p className="authHelp"><ShieldCheck aria-hidden />Need help signing in? Contact your administrator.</p>}
         </div>
       </main>
+      {showExpired && mode === "login" && (
+        <SessionExpiredModal
+          onContinue={() => { clearExpiredFlag(); setShowExpired(false); }}
+          onCancel={() => { clearExpiredFlag(); setShowExpired(false); }}
+        />
+      )}
     </div>
   );
 }
@@ -114,6 +122,7 @@ async function signIn(sb: SupabaseClient, email: string, password: string): Prom
     await sb.auth.signOut().catch(() => {});
     throw new Error("Your access to this CRM has been removed. Ask your administrator.");
   }
+  issueSessionToken(data.user.id);
   try { localStorage.setItem("hex.lastEmail", email.trim()); } catch { /* ignore */ }
   return { id: m.user_id, name: m.name, email: m.email, role: m.role, mustChange: m.must_change };
 }
@@ -297,6 +306,7 @@ function RecoveryForm({ sb, user, onDone, onSignOut }: { sb: SupabaseClient; use
     void f.run(async () => {
       const { error } = await sb.auth.updateUser({ password });
       if (error) throw new Error(authMessage(error));
+      if (user?.id) issueSessionToken(user.id);
       onDone();
     });
   };
