@@ -9,11 +9,14 @@
  * list and roles live in public.members and reach the CRM's settings through
  * a database trigger. Dialogs use the engine's own modal.
  */
+import { createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import * as engine from "@/legacy/crmEngine";
 import initialData from "@shared/initial-data.json";
 import defaultTemplates from "@shared/default-templates.json";
 import { signAsset } from "@/platform/host";
+import { SessionExpiredModal } from "./SessionExpiredModal";
 
 // the engine is untyped JavaScript; these are its real signatures
 const openModal = engine.openModal as (html: string, cls?: string, onClose?: () => void) => void;
@@ -32,7 +35,72 @@ export interface AuthState {
   setup: boolean;          // nobody yet: first-run admin setup
   user: AuthUser | null;   // signed in and on the team
   recovery: boolean;       // arrived from a "reset your password" email
+  expired?: boolean;       // 7-day session token expired
   notice?: string;         // why someone was signed out
+}
+
+const SESSION_TOKEN_KEY = "hexigo.session.token";
+const SESSION_EXPIRED_KEY = "hexigo.session.expired";
+const SESSION_MAX_AGE_MS = 604800000;
+
+export interface SessionTokenRecord {
+  token: string;
+  userId: string;
+  issuedAt: number;
+  expiresAt: number;
+}
+
+function newTokenId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
+
+export function readSessionToken(): SessionTokenRecord | null {
+  try {
+    const raw = localStorage.getItem(SESSION_TOKEN_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw) as Partial<SessionTokenRecord>;
+    if (!p || typeof p.token !== "string" || typeof p.userId !== "string") return null;
+    if (typeof p.issuedAt !== "number" || typeof p.expiresAt !== "number") return null;
+    return p as SessionTokenRecord;
+  } catch {
+    return null;
+  }
+}
+
+export function issueSessionToken(userId: string): SessionTokenRecord {
+  const issuedAt = Date.now();
+  const rec: SessionTokenRecord = { token: newTokenId(), userId, issuedAt, expiresAt: issuedAt + SESSION_MAX_AGE_MS };
+  try {
+    localStorage.setItem(SESSION_TOKEN_KEY, JSON.stringify(rec));
+    sessionStorage.removeItem(SESSION_EXPIRED_KEY);
+  } catch { /* ignore */ }
+  return rec;
+}
+
+export function clearSessionToken(markExpired = false): void {
+  try {
+    localStorage.removeItem(SESSION_TOKEN_KEY);
+    if (markExpired) sessionStorage.setItem(SESSION_EXPIRED_KEY, "1");
+    else sessionStorage.removeItem(SESSION_EXPIRED_KEY);
+  } catch { /* ignore */ }
+}
+
+export function clearExpiredFlag(): void {
+  try { sessionStorage.removeItem(SESSION_EXPIRED_KEY); } catch { /* ignore */ }
+}
+
+export function hasExpiredFlag(): boolean {
+  try { return sessionStorage.getItem(SESSION_EXPIRED_KEY) === "1"; } catch { return false; }
+}
+
+function ensureValidSessionToken(userId: string): boolean {
+  const tok = readSessionToken();
+  if (!tok || tok.userId !== userId) {
+    issueSessionToken(userId);
+    return true;
+  }
+  return Date.now() < tok.expiresAt;
 }
 
 /** A teammate's spoken languages and the states they cover (stored on public.members). */
@@ -60,8 +128,16 @@ export class AuthError extends Error {
 // ------------------------------------------------------------ server API
 
 let sbRef: SupabaseClient | null = null;
+let onExpiredHandler: (() => void) | null = null;
 
 export async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
+  if (path !== "setup") {
+    const tok = readSessionToken();
+    if (tok && Date.now() >= tok.expiresAt) {
+      onExpiredHandler?.();
+      throw new AuthError("session_expired", "The session has expired. Please login again to continue.");
+    }
+  }
   const token = sbRef ? (await sbRef.auth.getSession()).data.session?.access_token : undefined;
   let res: Response;
   try {
@@ -89,11 +165,13 @@ export async function api<T = unknown>(path: string, body?: unknown): Promise<T>
  * password the server changes, including this one, so sign straight back in with the new one.
  */
 export async function changeOwnPassword(current: string, next: string) {
-  const email = sbRef ? (await sbRef.auth.getSession()).data.session?.user.email : undefined;
+  const sess = sbRef ? (await sbRef.auth.getSession()).data.session : null;
+  const email = sess?.user.email;
   await api("me/password", { current, next });
   if (!sbRef || !email) return;
-  const { error } = await sbRef.auth.signInWithPassword({ email, password: next });
+  const { data, error } = await sbRef.auth.signInWithPassword({ email, password: next });
   if (error) throw new AuthError("signed_out", "Password changed. Please sign in again with your new password.");
+  if (data.user) issueSessionToken(data.user.id);
 }
 
 export function authMessage(e: { message?: string; code?: string; status?: number } | null): string {
@@ -114,7 +192,12 @@ export async function getAuthState(sb: SupabaseClient, recovery: boolean): Promi
   const session = data.session;
   if (!session) {
     const { needed } = await api<{ needed: boolean }>("setup").catch(() => ({ needed: false }));
-    return { setup: needed, user: null, recovery: false };
+    return { setup: needed, user: null, recovery: false, expired: hasExpiredFlag() };
+  }
+  if (!ensureValidSessionToken(session.user.id)) {
+    clearSessionToken(true);
+    await sb.auth.signOut().catch(() => {});
+    return { setup: false, user: null, recovery: false, expired: true };
   }
   const { data: m, error } = await sb.from("members").select("*").eq("user_id", session.user.id).maybeSingle();
   if (error) throw new AuthError("db_error", error.message);
@@ -228,8 +311,38 @@ function resetPasswordDialog(name: string) {
 export function installAccountHooks(sb: SupabaseClient, user: AuthUser) {
   window.HEX_USER = { name: user.name, role: user.role, email: user.email };
   window.HEX_SIGN = signAsset(sb);
+  ensureValidSessionToken(user.id);
+
+  let manualSignOut = false;
+  let expiredRoot: Root | null = null;
+  let expiredTriggered = false;
+
+  const showSessionExpired = async () => {
+    if (expiredTriggered) return;
+    expiredTriggered = true;
+    clearSessionToken(true);
+    await sb.auth.signOut().catch(() => {});
+    if (expiredRoot) return;
+    const host = document.createElement("div");
+    host.id = "hex-session-expired";
+    document.body.appendChild(host);
+    expiredRoot = createRoot(host);
+    const goLogin = () => { clearExpiredFlag(); location.reload(); };
+    expiredRoot.render(createElement(SessionExpiredModal, { onContinue: goLogin, onCancel: goLogin }));
+  };
+  onExpiredHandler = () => { void showSessionExpired(); };
+
+  const checkExpiry = () => {
+    const tok = readSessionToken();
+    if (tok && tok.userId === user.id && Date.now() >= tok.expiresAt) void showSessionExpired();
+  };
+  setInterval(checkExpiry, 30_000);
+  window.addEventListener("focus", checkExpiry);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) checkExpiry(); });
 
   window.HEX_SIGNOUT = async () => {
+    manualSignOut = true;
+    clearSessionToken(false);
     await sb.auth.signOut().catch(() => {});
     location.reload();
   };
@@ -265,8 +378,12 @@ export function installAccountHooks(sb: SupabaseClient, user: AuthUser) {
     })
     .subscribe();
 
-  // Signed out in another tab, or the session could not be renewed.
+  // Signed out in another tab, or the session expired / could not be renewed.
   sb.auth.onAuthStateChange(event => {
-    if (event === "SIGNED_OUT") location.reload();
+    if (event === "SIGNED_OUT" && !manualSignOut && !expiredTriggered) {
+      const tok = readSessionToken();
+      if (tok && Date.now() >= tok.expiresAt) void showSessionExpired();
+      else location.reload();
+    }
   });
 }

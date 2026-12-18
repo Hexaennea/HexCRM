@@ -133,10 +133,30 @@ const ic = (n, cls = "") => `<svg class="${cls}" viewBox="0 0 24 24" fill="none"
 const INDUSTRIES = ["Agriculture", "Automotive", "Chemicals", "Construction", "Education", "Energy", "Financial Services", "Food & Beverage", "Government", "Healthcare", "Hospitality", "Jewellery", "Manufacturing", "Media", "Real Estate", "Retail", "Technology", "Telecom", "Transportation", "Other"];
 const LEAD_SOURCES = ["Advertisement", "Chat", "Cold Call", "Employee Referral", "External Referral", "Online Store", "Partner", "Public Relations", "Social Media", "Trade Show", "Web Form"];
 const STAGE_PALETTE = ["#8aa4d6", "#6f8fd8", "#4f7be0", "#7b4dd6", "#c77700", "#e08a1e", "#0f8b8d", "#b2457f", "#4a5ea8"];
-const DEFAULT_STAGES = [["Qualification", 10], ["Needs Analysis", 20], ["Value Proposition", 40], ["Identify Decision Makers", 60], ["Proposal/Price Quote", 75], ["Negotiation/Review", 90]];
+const DEFAULT_STAGES = [["Qualified", 30], ["Negotiation/Proposal", 80]];
 const CLOSED_STAGES = [["Closed Won", 100, "#1f9d61"], ["Closed Lost", 0, "#d23f3f"], ["Closed Lost to Competition", 0, "#a33333"]];
 const DEFAULT_PIPELINES = [{ id: "standard", name: "Standard Sales", stages: DEFAULT_STAGES.map(([name, prob]) => ({ name, prob })) }];
-function pipelines() { const p = S.settings && S.settings.pipelines; return Array.isArray(p) && p.length ? p : DEFAULT_PIPELINES; }
+const LEGACY_STD_STAGES = [
+  "Qualification|Needs Analysis|Value Proposition|Identify Decision Makers|Proposal/Price Quote|Negotiation/Review",
+  "Qualified|Negotiation",
+];
+function pipelines() {
+  const p = S.settings && S.settings.pipelines;
+  if (!Array.isArray(p) || !p.length) return DEFAULT_PIPELINES;
+  return p.map(pl => {
+    if (!pl || !Array.isArray(pl.stages)) return pl;
+    const isStd = pl.id === "standard" || String(pl.name || "").trim() === "Standard Sales";
+    if (!isStd) return pl;
+    if (LEGACY_STD_STAGES.includes(pl.stages.map(s => String(s.name || "").trim()).join("|"))) {
+      return { ...pl, stages: DEFAULT_PIPELINES[0].stages };
+    }
+    return {
+      ...pl,
+      stages: pl.stages.map(s => String(s.name || "").trim() === "Negotiation" ? { ...s, name: "Negotiation/Proposal" } : s),
+    };
+  });
+}
+const normDealStage = (pid, st) => ((pid === "standard" || String(pipeById(pid)?.name || "").trim() === "Standard Sales") && st === "Negotiation" ? "Negotiation/Proposal" : st);
 function pipeById(id) { const ps = pipelines(); return ps.find(p => p.id === id) || ps[0]; }
 const pipeIdOf = d => pipeById(d && d.pipelineId).id;
 function stagesFor(pid) { const p = pipeById(pid); return [...p.stages.map((x, i) => [x.name, Number(x.prob) || 0, STAGE_PALETTE[i % STAGE_PALETTE.length]]), ...CLOSED_STAGES]; }
@@ -152,7 +172,7 @@ function stageColor(st, pid) {
 const isOpenDeal = d => !String(d.stage || "").startsWith("Closed");
 
 // lead status picklist; "Closed Lost" asks for a reason (lostReason)
-const LEAD_STATUSES = ["Not Contacted", "Prospecting", "Engaged", "Qualified", "Negotiation/Proposal Sent", "Closed Won", "Closed Lost", "Junk"];
+const LEAD_STATUSES = ["Not Contacted", "Prospecting", "Engaged", "Qualified", "Negotiation", "Closed Won", "Closed Lost", "Junk"];
 // statuses that end the follow-up cycle (older names kept so earlier records still count)
 const LEAD_DONE = ["Closed Won", "Closed Lost", "Junk", "Converted", "Junk Lead", "Lost Lead", "Not Qualified"];
 const needsLostReason = (m, r) => m === "leads" && r && r.leadStatus === "Closed Lost" && !String(r.lostReason || "").trim();
@@ -162,13 +182,13 @@ const PILL = {
   // lead status
   "Not Contacted": "", "Attempted to Contact": "amber", "Contact in Future": "violet", "Contacted": "blue", "Pre-Qualified": "green",
   "Not Qualified": "red", "Junk Lead": "red", "Lost Lead": "red",
-  Prospecting: "amber", Engaged: "blue", Qualified: "green", "Negotiation/Proposal Sent": "violet", Junk: "red",
+  Prospecting: "amber", Engaged: "blue", Qualified: "green", Negotiation: "violet", "Negotiation/Proposal": "violet", "Negotiation/Proposal Sent": "violet", Junk: "red",
   Hot: "red", Warm: "amber", Cold: "blue",
   // task
   "Not Started": "", "In Progress": "blue", Completed: "green", Deferred: "violet", "Waiting for input": "amber",
   Highest: "red", High: "red", Normal: "", Medium: "amber", Low: "blue", Lowest: "blue",
   // quotes/invoices
-  Draft: "", Negotiation: "amber", Delivered: "blue", "On Hold": "violet", Confirmed: "teal", "Closed Won": "green", "Closed Lost": "red",
+  Draft: "", Delivered: "blue", "On Hold": "violet", Confirmed: "teal", "Closed Won": "green", "Closed Lost": "red",
   Created: "", Approved: "teal", Sent: "blue", Paid: "green", Cancelled: "red", Overdue: "red", "Partially Paid": "amber",
   Accepted: "teal", Converted: "green", Expired: "red",
   // campaign
@@ -204,7 +224,7 @@ const MODULES = {
     fields: [
       F("fullName", "Full Name", "text", { sec: "Lead Information", req: 1 }),
       F("company", "Company"), F("title", "Title"),
-      F("phone", "Phone", "phone"), F("mobile", "Mobile", "phone"),
+      F("phone", "Phone", "phone", { req: 1 }), F("mobile", "Mobile", "phone"),
       F("phones", "More Phone Numbers", "phones", { w: 1 }),
       F("email", "Email", "email"), F("website", "Website", "url"),
       F("productId", "Product Interested", "lookup", { lk: "products" }),
@@ -213,7 +233,7 @@ const MODULES = {
       F("lostReason", "Lost Reason", "textarea", { w: 1, showIf: r => r.leadStatus === "Closed Lost", reqIf: r => r.leadStatus === "Closed Lost" }),
       F("nfd", "Next Follow-up (NFD)", "datetime"), F("callAttempts", "Call Attempts", "counter"),
       F("trucks", "No. of Trucks", "number"), F("devices", "Devices Needed", "number"),
-      F("rating", "Rating", "select", { o: ["Hot", "Warm", "Cold"] }), F("annualRevenue", "Annual Revenue", "currency"),
+      F("rating", "Rating", "select", { o: ["Hot", "Warm", "Cold"] }),
       F("campaignId", "Campaign Source", "lookup", { lk: "campaigns" }), F("owner", "Lead Owner", "owner"),
       ...ADDR("Address Information"),
       F("description", "Description", "textarea", { sec: "Description Information", w: 1 }),
@@ -242,7 +262,7 @@ const MODULES = {
     fields: [
       F("firstName", "First Name", "text", { sec: "Contact Information" }), F("lastName", "Last Name", "text", { req: 1 }),
       F("accountId", "Account Name", "lookup", { lk: "accounts" }), F("title", "Title"), F("department", "Department"),
-      F("email", "Email", "email"), F("phone", "Phone", "phone"), F("mobile", "Mobile", "phone"),
+      F("email", "Email", "email"), F("phone", "Phone", "phone", { req: 1 }), F("mobile", "Mobile", "phone"),
       F("phones", "More Phone Numbers", "phones", { w: 1 }),
       F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("owner", "Contact Owner", "owner"),
       ...ADDR("Address Information"),
@@ -251,7 +271,7 @@ const MODULES = {
     cols: ["_title", "accountId", "email", "phone", "title", "owner"],
     filters: ["accountId", "leadSource", "owner"],
     views: [["all", "All Contacts", () => true], ["mine", "My Contacts", r => r.owner === S.me],
-      ["week", "Created This Week", r => dayDiff(todayStr(), String(r.createdAt).slice(0, 10)) <= 7]],
+    ["week", "Created This Week", r => dayDiff(todayStr(), String(r.createdAt).slice(0, 10)) <= 7]],
     related: ["deals", "quotes", "proformas", "invoices", "cases", "activities", "attachments", "notes"],
   },
   accounts: {
@@ -260,7 +280,7 @@ const MODULES = {
     sub: r => [r.industry, r.city].filter(Boolean).join(" · "),
     fields: [
       F("name", "Account Name", "text", { req: 1, sec: "Account Information" }), F("website", "Website", "url"),
-      F("phone", "Phone", "phone"), F("industry", "Industry", "select", { o: INDUSTRIES }),
+      F("phone", "Phone", "phone", { req: 1 }), F("industry", "Industry", "select", { o: INDUSTRIES }),
       F("type", "Account Type", "select", { o: ["Analyst", "Competitor", "Customer", "Distributor", "Integrator", "Investor", "Partner", "Press", "Prospect", "Reseller", "Other"] }),
       F("rating", "Rating", "select", { o: ["Hot", "Warm", "Cold"] }),
       F("employees", "Employees", "number"), F("annualRevenue", "Annual Revenue", "currency"),
@@ -272,7 +292,7 @@ const MODULES = {
     cols: ["_title", "industry", "type", "phone", "city", "owner"],
     filters: ["type", "industry", "rating", "owner"],
     views: [["all", "All Accounts", () => true], ["mine", "My Accounts", r => r.owner === S.me],
-      ["cust", "Customers", r => r.type === "Customer"], ["pros", "Prospects", r => r.type === "Prospect"]],
+    ["cust", "Customers", r => r.type === "Customer"], ["pros", "Prospects", r => r.type === "Prospect"]],
     related: ["contacts", "deals", "quotes", "proformas", "invoices", "cases", "activities", "attachments", "notes"],
   },
   deals: {
@@ -286,6 +306,7 @@ const MODULES = {
       F("pipelineId", "Pipeline", "pipeline"), F("probability", "Probability (%)", "percent"),
       F("type", "Type", "select", { o: ["New Business", "Existing Business"] }),
       F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("expectedRevenue", "Expected Revenue", "currency", { ro: 1 }),
+      F("annualRevenue", "Annual Revenue", "currency"),
       F("campaignId", "Campaign Source", "lookup", { lk: "campaigns" }), F("owner", "Deal Owner", "owner"),
       F("nextStep", "Next Step", "text", { w: 1 }),
       F("description", "Description", "textarea", { sec: "Description Information", w: 1 }),
@@ -335,7 +356,7 @@ const MODULES = {
     cols: ["_title", "start", "end", "location", "related", "owner"],
     filters: ["owner"],
     views: [["up", "Upcoming Meetings", r => String(r.start).slice(0, 10) >= todayStr()], ["all", "All Meetings", () => true],
-      ["mine", "My Meetings", r => r.owner === S.me], ["past", "Past Meetings", r => String(r.start).slice(0, 10) < todayStr()]],
+    ["mine", "My Meetings", r => r.owner === S.me], ["past", "Past Meetings", r => String(r.start).slice(0, 10) < todayStr()]],
     sort: ["start", 1],
     related: ["notes"],
   },
@@ -354,7 +375,7 @@ const MODULES = {
     cols: ["_title", "callType", "callStart", "duration", "result", "related", "owner"],
     filters: ["callType", "purpose", "result", "owner"],
     views: [["all", "All Calls", () => true], ["mine", "My Calls", r => r.owner === S.me],
-      ["sched", "Scheduled Calls", r => String(r.callStart).slice(0, 10) >= todayStr()], ["missed", "Missed Calls", r => r.callType === "Missed"]],
+    ["sched", "Scheduled Calls", r => String(r.callStart).slice(0, 10) >= todayStr()], ["missed", "Missed Calls", r => r.callType === "Missed"]],
     sort: ["callStart", -1],
     related: ["notes"],
   },
@@ -389,7 +410,7 @@ const MODULES = {
     cols: ["number", "_title", "stage", "accountId", "grandTotal", "validUntil", "owner"],
     filters: ["stage", "owner"],
     views: [["all", "All Quotes", () => true], ["open", "Open Quotes", r => !["Closed Won", "Closed Lost"].includes(r.stage)],
-      ["mine", "My Quotes", r => r.owner === S.me]],
+    ["mine", "My Quotes", r => r.owner === S.me]],
     related: ["invoices", "attachments", "notes"],
   },
   proformas: {
@@ -408,7 +429,7 @@ const MODULES = {
     cols: ["number", "_title", "status", "accountId", "grandTotal", "validUntil", "owner"],
     filters: ["status", "owner"],
     views: [["all", "All Proformas", () => true], ["open", "Open Proformas", r => ["Draft", "Sent", "Accepted"].includes(r.status)],
-      ["mine", "My Proformas", r => r.owner === S.me]],
+    ["mine", "My Proformas", r => r.owner === S.me]],
     related: ["invoices", "attachments", "notes"],
   },
   invoices: {
@@ -427,8 +448,8 @@ const MODULES = {
     cols: ["number", "_title", "status", "accountId", "grandTotal", "balanceDue", "dueDate", "owner"],
     filters: ["status", "owner"],
     views: [["all", "All Invoices", () => true], ["unpaid", "Unpaid", r => !["Paid", "Cancelled"].includes(invStatus(r))],
-      ["partial", "Partially Paid", r => invStatus(r) === "Partially Paid"],
-      ["overdue", "Overdue", r => invOverdue(r)], ["paid", "Paid", r => invStatus(r) === "Paid"]],
+    ["partial", "Partially Paid", r => invStatus(r) === "Partially Paid"],
+    ["overdue", "Overdue", r => invOverdue(r)], ["paid", "Paid", r => invStatus(r) === "Paid"]],
     related: ["payments", "attachments", "notes"],
   },
   campaigns: {
@@ -466,7 +487,7 @@ const MODULES = {
     cols: ["number", "_title", "status", "priority", "accountId", "owner"],
     filters: ["status", "priority", "origin", "type", "owner"],
     views: [["open", "Open Cases", r => r.status !== "Closed"], ["all", "All Cases", () => true],
-      ["mine", "My Cases", r => r.owner === S.me], ["esc", "Escalated", r => r.status === "Escalated"]],
+    ["mine", "My Cases", r => r.owner === S.me], ["esc", "Escalated", r => r.status === "Escalated"]],
     related: ["activities", "attachments", "notes"],
   },
   invalidleads: {
@@ -490,7 +511,7 @@ const MODULES = {
     filters: ["status", "owner", "state"],
     // assigning moves a lead to Leads (migration 0022); the record stays here, linked, under "Moved to Leads"
     views: [["unassigned", "Unassigned", r => !r.leadId && r.status !== "Assigned"], ["moved", "Moved to Leads", r => !!r.leadId],
-      ["all", "All Invalid Leads", () => true]],
+    ["all", "All Invalid Leads", () => true]],
     related: [],
   },
 };
@@ -499,7 +520,7 @@ const COLLECTIONS = [...MOD_KEYS, "notes", "workflows", "reports", "templates", 
 const fieldOf = (m, k) => MODULES[m].fields.find(f => f.k === k) ||
   (k === "grandTotal" ? F("grandTotal", "Grand Total", "currency", { ro: 1 }) : k === "balanceDue" ? F("balanceDue", "Balance Due", "currency", { ro: 1 }) :
     k === "score" ? F("score", "Score", "score", { ro: 1 }) : k === "related" ? F("related", "Related To", "related") :
-    k === "createdAt" ? F("createdAt", "Created Time", "datetime") : k === "updatedAt" ? F("updatedAt", "Modified Time", "datetime") : null);
+      k === "createdAt" ? F("createdAt", "Created Time", "datetime") : k === "updatedAt" ? F("updatedAt", "Modified Time", "datetime") : null);
 
 // ---------- global state
 const S = {
@@ -561,6 +582,7 @@ function getVal(m, r, k) {
   if (k === "expectedRevenue" && m === "deals") return Math.round((Number(r.amount) || 0) * (Number(r.probability) || 0) / 100);
   if (k === "related") return relatedLabel(r);
   if (k === "pipelineId" && m === "deals") return pipeIdOf(r);
+  if (k === "stage" && m === "deals") return normDealStage(pipeIdOf(r), r.stage);
   return r[k];
 }
 // display text (plain) of a value — used for sort, search, csv, reports
@@ -696,6 +718,10 @@ function guard() { if (S.readOnly) { toast("You have view-only access to this CR
 function saveRecord(m, rec, isNew, opts = {}) {
   if (!guard()) return null;
   const old = isNew ? null : byId(m, rec.id);
+  if (!opts.skipPerm) {
+    if (isNew && !canCreate(m)) { toast(`You don't have permission to create ${MODULES[m].label.toLowerCase()}.`, true); return null; }
+    if (!isNew && !canEdit(m, old)) { toast(`You don't have permission to edit ${MODULES[m].label.toLowerCase()}.`, true); return null; }
+  }
   rec = clone(rec);
   if (isNew) {
     rec.id = rec.id || uid(m.slice(0, 3));
@@ -734,7 +760,8 @@ function saveRecord(m, rec, isNew, opts = {}) {
   return rec;
 }
 function deleteRecord(m, id) {
-  if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return;
+  const rec = byId(m, id);
+  if (!guard() || !canDelete(m, rec)) { toast("You don't have permission to delete this record.", true); return; }
   Store.del(m, id);
   // clean up notes attached to the record
   S.data.notes.filter(n => n.module === m && n.recordId === id).forEach(n => Store.del("notes", n.id));
@@ -798,32 +825,117 @@ const isManagerUp = () => ["Admin", "Manager"].includes(myRole());
 // Marketing: sees only the Leads page (valid leads view-only) and assigns invalid leads (migration 0014)
 const isMarketing = () => myRole() === "Marketing";
 const canAssignInvalid = () => isAdmin() || isMarketing();
-const canAutoAssign = () => isManagerUp() || isMarketing(); // "Auto-assign today's leads"
-const canSeeInvalid = () => isManagerUp() || isMarketing(); // reps work the moved lead in Leads
+const canAutoAssign = () => isAdmin() || isMarketing() || (isManagerUp() && (canCreateSub("leads.assign") || canEditSub("leads.assign"))); // "Auto-assign today's leads"
+const canSeeInvalid = () => isAdmin() || isMarketing() || (isManagerUp() && canViewSub("leads.invalid")); // reps work the moved lead in Leads
 const MARKETING_ROUTES = ["leads", "invalidleads"];
-// What each role may open: sidebar tabs, pages (also by URL #route) and record pages.
-// Admin always opens everything (so nobody can lock the CRM's settings away from every Admin).
-// Marketing keeps its fixed Leads-only access (migration 0015).
-// Manager and Sales Rep follow the module checkboxes in Settings → Users & Roles, saved in the
-// settings document as rolePerms = { role: { module: true/false } }. A module with no saved choice
-// uses the default below (the rules before the checkboxes existed). The database enforces the same
-// choices for changes to each module's data (migration 0017).
-const PERM_MODULES = [["home", "Home"], ["leads", "Leads"], ["contacts", "Contacts"], ["accounts", "Accounts"], ["deals", "Deals"], ["activities", "Activities"], ["products", "Products"], ["quotes", "Quotes"], ["proformas", "Proformas"], ["invoices", "Invoices"], ["campaigns", "Campaigns"], ["cases", "Cases"], ["reports", "Reports"], ["forecasts", "Forecasts"], ["templates", "Templates"], ["automation", "Automation"], ["settings", "Settings"]];
+// Role-Based Tab & Submodule Access Management (UI in Settings -> Users & roles).
+// Only an Admin can grant or remove permissions via checking/unchecking the UI checkboxes.
+const PERM_OPS = [["v", "View"], ["c", "Create"], ["e", "Edit"], ["d", "Delete"]];
 const PERM_ROLES = ["Manager", "Sales Rep"];
-// defaults follow the "What each role can do" summary: templates are Admin-only; Products,
-// Campaigns, Automation and Settings are hidden for Sales Reps (an Admin can tick them back on)
-const permDefault = (role, key) => key !== "templates" && !(role === "Sales Rep" && ["products", "campaigns", "automation", "settings"].includes(key));
+const modLabel = (k, fallback) => MODULES[k]?.label || fallback;
+const ACCESS_TREE = [
+  { k: "home", l: "Home", subs: [{ k: "home.dashboard", l: "Dashboard Overview" }, { k: "home.leadActivity", l: "Lead Activity & Performance" }] },
+  { k: "leads", l: modLabel("leads", "Leads"), subs: [{ k: "leads.records", l: "Lead Management" }, { k: "leads.import", l: "Lead Import & Export" }, { k: "leads.assign", l: "Lead Assignment" }, { k: "leads.invalid", l: modLabel("invalidleads", "Invalid Leads") }] },
+  { k: "contacts", l: modLabel("contacts", "Contacts"), subs: [{ k: "contacts.records", l: "Contact Management" }, { k: "contacts.import", l: "Contact Import & Export" }] },
+  { k: "accounts", l: modLabel("accounts", "Accounts"), subs: [{ k: "accounts.records", l: "Account Management" }, { k: "accounts.import", l: "Account Import & Export" }] },
+  { k: "deals", l: modLabel("deals", "Deals"), subs: [{ k: "deals.records", l: "Deal Management" }, { k: "deals.import", l: "Deal Import & Export" }] },
+  { k: "activities", l: "Activities", subs: [{ k: "activities.tasks", l: modLabel("tasks", "Tasks") }, { k: "activities.meetings", l: modLabel("meetings", "Meetings") }, { k: "activities.calls", l: modLabel("calls", "Calls") }, { k: "activities.calendar", l: "Calendar" }] },
+  { k: "products", l: modLabel("products", "Products"), subs: [{ k: "products.records", l: "Product Catalog" }, { k: "products.import", l: "Product Import & Export" }] },
+  { k: "quotes", l: modLabel("quotes", "Quotes"), subs: [{ k: "quotes.records", l: "Quote Management" }] },
+  { k: "proformas", l: modLabel("proformas", "Proformas"), subs: [{ k: "proformas.records", l: "Proforma Invoices" }] },
+  { k: "invoices", l: modLabel("invoices", "Invoices"), subs: [{ k: "invoices.records", l: "Invoice Management" }, { k: "invoices.payments", l: "Payment Recording" }] },
+  { k: "campaigns", l: modLabel("campaigns", "Campaigns"), subs: [{ k: "campaigns.records", l: "Campaign Management" }, { k: "campaigns.import", l: "Campaign Import & Export" }] },
+  { k: "cases", l: modLabel("cases", "Cases"), subs: [{ k: "cases.records", l: "Case Management" }, { k: "cases.import", l: "Case Import & Export" }] },
+  { k: "reports", l: "Reports", subs: [{ k: "reports.builtin", l: "Built-in Reports" }, { k: "reports.custom", l: "Custom Reports" }] },
+  { k: "forecasts", l: "Forecasts", subs: [{ k: "forecasts.view", l: "Sales Forecasts" }, { k: "forecasts.targets", l: "Sales Targets" }] },
+  { k: "templates", l: "Templates", subs: [{ k: "templates.whatsapp", l: "WhatsApp Templates" }, { k: "templates.email", l: "Email Templates" }] },
+  { k: "automation", l: "Automation", subs: [{ k: "automation.workflows", l: "Workflow Rules" }, { k: "automation.assign", l: "Assignment Rules" }, { k: "automation.scoring", l: "Scoring Rules" }, { k: "automation.webforms", l: "Web Forms" }] },
+  { k: "settings", l: "Settings", subs: [{ k: "settings.company", l: "Company & invoicing" }, { k: "settings.users", l: "Users & roles" }, { k: "settings.pipelines", l: "Pipelines" }, { k: "settings.fields", l: "Custom fields" }, { k: "settings.data", l: "Data" }] },
+];
+const PERM_MODULES = ACCESS_TREE.map(x => [x.k, x.l]);
+const ACCESS_MAP = Object.fromEntries(ACCESS_TREE.map(x => [x.k, x]));
+const FULL_CRUD = { v: true, c: true, e: true, d: true };
+const NO_CRUD = { v: false, c: false, e: false, d: false };
+function defaultCrud(role, key) {
+  const parent = key.split(".")[0];
+  if (role === "Admin") return { ...FULL_CRUD };
+  if (parent === "templates") return { ...NO_CRUD };
+  if (role === "Sales Rep") {
+    if (["products", "campaigns", "automation", "settings"].includes(parent)) return { ...NO_CRUD };
+    if (key.endsWith(".import") || ["leads.invalid", "leads.assign"].includes(key)) return { ...NO_CRUD };
+    if (key === "forecasts.targets") return { v: true, c: false, e: false, d: false };
+    return { v: true, c: true, e: true, d: false };
+  }
+  if (["settings.company", "settings.users", "settings.fields", "settings.data"].includes(key)) return { v: true, c: false, e: false, d: false };
+  return { v: true, c: true, e: true, d: false };
+}
+function permCrud(role, key, source = S.settings) {
+  if (role === "Admin") return { ...FULL_CRUD };
+  if (role === "Marketing") {
+    if (key === "leads" || key === "leads.records") return { v: true, c: false, e: false, d: false };
+    if (key === "leads.invalid") return { v: true, c: false, e: true, d: false };
+    if (key === "leads.assign") return { v: true, c: true, e: true, d: false };
+    return { ...NO_CRUD };
+  }
+  const r = PERM_ROLES.includes(role) ? role : "Sales Rep";
+  const src = source && source.roleAccess ? source : { roleAccess: source || {}, rolePerms: S.settings.rolePerms };
+  const ra = ((src.roleAccess || {})[r]) || {};
+  const rp = ((src.rolePerms || {})[r]) || {};
+  const parentNode = ACCESS_MAP[key];
+  if (parentNode && parentNode.subs?.length) {
+    const subs = parentNode.subs.map(s => permCrud(r, s.k, source));
+    return { v: subs.some(x => x.v), c: subs.some(x => x.c), e: subs.some(x => x.e), d: subs.some(x => x.d) };
+  }
+  const parent = key.split(".")[0];
+  const saved = ra[key] || (key.includes(".") ? null : ra[parent]);
+  if (saved && typeof saved === "object") {
+    const def = defaultCrud(r, key);
+    return {
+      v: typeof saved.v === "boolean" ? saved.v : def.v,
+      c: typeof saved.c === "boolean" ? saved.c : def.c,
+      e: typeof saved.e === "boolean" ? saved.e : def.e,
+      d: typeof saved.d === "boolean" ? saved.d : def.d,
+    };
+  }
+  if (typeof rp[parent] === "boolean") {
+    if (!rp[parent]) return { ...NO_CRUD };
+    return { ...defaultCrud(r, key), v: true };
+  }
+  return defaultCrud(r, key);
+}
 const routeKey = k => (["tasks", "meetings", "calls"].includes(k) ? "activities" : k === "invalidleads" ? "leads" : k);
-function canOpenAs(role, key) {
+function canOpenAs(role, key, source = S.settings) {
   key = routeKey(key);
   if (role === "Admin") return true;
   if (role === "Marketing") return MARKETING_ROUTES.includes(key);
-  if (!PERM_MODULES.some(x => x[0] === key)) return true; // not a sidebar module
-  const r = PERM_ROLES.includes(role) ? role : "Sales Rep";
-  const saved = ((S.settings.rolePerms || {})[r] || {})[key];
-  return typeof saved === "boolean" ? saved : permDefault(r, key);
+  if (!ACCESS_MAP[key]) return true;
+  return permCrud(role, key, source).v;
 }
 const canOpen = key => canOpenAs(myRole(), key);
+const canViewSub = (key, role = myRole()) => permCrud(role, key).v;
+const canCreateSub = (key, role = myRole()) => { const p = permCrud(role, key); return p.v && p.c; };
+const canEditSub = (key, role = myRole()) => { const p = permCrud(role, key); return p.v && p.e; };
+const canDeleteSub = (key, role = myRole()) => { const p = permCrud(role, key); return p.v && p.d; };
+function modSubKey(m) {
+  if (["tasks", "meetings", "calls"].includes(m)) return "activities." + m;
+  if (m === "invalidleads") return "leads.invalid";
+  if (["workflows", "webforms"].includes(m)) return "automation." + m;
+  if (m === "reports") return "reports.custom";
+  if (m === "templates") return "templates." + (S.tplTab || "whatsapp");
+  return m + ".records";
+}
+const canCreate = m => !noCreate(m) && canTouch(m, null) && canCreateSub(modSubKey(m));
+const canEdit = (m, r) => canTouch(m, r) && canEditSub(modSubKey(m));
+function canDelete(m, r = null) {
+  if (!canDeleteSub(modSubKey(m))) return false;
+  if (isAdmin()) return true;
+  if (isMarketing()) return false;
+  if (isManagerUp()) return true;
+  return !OWNED_MODULES.has(m) || !r || r.owner === S.me;
+}
+const hasImportSub = m => !!(ACCESS_MAP[m]?.subs || []).some(s => s.k === m + ".import");
+const canImportMod = m => !DOC_MODS.includes(m) && !noCreate(m) && !isMarketing() && (hasImportSub(m) ? canCreateSub(m + ".import") : canCreate(m));
+const canExportMod = m => !isMarketing() && (isAdmin() || (hasImportSub(m) ? canViewSub(m + ".import") : isManagerUp()));
 // Sales reps only see records they own in these modules
 const OWNED_MODULES = new Set(["leads", "contacts", "accounts", "deals", "quotes", "proformas", "invoices", "cases", "tasks", "meetings", "calls", "invalidleads"]);
 const noCreate = m => !!MODULES[m]?.noCreate; // records that only an import creates
@@ -834,7 +946,7 @@ function vis(m) {
   return arr.filter(r => r.owner === S.me);
 }
 const MGR_WRITE = new Set(["products", "campaigns"]); // the database enforces this too
-function canTouch(m, r) { if (isMarketing()) return false; if (MGR_WRITE.has(m)) return isManagerUp(); return isManagerUp() || !OWNED_MODULES.has(m) || !r || r.owner === S.me; }
+function canTouch(m, r) { if (isMarketing()) return false; if (MGR_WRITE.has(m)) return isManagerUp() || canCreateSub(m + ".records") || canEditSub(m + ".records"); return isManagerUp() || !OWNED_MODULES.has(m) || !r || r.owner === S.me; }
 function needRole(test, msg) { if (!test()) { toast(msg || "Your role doesn't allow this. Ask an Admin.", true); return false; } return true; }
 
 // ---- custom fields (defined per module in Settings → Fields)
@@ -923,6 +1035,7 @@ function renderNav() {
   $("#nav").innerHTML = groups.map(([g, items]) => { const ok = items.filter(x => canOpen(x[0])); return ok.length ? (g ? `<div class="grp">${g}</div>` : "") + ok.map(x => item(...x)).join("") : ""; }).join("");
   applyBrand();
   if (!S._remInit && S.mode !== "loading") { S._remInit = 1; setTimeout(checkReminders, 1200); }
+  updateNotifBadge();
   if (window.HEX_USER) { const w = $(".who"), key = S.me + "|" + myRole(); if (w.dataset.auth !== key) { w.dataset.auth = key; w.innerHTML = `<button class="whoBtn" data-act="accountMenu" aria-haspopup="menu" aria-expanded="false" title="Account">${avatar(S.me)}<span><b>${esc(S.me)}</b> · ${esc(myRole())}</span>${ic("chevDown", "whoChev")}</button>`; } }
   const sel = $("#meSel"); if (!sel) return;
   const users = S.settings.users || [];
@@ -930,7 +1043,8 @@ function renderNav() {
   if (sel.dataset.v !== want) { sel.innerHTML = want; sel.dataset.v = want; }
 }
 function renderPage() {
-  if (S.detail && !canOpen(S.detail.m)) S.detail = null;
+  if (S.detail && (!canOpen(S.detail.m) || !canViewSub(modSubKey(S.detail.m)))) S.detail = null;
+  if (S.route === "invalidleads" && !canSeeInvalid()) S.route = canOpen("leads") ? "leads" : "noaccess";
   if (!canOpen(S.route)) { // a page this role may not open (e.g. typed into the address bar): go to its first allowed page
     S.route = PERM_MODULES.map(x => x[0]).find(canOpen) || "noaccess";
     try { history.replaceState(null, "", "#" + S.route); } catch (e) { }
@@ -945,7 +1059,7 @@ function renderPage() {
     case "templates": return renderTemplates();
     case "forecasts": return renderForecasts();
     case "noaccess": return `<div class="card empty"><b>No modules are open to your role</b>Ask an Admin to give your role access in Settings → Users &amp; Roles.</div>`;
-    default: if (MODULES[S.route]) return renderModule(S.route);
+    default: if (MODULES[S.route]) return (!canViewSub(modSubKey(S.route)) && S.route !== "leads") ? `<div class="card empty"><b>Access restricted</b>You don't have View permission for ${esc(MODULES[S.route].label)}.</div>` : renderModule(S.route);
   }
   return renderHome();
 }
@@ -957,6 +1071,8 @@ function go(route, keepDetail) {
   $("#content").scrollTop = 0; scheduleRender();
 }
 function openRecord(m, id) {
+  if (!canOpen(m) || !canViewSub(modSubKey(m))) { toast(`Your role doesn't have View access to ${MODULES[m]?.label || m}.`, true); return; }
+  if (m === "invalidleads" && !canSeeInvalid()) { toast("Invalid Leads are restricted for your role.", true); return; }
   S.detail = { m, id, tab: "overview" };
   S.route = MODULES[m].activity ? "activities" : m;
   try { history.replaceState(null, "", "#" + S.route); } catch (e) { }
@@ -982,10 +1098,11 @@ function showMenu(anchor, items) {
   setTimeout(() => document.addEventListener("click", () => { if ($("#menu") === m) closeMenu(); }, { once: true }), 0);
 }
 let acctDone = null;
-function closeMenu() { $("#menu")?.remove(); document.querySelectorAll('.whoBtn[aria-expanded="true"]').forEach(b => b.setAttribute("aria-expanded", "false")); }
+function closeMenu() { $("#menu")?.remove(); document.querySelectorAll('.whoBtn[aria-expanded="true"], .notifBtn[aria-expanded="true"]').forEach(b => b.setAttribute("aria-expanded", "false")); }
 // signed-in account: one menu with who you are, change password and sign out
 function accountMenu(anchor, ev) {
   if (acctDone) { const open = $("#menu")?.dataset.for === "account"; acctDone(); if (open) return; } // second click on your name closes it
+  if (notifDone) notifDone();
   closeMenu();
   const u = window.HEX_USER || {}; const m = document.createElement("div");
   m.className = "menu acctMenu"; m.id = "menu"; m.dataset.for = "account"; m.setAttribute("role", "menu");
@@ -1084,10 +1201,10 @@ function moduleHeader(m, extra = "") {
     ${m === "leads" && !isMarketing() ? `<div class="seg"><button class="${S.leadMode !== "board" ? "on" : ""}" data-act="leadMode" data-v="list">${ic("list")}List</button><button class="${S.leadMode === "board" ? "on" : ""}" data-act="leadMode" data-v="board">${ic("kanban")}Board</button></div>` : ""}
     ${m === "deals" ? `<div class="seg"><button class="${S.dealMode === "kanban" ? "on" : ""}" data-act="dealMode" data-v="kanban">${ic("kanban")}Kanban</button><button class="${S.dealMode === "list" ? "on" : ""}" data-act="dealMode" data-v="list">${ic("list")}List</button></div>` : ""}
     ${m === "invalidleads" && canAssignInvalid() ? `<button class="btn pri" data-act="bulkAssignInvalid">${ic("contacts")}Bulk assign${lvState(m).sel.size ? ` (${lvState(m).sel.size})` : ""}</button>` : ""}
-    ${isManagerUp() ? `<button class="btn" data-act="bulkMenu" data-m="${m}">${ic("upload")}Import / Export ▾</button>` : ""}
+    ${canImportMod(m) || canExportMod(m) ? `<button class="btn" data-act="bulkMenu" data-m="${m}">${ic("upload")}Import / Export ▾</button>` : ""}
     ${m === "leads" && canAutoAssign() ? `<button class="btn" data-act="autoAssign">${ic("automation")}Auto-assign</button>` : ""}
     <button class="btn" data-act="moduleMenu" data-m="${m}" aria-label="More actions">${ic("more")}</button>
-    ${canTouch(m, null) && !noCreate(m) ? `<button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>` : ""}
+    ${canCreate(m) && !noCreate(m) ? `<button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>` : ""}
   </div>`;
 }
 // ---- date filter: on the lead's own created time where the module has one, else the record's created date
@@ -1144,10 +1261,10 @@ function renderListBody(m) {
   const nameCol = M.cols.includes("_title") ? "_title" : M.cols[0];
   const body = pageRows.map(r => `<tr class="${st.sel.has(r.id) ? "sel" : ""}" data-row="${m}:${r.id}"><td class="cb"><input type="checkbox" data-change="selRow" data-m="${m}" data-id="${r.id}" ${st.sel.has(r.id) ? "checked" : ""} aria-label="Select"></td>${M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent"].includes(f.t); return `<td class="${n ? "num" : ""}">${k === nameCol ? `<div class="nameCell">${cellVal(m, r, k)}${rowActs(m, r)}</div>` : cellVal(m, r, k)}</td>`; }).join("")}</tr>`).join("");
   const mass = st.sel.size ? `<div class="massbar">${st.sel.size} selected <span style="flex:1"></span>
-      ${m === "invalidleads" ? (canAssignInvalid() ? `<button class="btn sm pri" data-act="assignInvalid">${ic("contacts")}Assign to user</button>` : "") : `<button class="btn sm" data-act="massUpdate" data-m="${m}">${ic("edit")}Mass update</button>
-      <button class="btn sm" data-act="massOwner" data-m="${m}">Change owner</button>`}
-      ${isManagerUp() ? `<button class="btn sm" data-act="exportCsv" data-m="${m}" data-sel="1">${ic("download")}Export to Excel</button>` : ""}
-      ${isAdmin() ? `<button class="btn sm danger" data-act="massDelete" data-m="${m}">${ic("trash")}Delete</button>` : ""}
+      ${m === "invalidleads" ? (canAssignInvalid() ? `<button class="btn sm pri" data-act="assignInvalid">${ic("contacts")}Assign to user</button>` : "") : (canEdit(m, null) ? `<button class="btn sm" data-act="massUpdate" data-m="${m}">${ic("edit")}Mass update</button>
+      <button class="btn sm" data-act="massOwner" data-m="${m}">Change owner</button>` : "")}
+      ${canExportMod(m) ? `<button class="btn sm" data-act="exportCsv" data-m="${m}" data-sel="1">${ic("download")}Export to Excel</button>` : ""}
+      ${canDelete(m) ? `<button class="btn sm danger" data-act="massDelete" data-m="${m}">${ic("trash")}Delete</button>` : ""}
       <button class="btn sm ghost" data-act="clearSel" data-m="${m}">Clear</button></div>` : "";
   return `<div class="lv"><div class="card">
     <div class="lvBar"><input class="q" placeholder="Search ${esc(M.label.toLowerCase())}…" value="${esc(st.q)}" data-input="lvq" data-m="${m}" data-keep="lvq-${m}">
@@ -1158,7 +1275,7 @@ function renderListBody(m) {
     <div class="pager">${st.page * PER + 1}–${Math.min(rows.length, (st.page + 1) * PER)} of ${rows.length}
       <button class="iconBtn" data-act="page" data-m="${m}" data-d="-1" ${st.page ? "" : "disabled"} aria-label="Previous page">${ic("left")}</button>
       <button class="iconBtn" data-act="page" data-m="${m}" data-d="1" ${st.page < pages - 1 ? "" : "disabled"} aria-label="Next page">${ic("right")}</button></div>`
-      : `<div class="empty"><b>No ${esc(M.label.toLowerCase())} found</b>${vis(m).length ? "Try another view, search or filter." : `Create your first ${esc(M.one.toLowerCase())} or import them in bulk from Excel.`}<div style="margin-top:14px;display:flex;gap:8px;justify-content:center"><button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>${S.data[m].length || DOC_MODS.includes(m) || noCreate(m) || !isManagerUp() ? "" : `<button class="btn" data-act="importCsv" data-m="${m}">${ic("upload")}Import from Excel</button>`}</div></div>`}
+      : `<div class="empty"><b>No ${esc(M.label.toLowerCase())} found</b>${vis(m).length ? "Try another view, search or filter." : `Create your first ${esc(M.one.toLowerCase())} or import them in bulk from Excel.`}<div style="margin-top:14px;display:flex;gap:8px;justify-content:center">${canCreate(m) && !noCreate(m) ? `<button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>` : ""}${S.data[m].length || DOC_MODS.includes(m) || noCreate(m) || !canImportMod(m) ? "" : `<button class="btn" data-act="importCsv" data-m="${m}">${ic("upload")}Import from Excel</button>`}</div></div>`}
   </div></div>`;
 }
 
@@ -1167,8 +1284,12 @@ function renderDealsKanban() {
   const st = lvState("deals");
   const pid = pipeById(S.pipe).id;
   const rows = listRows("deals").filter(r => pipeIdOf(r) === pid);
-  const cols = stagesFor(pid).map(([name, prob, color]) => {
-    const ds = rows.filter(r => r.stage === name);
+  const pl = pipeById(pid);
+  const boardStages = pid === "standard"
+    ? pl.stages.map((x, i) => [x.name, Number(x.prob) || 0, STAGE_PALETTE[i % STAGE_PALETTE.length]])
+    : stagesFor(pid);
+  const cols = boardStages.map(([name, prob, color]) => {
+    const ds = rows.filter(r => normDealStage(pid, r.stage) === name);
     const sum = ds.reduce((s, r) => s + (Number(r.amount) || 0), 0);
     return `<div class="kcol" data-drop="${esc(name)}"><div class="kh" style="--c:${color}"><b>${esc(name)}</b><small>${money(sum, 1)} · ${ds.length} deal${ds.length === 1 ? "" : "s"} · ${prob}%</small></div>
       <div class="kbody">${ds.map(r => `<div class="kc" draggable="true" data-drag="${r.id}" data-open="deals:${r.id}">
@@ -1209,14 +1330,18 @@ function renderRelated(pm, rec, child) {
     const notes = relRows("notes", pm, id);
     return `<div class="card sec" id="rel-notes"><div class="cardH"><h3>Notes</h3><span class="pill">${notes.length}</span></div><div class="cardB">
       <div class="noteBox"><textarea id="noteText" placeholder="Add a note…" data-keep="note"></textarea><button class="btn pri" data-act="addNote" data-m="${pm}" data-id="${id}">Save</button></div>
-      ${notes.map(n => `<div class="note"><div class="h">${avatar(n.by)}<b style="color:var(--ink)">${esc(n.by)}</b><span>${esc(fmtAgo(n.at))}</span><span class="sp"></span>${isAdmin() ? `<button class="iconBtn" data-act="delNote" data-id="${n.id}" aria-label="Delete note">${ic("trash")}</button>` : ""}</div><div style="margin:6px 0 0 36px;white-space:pre-wrap">${esc(n.text)}</div></div>`).join("") || `<div class="muted" style="padding:6px 0">No notes yet.</div>`}
+      ${notes.map(n => {
+      const canEd = canEditCallNote(pm, rec, n);
+      const disTitle = canEd ? "Edit note (available for 24h after call)" : noteEditDisabledReason(pm, rec, n);
+      return `<div class="note"><div class="h">${avatar(n.by)}<b style="color:var(--ink)">${esc(n.by)}</b><span>${esc(fmtDT(n.at))} · ${esc(fmtAgo(n.at))}</span>${n.editedAt ? `<span class="noteEdited">(edited ${esc(fmtAgo(n.editedAt))})</span>` : ""}<span class="sp"></span><button class="iconBtn" data-act="editNote" data-id="${n.id}" ${canEd ? "" : "disabled"} title="${esc(disTitle)}" aria-label="Edit note">${ic("edit")}</button>${canDelete(pm, rec) ? `<button class="iconBtn" data-act="delNote" data-id="${n.id}" aria-label="Delete note">${ic("trash")}</button>` : ""}</div><div style="margin:6px 0 0 36px;white-space:pre-wrap">${esc(n.text)}</div></div>`;
+    }).join("") || `<div class="muted" style="padding:6px 0">No notes yet.</div>`}
     </div></div>`;
   }
   if (child === "activities") {
     const rows = relRows("activities", pm, id).sort((a, b) => String(actDate(b[0], b[1])).localeCompare(String(actDate(a[0], a[1]))));
     const canAdd = ACT_MODS.includes(pm);
     return `<div class="card sec" id="rel-activities"><div class="cardH"><h3>Activities</h3><span class="pill">${rows.length}</span><span class="sp"></span>
-      ${canAdd ? `<button class="btn sm" data-act="relNew" data-child="tasks" data-pm="${pm}" data-id="${id}">${ic("plus")}Task</button><button class="btn sm" data-act="relNew" data-child="meetings" data-pm="${pm}" data-id="${id}">${ic("plus")}Meeting</button><button class="btn sm" data-act="relNew" data-child="calls" data-pm="${pm}" data-id="${id}">${ic("plus")}Call</button>` : ""}</div>
+      ${canAdd ? `${canCreate("tasks") ? `<button class="btn sm" data-act="relNew" data-child="tasks" data-pm="${pm}" data-id="${id}">${ic("plus")}Task</button>` : ""}${canCreate("meetings") ? `<button class="btn sm" data-act="relNew" data-child="meetings" data-pm="${pm}" data-id="${id}">${ic("plus")}Meeting</button>` : ""}${canCreate("calls") ? `<button class="btn sm" data-act="relNew" data-child="calls" data-pm="${pm}" data-id="${id}">${ic("plus")}Call</button>` : ""}` : ""}</div>
       ${rows.length ? `<div class="tblWrap"><table class="t"><thead><tr><th class="nos">Type</th><th class="nos">Subject</th><th class="nos">Date</th><th class="nos">Status</th><th class="nos">Related to</th><th class="nos">Owner</th></tr></thead><tbody>
       ${rows.map(([m, r]) => `<tr><td>${pill(MODULES[m].one)}</td><td>${showVal(m, r, "_title")}</td><td>${esc(m === "tasks" ? fmtDate(r.dueDate) : fmtDT(actDate(m, r)))}</td><td>${m === "tasks" ? pill(r.status) : m === "calls" ? pill(r.callType) : (String(r.start).slice(0, 10) < todayStr() ? pill("Completed") : pill("Planned"))}</td><td>${showVal(m, r, "related")}</td><td>${ownerChip(r.owner)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="cardB muted">No activities yet.</div>`}</div>`;
   }
@@ -1224,7 +1349,7 @@ function renderRelated(pm, rec, child) {
   const CM = MODULES[child];
   const key = REL_KEY[pm];
   const cols = CM.cols.filter(k => k !== key).slice(0, 5);
-  const canNew = !!key && !(child === "quotes" && pm === "products");
+  const canNew = !!key && !(child === "quotes" && pm === "products") && canCreate(child);
   return `<div class="card sec" id="rel-${child}"><div class="cardH"><h3>${esc(CM.label)}</h3><span class="pill">${rows.length}</span><span class="sp"></span>
     ${canNew ? `<button class="btn sm" data-act="relNew" data-child="${child}" data-pm="${pm}" data-id="${id}">${ic("plus")}New ${esc(CM.one)}</button>` : ""}</div>
     ${rows.length ? `<div class="tblWrap"><table class="t"><thead><tr>${cols.map(k => `<th class="nos">${esc(colLabel(child, k))}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr data-row="${child}:${r.id}">${cols.map(k => `<td>${showVal(child, r, k)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : `<div class="cardB muted">No ${esc(CM.label.toLowerCase())} yet.</div>`}</div>`;
@@ -1238,16 +1363,16 @@ function renderDetail(m, r) {
   const M = MODULES[m]; const d = S.detail; const tab = d.tab || "overview";
   const REL_LABEL = { activities: "Activities", notes: "Notes", attachments: "Attachments", payments: "Payments" };
   const relNav = [...M.related.map(c => [c, REL_LABEL[c] || MODULES[c].label, relRows(c, m, r.id).length])];
-  let acts = `<button class="btn" data-act="edit" data-m="${m}" data-id="${r.id}">${ic("edit")}Edit</button>`;
+  let acts = canEdit(m, r) ? `<button class="btn" data-act="edit" data-m="${m}" data-id="${r.id}">${ic("edit")}Edit</button>` : "";
   if (m === "invalidleads" && r.leadId) acts = `<button class="btn pri" data-act="openMovedLead" data-id="${r.id}">${ic("leads")}Open in Leads</button>` + acts;
   else if (m === "invalidleads" && canAssignInvalid()) acts = `<button class="btn pri" data-act="assignInvalid" data-id="${r.id}">${ic("contacts")}Assign to user</button>` + acts;
   if (DOC_MODS.includes(m)) acts = `<button class="btn" data-act="docPreview" data-m="${m}" data-id="${r.id}">${ic("eye")}Preview & PDF</button>` + acts;
-  if (m === "quotes") acts = `<button class="btn" data-act="quoteToInvoice" data-id="${r.id}">${ic("convert")}Convert to Invoice</button>` + acts;
-  if (m === "proformas" && !["Converted", "Cancelled"].includes(r.status)) acts = `<button class="btn" data-act="proformaToInvoice" data-id="${r.id}">${ic("convert")}Convert to Invoice</button>` + acts;
-  if (m === "leads") acts = `<button class="btn" data-act="newProforma" data-id="${r.id}">${ic("proformas")}Proforma</button>` + acts;
-  if (m === "invoices" && !["Paid", "Cancelled"].includes(invStatus(r))) acts = `<button class="btn" data-act="recordPayment" data-id="${r.id}">${ic("rupee")}Record Payment</button>` + acts;
-  if (m === "tasks" && r.status !== "Completed") acts = `<button class="btn pri" data-act="completeTask" data-id="${r.id}">${ic("check")}Mark Complete</button>` + acts;
-  if (m === "deals" && isOpenDeal(r)) acts = `<button class="btn" data-act="dealOutcome" data-id="${r.id}">Close deal</button>` + acts;
+  if (m === "quotes" && canCreate("invoices")) acts = `<button class="btn" data-act="quoteToInvoice" data-id="${r.id}">${ic("convert")}Convert to Invoice</button>` + acts;
+  if (m === "proformas" && !["Converted", "Cancelled"].includes(r.status) && canCreate("invoices")) acts = `<button class="btn" data-act="proformaToInvoice" data-id="${r.id}">${ic("convert")}Convert to Invoice</button>` + acts;
+  if (m === "leads" && canCreate("proformas")) acts = `<button class="btn" data-act="newProforma" data-id="${r.id}">${ic("proformas")}Proforma</button>` + acts;
+  if (m === "invoices" && !["Paid", "Cancelled"].includes(invStatus(r)) && (canCreateSub("invoices.payments") || canEditSub("invoices.payments"))) acts = `<button class="btn" data-act="recordPayment" data-id="${r.id}">${ic("rupee")}Record Payment</button>` + acts;
+  if (m === "tasks" && r.status !== "Completed" && canEdit("tasks", r)) acts = `<button class="btn pri" data-act="completeTask" data-id="${r.id}">${ic("check")}Mark Complete</button>` + acts;
+  if (m === "deals" && isOpenDeal(r) && canEdit("deals", r)) acts = `<button class="btn" data-act="dealOutcome" data-id="${r.id}">Close deal</button>` + acts;
   acts = DOC_MODS.includes(m) ? `<span class="split"><button class="btn wa" data-act="waDoc" data-m="${m}" data-id="${r.id}">${ic("whatsapp")}Send on WhatsApp</button><button class="btn wa" data-act="sendMenu" data-m="${m}" data-id="${r.id}" aria-label="More ways to send">▾</button></span>` + acts
     : `<button class="btn pri" data-act="sendMenu" data-m="${m}" data-id="${r.id}">${ic("send")}Send ▾</button>` + acts;
   acts += `<button class="iconBtn" data-act="recMenu" data-m="${m}" data-id="${r.id}" aria-label="More actions">${ic("more")}</button>`;
@@ -1255,10 +1380,12 @@ function renderDetail(m, r) {
   let stageBar = "";
   if (m === "deals") {
     const OS = openStagesFor(r.pipelineId);
-    const idx = OS.indexOf(r.stage);
-    const won = r.stage === "Closed Won", lost = String(r.stage).startsWith("Closed Lost");
-    stageBar = `<div class="stages">${OS.map((s, i) => `<button data-act="setStage" data-id="${r.id}" data-v="${esc(s)}" class="${won ? "done" : lost ? "" : i < idx ? "done" : i === idx ? "cur" : ""}" title="${esc(s)}">${esc(s)}</button>`).join("")}
-      <button data-act="setStage" data-id="${r.id}" data-v="Closed Won" class="${won ? "won" : ""}">Closed Won</button><button data-act="dealOutcome" data-id="${r.id}" class="${lost ? "lost" : ""}">${lost ? esc(r.stage) : "Closed Lost"}</button></div>`;
+    const curStage = normDealStage(pipeIdOf(r), r.stage);
+    const idx = OS.indexOf(curStage);
+    const won = curStage === "Closed Won", lost = String(curStage).startsWith("Closed Lost");
+    const dis = canEdit("deals", r) ? "" : "disabled";
+    stageBar = `<div class="stages">${OS.map((s, i) => `<button ${dis} data-act="setStage" data-id="${r.id}" data-v="${esc(s)}" class="${won ? "done" : lost ? "" : i < idx ? "done" : i === idx ? "cur" : ""}" title="${esc(s)}">${esc(s)}</button>`).join("")}
+      <button ${dis} data-act="setStage" data-id="${r.id}" data-v="Closed Won" class="${won ? "won" : ""}">Closed Won</button><button ${dis} data-act="dealOutcome" data-id="${r.id}" class="${lost ? "lost" : ""}">${lost ? esc(curStage) : "Closed Lost"}</button></div>`;
   }
   if (PATHS[m]) stageBar = pathBar(m, r);
   const secs = sectionsOf(m).map(s => {
@@ -1282,11 +1409,11 @@ function renderDetail(m, r) {
 }
 function fieldView(m, r, f) {
   if (f.showIf && !f.showIf(r)) return "";
-  const editable = !f.ro && f.t !== "auto" && !S.readOnly && canTouch(m, r);
+  const editable = !f.ro && f.t !== "auto" && !S.readOnly && !(m === "leads" && f.k === "leadCreatedAt") && canEdit(m, r);
   let v;
   if (f.t === "textarea") v = r[f.k] ? esc(r[f.k]) : `<span class="muted">—</span>`;
   else v = showVal(m, r, f.k);
-  if (f.t === "counter") v = `<span class="ctr">${showVal(m, r, f.k) .replace('<span class="muted">—</span>', "<b>0</b>")}<button class="btn sm" data-act="bump" data-m="${m}" data-id="${r.id}" data-k="${f.k}" title="Add one call attempt">${ic("phonePlus")}+1 attempt</button></span>`;
+  if (f.t === "counter") v = `<span class="ctr">${showVal(m, r, f.k).replace('<span class="muted">—</span>', "<b>0</b>")}${canEdit(m, r) ? `<button class="btn sm" data-act="bump" data-m="${m}" data-id="${r.id}" data-k="${f.k}" title="Add one call attempt">${ic("phonePlus")}+1 attempt</button>` : ""}</span>`;
   if (f.t === "counter") return `<div class="fld"><div class="k">${esc(f.l)}</div><div class="v">${v}</div></div>`;
   return `<div class="fld ${f.w ? "w" : ""}"><div class="k">${esc(f.l)}</div><div class="v ${editable ? "ed" : ""}" ${editable ? `data-ie="${f.k}" data-m="${m}" data-id="${r.id}"` : ""}>${v}</div></div>`;
 }
@@ -1306,7 +1433,7 @@ function optionsFor(lk, cur) {
 function inputFor(f, v, extra = "", rec = {}) {
   const a = `data-k="${f.k}" id="f_${f.k}" ${extra}`;
   switch (f.t) {
-    case "stage": return `<select ${a}>${stagesFor(pipeIdOf(rec)).map(([o]) => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+    case "stage": return `<select ${a}>${stagesFor(pipeIdOf(rec)).map(([o]) => `<option ${o === normDealStage(pipeIdOf(rec), v) ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
     case "pipeline": return `<select ${a}>${pipelines().map(p => `<option value="${esc(p.id)}" ${p.id === pipeIdOf(rec) ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>`;
     case "textarea": return `<textarea ${a}>${esc(v)}</textarea>`;
     case "select": return `<select ${a}><option value="">— None —</option>${f.o.map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
@@ -1333,8 +1460,8 @@ function readInput(f, el) {
 // ---------- create / edit form
 function openForm(m, rec, prefill = {}) {
   if (!guard()) return;
-  if (rec && !canTouch(m, rec)) { toast(MGR_WRITE.has(m) ? `Only Managers and Admins can change ${MODULES[m].label.toLowerCase()}.` : "You can only edit your own records.", true); return; }
-  if (!rec && !canTouch(m, null)) { toast(`Only Managers and Admins can add ${MODULES[m].label.toLowerCase()}.`, true); return; }
+  if (rec && !canEdit(m, rec)) { toast(MGR_WRITE.has(m) || !isManagerUp() ? `You don't have permission to edit ${MODULES[m].label.toLowerCase()}.` : "You can only edit your own records.", true); return; }
+  if (!rec && !canCreate(m)) { toast(`You don't have permission to create ${MODULES[m].label.toLowerCase()}.`, true); return; }
   const M = MODULES[m]; const isNew = !rec;
   const data = isNew ? {} : clone(rec);
   if (m === "leads" && !isNew && !data.fullName) data.fullName = personName(data);
@@ -1355,6 +1482,7 @@ function openForm(m, rec, prefill = {}) {
   if (ASSIGN_MODULES.includes(m) && assignCfg(m).mode !== "off" && isNew && isManagerUp()) data.__autoOk = m;
   const quick = isNew && QUICK[m] ? QUICK[m] : null;
   const fieldHtml = f => {
+    if (m === "leads" && f.k === "leadCreatedAt" && !isNew) return "";
     if (f.t === "items") return `<div class="fi w" id="itemsBox"></div>`;
     if (f.t === "related") {
       return `<div class="fi w"><label>Related To</label><div class="rel2"><select id="relM">${ACT_MODS.map(x => `<option value="${x}" ${x === (data.relatedModule || "deals") ? "selected" : ""}>${MODULES[x].one}</option>`).join("")}</select><select id="relId"></select></div></div>`;
@@ -1396,7 +1524,7 @@ function openForm(m, rec, prefill = {}) {
     let bad = false;
     $$(".fi.err", form).forEach(x => { x.classList.remove("err"); x.querySelector(".em")?.remove(); });
     for (const f of M.fields) {
-      if (f.t === "items" || f.t === "auto" || f.ro) continue;
+      if (f.t === "items" || f.t === "auto" || f.ro || (m === "leads" && f.k === "leadCreatedAt" && !isNew)) continue;
       if (f.t === "related") { out.relatedModule = relM.value; out.relatedId = relId.value; if (!relId.value) out.relatedModule = ""; continue; }
       const val = readInput(f, $("#f_" + f.k, form)); out[f.k] = val;
       let msg = "";
@@ -1435,7 +1563,7 @@ function startInlineEdit(el) {
   if (el.querySelector("input,select,textarea")) return;
   const m = el.dataset.m, id = el.dataset.id, k = el.dataset.ie; const rec = byId(m, id); const f = fieldOf(m, k);
   if (!rec || !f || !guard()) return;
-  if (!canTouch(m, rec)) { toast("You can only edit your own records.", true); return; }
+  if (!canEdit(m, rec)) { toast("You don't have permission to edit this record.", true); return; }
   if (f.t === "related" || f.t === "phones") { openForm(m, rec); return; }
   el.innerHTML = inputFor(f, rec[k], "", rec);
   const inp = el.querySelector("input,select,textarea"); inp.removeAttribute("id"); inp.focus();
@@ -1475,6 +1603,8 @@ function colChart(rows, fmt, color) {
 
 // ---------- home dashboard
 function renderHome() {
+  const showDash = canViewSub("home.dashboard");
+  const showLa = !isMarketing() && canViewSub("home.leadActivity");
   const t = todayStr(); const ym = t.slice(0, 7);
   const deals = vis("deals"); const open = deals.filter(isOpenDeal);
   const pipe = open.reduce((s, d) => s + (Number(d.amount) || 0), 0);
@@ -1498,34 +1628,38 @@ function renderHome() {
   const wonByMonth = months.map(mo => [MONTHS[+mo.slice(5) - 1], won.filter(d => String(d.closingDate).slice(0, 7) === mo).reduce((s, d) => s + (Number(d.amount) || 0), 0)]);
   const recent = MOD_KEYS.filter(canOpen).flatMap(m => vis(m).map(r => [m, r])).sort((a, b) => String(b[1].updatedAt).localeCompare(String(a[1].updatedAt))).slice(0, 8);
   const hr = new Date().getHours(); const greet = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
-  return `<div class="ph"><div><h1>${greet}, ${esc(String(S.me).split(" ")[0])}</h1><div class="muted" style="margin-top:3px">Here's what's happening across ${esc(S.settings.company || "your business")} today, ${esc(fmtDate(t))}.</div></div><span class="sp"></span>${homeQuick()}</div>
-    ${gettingStarted()}
-    <div class="kpis">
+  const dashHtml = showDash ? `<div class="kpis">
       <div class="card kpi"><div class="l">Open pipeline</div><div class="v">${money(pipe, 1)}</div><div class="s">${open.length} open deals · weighted ${money(weighted, 1)}</div></div>
       <div class="card kpi"><div class="l">Won this month</div><div class="v" style="color:var(--ok)">${money(wonMonth.reduce((s, d) => s + (Number(d.amount) || 0), 0), 1)}</div><div class="s">${wonMonth.length} deal${wonMonth.length === 1 ? "" : "s"} · ${winRate}% win rate overall</div></div>
       <div class="card kpi"><div class="l">New leads (7 days)</div><div class="v">${newLeads}</div><div class="s">${vis("leads").length} leads in total</div></div>
       <div class="card kpi"><div class="l">Open tasks</div><div class="v">${vis("tasks").filter(x => x.status !== "Completed").length}</div><div class="s"><span class="${overdueAll ? "over" : ""}">${overdueAll} overdue</span> · ${myTasks.length} assigned to you</div></div>
     </div>
     <div class="dash">
-      <div class="card"><div class="cardH"><h3>Pipeline by stage</h3><span class="sp"></span><a data-go="deals">View deals</a></div><div class="cardB">${barList(byStage, v => money(v, 1))}</div></div>
+      <div class="card"><div class="cardH"><h3>Pipeline by stage</h3><span class="sp"></span>${canOpen("deals") ? `<a data-go="deals">View deals</a>` : ""}</div><div class="cardB">${barList(byStage, v => money(v, 1))}</div></div>
       <div class="card"><div class="cardH"><h3>Revenue won · last 6 months</h3><span class="sp"></span><span class="muted" style="font-size:12px">Total won ${money(wonQ, 1)}</span></div><div class="cardB">${colChart(wonByMonth, v => money(v, 1), "var(--ok)")}</div></div>
-      <div class="card"><div class="cardH"><h3>My open tasks</h3><span class="pill">${myTasks.length}</span><span class="sp"></span><button class="btn sm" data-act="create" data-m="tasks">${ic("plus")}Task</button></div><div class="cardB mini">
+      <div class="card"><div class="cardH"><h3>My open tasks</h3><span class="pill">${myTasks.length}</span><span class="sp"></span>${canCreate("tasks") ? `<button class="btn sm" data-act="create" data-m="tasks">${ic("plus")}Task</button>` : ""}</div><div class="cardB mini">
         ${myTasks.slice(0, 7).map(x => `<div class="row"><input type="checkbox" data-change="doneTask" data-id="${x.id}" aria-label="Mark complete"><span class="sp"><a data-open="tasks:${x.id}">${esc(x.subject)}</a><br><small class="muted">${esc(relatedLabel(x) || "—")}</small></span><span class="${x.dueDate && x.dueDate < t ? "over" : "muted"}" style="font-size:12px">${x.dueDate === t ? "Today" : esc(fmtDate(x.dueDate))}</span></div>`).join("") || `<div class="muted">You're all caught up.</div>`}</div></div>
-      <div class="card"><div class="cardH"><h3>Upcoming meetings</h3><span class="sp"></span><a data-act="calendar">Open calendar</a></div><div class="cardB mini">
+      <div class="card"><div class="cardH"><h3>Upcoming meetings</h3><span class="sp"></span>${canViewSub("activities.calendar") ? `<a data-act="calendar">Open calendar</a>` : ""}</div><div class="cardB mini">
         ${meets.map(x => `<div class="row">${ic("meetings")}<span class="sp"><a data-open="meetings:${x.id}">${esc(x.title)}</a><br><small class="muted">${esc(x.location || "")}</small></span><span class="muted" style="font-size:12px">${esc(fmtDT(x.start))}</span></div>`).join("") || `<div class="muted">No upcoming meetings.</div>`}</div></div>
       <div class="card"><div class="cardH"><h3>Deals closing this month</h3><span class="sp"></span></div><div class="cardB mini">
         ${closing.map(d => `<div class="row"><span class="sp"><a data-open="deals:${d.id}">${esc(d.name)}</a><br><small class="muted">${esc(d.stage)}</small></span><b>${money(d.amount, 1)}</b><span class="${d.closingDate < t ? "over" : "muted"}" style="font-size:12px;width:84px;text-align:right">${esc(fmtDate(d.closingDate))}</span></div>`).join("") || `<div class="muted">Nothing closing this month.</div>`}</div></div>
-      <div class="card"><div class="cardH"><h3>Leads by source</h3><span class="sp"></span><a data-go="leads">View leads</a></div><div class="cardB">${barList(bySource, v => v + "", "var(--vio)")}</div></div>
+      <div class="card"><div class="cardH"><h3>Leads by source</h3><span class="sp"></span>${canOpen("leads") ? `<a data-go="leads">View leads</a>` : ""}</div><div class="cardB">${barList(bySource, v => v + "", "var(--vio)")}</div></div>
       <div class="card full"><div class="cardH"><h3>Recently modified</h3></div><div class="tblWrap"><table class="t"><thead><tr><th class="nos">Record</th><th class="nos">Module</th><th class="nos">Owner</th><th class="nos">Modified</th></tr></thead><tbody>
         ${recent.map(([m, r]) => `<tr><td>${showVal(m, r, "_title")}</td><td>${pill(MODULES[m].one)}</td><td>${ownerChip(r.owner)}</td><td class="muted">${esc(fmtAgo(r.updatedAt))}</td></tr>`).join("")}</tbody></table></div></div>
-    </div>
-    ${isMarketing() ? "" : `<div class="card" id="leadActivity"></div>`}`;
+    </div>` : "";
+  return `<div class="ph"><div><h1>${greet}, ${esc(String(S.me).split(" ")[0])}</h1><div class="muted" style="margin-top:3px">Here's what's happening across ${esc(S.settings.company || "your business")} today, ${esc(fmtDate(t))}.</div></div><span class="sp"></span>${homeQuick()}</div>
+    ${gettingStarted()}
+    ${dashHtml}
+    ${showLa ? `<div class="card" id="leadActivity"></div>` : ""}
+    ${!showDash && !showLa ? `<div class="card empty"><b>No dashboard widgets enabled</b>Ask your Admin for Home access.</div>` : ""}`;
 }
 
 // ---------- activities & calendar
 function renderActivities() {
-  const tab = S.actTab;
-  const tabs = [["tasks", "Tasks", "tasks"], ["meetings", "Meetings", "meetings"], ["calls", "Calls", "calls"], ["calendar", "Calendar", "cal"]];
+  const tabs = [["tasks", "Tasks", "tasks"], ["meetings", "Meetings", "meetings"], ["calls", "Calls", "calls"], ["calendar", "Calendar", "cal"]].filter(([k]) => canViewSub("activities." + k));
+  if (!tabs.length) return `<div class="card empty"><b>No activity tabs enabled</b>Ask your Admin for access.</div>`;
+  const tab = tabs.some(([k]) => k === S.actTab) ? S.actTab : tabs[0][0];
+  S.actTab = tab;
   const seg = `<div class="seg" style="margin-bottom:14px">${tabs.map(([k, l, i]) => `<button class="${tab === k ? "on" : ""}" data-act="actTab" data-v="${k}">${ic(i)}${l}</button>`).join("")}</div>`;
   if (tab === "calendar") return seg + renderCalendar();
   return seg + renderModule(tab);
@@ -1547,7 +1681,7 @@ function renderCalendar() {
     cells += `<div class="day ${d.getMonth() !== mo - 1 ? "out" : ""} ${ds === todayStr() ? "today" : ""}"><span class="d">${d.getDate()}</span>${(ev[ds] || []).slice(0, 4).join("")}${(ev[ds] || []).length > 4 ? `<small class="muted">+${ev[ds].length - 4} more</small>` : ""}</div>`;
   }
   return `<div class="card"><div class="cardH"><button class="iconBtn" data-act="calNav" data-d="-1" aria-label="Previous month">${ic("left")}</button><h3 style="min-width:150px;text-align:center">${MONTHS[mo - 1]} ${y}</h3><button class="iconBtn" data-act="calNav" data-d="1" aria-label="Next month">${ic("right")}</button><button class="btn sm" data-act="calNav" data-d="0">Today</button><span class="sp"></span>
-    <span class="pill blue">Meetings</span><span class="pill amber">Tasks</span><span class="pill teal">Calls</span><button class="btn sm pri" data-act="create" data-m="meetings">${ic("plus")}Meeting</button></div>
+    <span class="pill blue">Meetings</span><span class="pill amber">Tasks</span><span class="pill teal">Calls</span>${canCreate("meetings") ? `<button class="btn sm pri" data-act="create" data-m="meetings">${ic("plus")}Meeting</button>` : ""}</div>
     <div class="cal">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(x => `<div class="dn">${x}</div>`).join("")}${cells}</div></div>`;
 }
 
@@ -1594,7 +1728,8 @@ const monthLabel = k => /^\d{4}-\d{2}$/.test(k) ? `${MONTHS[+k.slice(5) - 1]} ${
 function groupLabel(rp) { return MONTH_FIELD(rp.groupBy) ? `${fieldOf(rp.module, rp.groupBy.slice(6))?.l || ""} (month)` : fieldOf(rp.module, rp.groupBy)?.l || rp.groupBy; }
 function measureLabel(rp) { if (rp.measure === "count") return "Record count"; const f = fieldOf(rp.module, rp.measure.slice(4)); return "Sum of " + (f?.l || rp.measure.slice(4)); }
 function renderReports() {
-  const all = [...BUILTIN_REPORTS, ...S.data.reports.map(r => ({ ...r, folder: "My Reports", custom: 1 }))];
+  const all = [...(canViewSub("reports.builtin") ? BUILTIN_REPORTS : []), ...(canViewSub("reports.custom") ? S.data.reports.map(r => ({ ...r, folder: "My Reports", custom: 1 })) : [])];
+  if (!all.length) return `<div class="ph"><h1>Reports</h1><span class="sp"></span>${canCreateSub("reports.custom") ? `<button class="btn pri" data-act="newReport">${ic("plus")}Create Report</button>` : ""}</div><div class="card empty"><b>No reports available</b>Ask your Admin for Reports access.</div>`;
   const rp = all.find(r => r.id === S.report) || all[0];
   const folders = [...new Set(all.map(r => r.folder))];
   const res = runReport(rp);
@@ -1602,11 +1737,11 @@ function renderReports() {
   const fmt = v => isMoney ? money(v) : num(v);
   const chartRows = res.rows.map(([k, v]) => [monthLabel(k), v, rp.module === "deals" && rp.groupBy === "stage" ? stageColor(k) : null]);
   const chart = MONTH_FIELD(rp.groupBy) ? colChart(chartRows, v => isMoney ? money(v, 1) : num(v)) : barList(chartRows, v => isMoney ? money(v, 1) : num(v));
-  return `<div class="ph"><h1>Reports</h1><span class="sp"></span><button class="btn pri" data-act="newReport">${ic("plus")}Create Report</button></div>
+  return `<div class="ph"><h1>Reports</h1><span class="sp"></span>${canCreateSub("reports.custom") ? `<button class="btn pri" data-act="newReport">${ic("plus")}Create Report</button>` : ""}</div>
     <div class="rp"><div class="card rlist" style="padding:6px">${folders.map(f => `<div class="grp">${esc(f)}</div>${all.filter(r => r.folder === f).map(r => `<a class="${r.id === rp.id ? "on" : ""}" data-act="pickReport" data-v="${r.id}">${esc(r.name)}</a>`).join("")}`).join("")}</div>
     <div><div class="card" style="margin-bottom:14px"><div class="cardH"><h3>${esc(rp.name)}</h3><span class="sp"></span>
       <span class="muted" style="font-size:12.5px">${esc(MODULES[rp.module]?.label || "")} · grouped by ${esc(groupLabel(rp))} · ${esc(measureLabel(rp))}</span>
-      ${rp.custom ? `<button class="btn sm" data-act="editReport" data-v="${rp.id}">${ic("edit")}Edit</button>${isAdmin() ? `<button class="iconBtn" data-act="delReport" data-v="${rp.id}" aria-label="Delete report">${ic("trash")}</button>` : ""}` : ""}
+      ${rp.custom ? `${canEditSub("reports.custom") ? `<button class="btn sm" data-act="editReport" data-v="${rp.id}">${ic("edit")}Edit</button>` : ""}${canDeleteSub("reports.custom") ? `<button class="iconBtn" data-act="delReport" data-v="${rp.id}" aria-label="Delete report">${ic("trash")}</button>` : ""}` : ""}
       <button class="btn sm" data-act="exportReport" data-v="${rp.id}">${ic("download")}Export</button></div>
       <div class="cardB">${chart}</div></div>
       <div class="card"><div class="tblWrap"><table class="t"><thead><tr><th class="nos">${esc(groupLabel(rp))}</th><th class="nos num">Records</th>${rp.measure === "count" ? "" : `<th class="nos num">${esc(measureLabel(rp))}</th>`}<th class="nos num">Share</th></tr></thead><tbody>
@@ -1615,6 +1750,7 @@ function renderReports() {
 }
 function reportForm(existing) {
   if (!guard()) return;
+  if (existing ? !canEditSub("reports.custom") : !canCreateSub("reports.custom")) { toast("You don't have permission to modify reports.", true); return; }
   const rp = existing ? clone(existing) : { name: "", module: "deals", groupBy: "stage", measure: "count", filter: { field: "", op: "is", value: "" } };
   const draw = () => {
     const M = MODULES[rp.module];
@@ -1646,18 +1782,22 @@ function reportForm(existing) {
 const TRIG = { create: "is created", edit: "is edited", create_or_edit: "is created or edited" };
 function renderWorkflows() {
   const wfs = [...S.data.workflows].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
-  return `<div class="ph"><div class="muted">When a record matches a rule, the CRM creates follow-up tasks or updates fields for you.</div><span class="sp"></span><button class="btn pri" data-act="newWf">${ic("plus")}Create Rule</button></div>
+  const canCr = canEditAuto() && canCreateSub("automation.workflows");
+  const canEd = canEditAuto() && canEditSub("automation.workflows");
+  const canDl = canDeleteSub("automation.workflows");
+  return `<div class="ph"><div class="muted">When a record matches a rule, the CRM creates follow-up tasks or updates fields for you.</div><span class="sp"></span>${canCr ? `<button class="btn pri" data-act="newWf">${ic("plus")}Create Rule</button>` : ""}</div>
     <div class="card">${wfs.map(w => {
-      const c = w.condition?.field ? `<code>${esc(fieldOf(w.module, w.condition.field)?.l || w.condition.field)}</code> ${esc(w.condition.op)} ${["is empty", "is not empty"].includes(w.condition.op) ? "" : `<code>${esc(w.condition.value)}</code>`}` : "<i>any record</i>";
-      const acts = (w.actions || []).map(a => a.type === "task" ? `create task <code>${esc(a.subject)}</code> due in ${a.dueDays || 0} day(s), priority ${esc(a.priority || "Normal")}` : `set <code>${esc(fieldOf(w.module, a.field)?.l || a.field)}</code> to <code>${esc(a.value)}</code>`).join("; then ");
-      return `<div class="wf"><label class="sw" title="${w.active ? "Active" : "Inactive"}"><input type="checkbox" data-change="wfToggle" data-id="${w.id}" ${w.active ? "checked" : ""}><span></span></label>
+    const c = w.condition?.field ? `<code>${esc(fieldOf(w.module, w.condition.field)?.l || w.condition.field)}</code> ${esc(w.condition.op)} ${["is empty", "is not empty"].includes(w.condition.op) ? "" : `<code>${esc(w.condition.value)}</code>`}` : "<i>any record</i>";
+    const acts = (w.actions || []).map(a => a.type === "task" ? `create task <code>${esc(a.subject)}</code> due in ${a.dueDays || 0} day(s), priority ${esc(a.priority || "Normal")}` : `set <code>${esc(fieldOf(w.module, a.field)?.l || a.field)}</code> to <code>${esc(a.value)}</code>`).join("; then ");
+    return `<div class="wf"><label class="sw" title="${w.active ? "Active" : "Inactive"}"><input type="checkbox" data-change="wfToggle" data-id="${w.id}" ${w.active ? "checked" : ""} ${canEd ? "" : "disabled"}><span></span></label>
         <div class="body"><div class="t">${esc(w.name)}</div><div class="rule">When a <b>${esc(MODULES[w.module]?.one || w.module)}</b> ${esc(TRIG[w.trigger] || w.trigger)} and ${c} → ${acts || "<i>no actions</i>"}</div></div>
-        <button class="btn sm" data-act="editWf" data-id="${w.id}">${ic("edit")}Edit</button>${isAdmin() ? `<button class="iconBtn" data-act="delWf" data-id="${w.id}" aria-label="Delete rule">${ic("trash")}</button>` : ""}</div>`;
-    }).join("") || `<div class="empty"><b>No workflow rules yet</b>Create one to automate follow-ups.</div>`}</div>
+        ${canEd ? `<button class="btn sm" data-act="editWf" data-id="${w.id}">${ic("edit")}Edit</button>` : ""}${canDl ? `<button class="iconBtn" data-act="delWf" data-id="${w.id}" aria-label="Delete rule">${ic("trash")}</button>` : ""}</div>`;
+  }).join("") || `<div class="empty"><b>No workflow rules yet</b>Create one to automate follow-ups.</div>`}</div>
     <p class="hint" style="margin-top:12px">Rules run in the browser when a record is saved. On edits, a rule fires only when its condition newly becomes true, so it won't repeat on every save.</p>`;
 }
 function wfForm(existing) {
   if (!guard()) return;
+  if (!canEditAuto() || (existing ? !canEditSub("automation.workflows") : !canCreateSub("automation.workflows"))) { toast("You don't have permission to modify workflow rules.", true); return; }
   const w = existing ? clone(existing) : { name: "", module: "leads", trigger: "create", active: true, condition: { field: "", op: "is", value: "" }, actions: [{ type: "task", subject: "Follow up", dueDays: 1, priority: "Normal" }] };
   const draw = () => {
     const M = MODULES[w.module]; const fields = M.fields.filter(f => !["items", "textarea", "related", "auto"].includes(f.t) && !f.ro);
@@ -1700,6 +1840,7 @@ function wfForm(existing) {
 // ---------- special actions
 function convertLead(id) {
   const L = byId("leads", id); if (!L || !guard()) return;
+  if (!canEdit("leads", L) || !canCreate("contacts")) { toast("You don't have permission to convert leads.", true); return; }
   const match = S.data.accounts.find(a => a.name && L.company && a.name.trim().toLowerCase() === L.company.trim().toLowerCase());
   openModal(`<div class="mh"><h2>Convert Lead: ${esc(MODULES.leads.title(L))}</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px"><div class="fg">
@@ -1737,10 +1878,12 @@ function convertLead(id) {
 }
 function quoteToInvoice(id) {
   const q = byId("quotes", id); if (!q || !guard()) return;
+  if (!canCreate("invoices")) { toast("You don't have permission to create invoices.", true); return; }
   openForm("invoices", null, { subject: q.subject, quoteId: q.id, dealId: q.dealId, accountId: q.accountId, contactId: q.contactId, items: clone(q.items || []), taxPct: q.taxPct, noGst: !!q.noGst, adjustment: q.adjustment, discount: q.discount, discType: q.discType, terms: q.terms, owner: q.owner });
 }
 function dealOutcome(id) {
   const d = byId("deals", id); if (!d || !guard()) return;
+  if (!canEdit("deals", d)) { toast("You don't have permission to update this deal.", true); return; }
   openModal(`<div class="mh"><h2>Close deal: ${esc(d.name)}</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px"><div class="fg"><div class="fi w"><label>Outcome</label><select id="doSt"><option>Closed Won</option><option>Closed Lost</option><option>Closed Lost to Competition</option></select></div>
     <div class="fi w"><label>Reason / comments (saved as a note)</label><textarea id="doWhy" placeholder="Why did this deal close this way?"></textarea></div></div></div>
@@ -1866,14 +2009,24 @@ const ACT = {
   fltOpen: el => { const st = lvState(el.dataset.m); const k = el.dataset.k || null; st.openFlt = st.openFlt === k ? null : k; scheduleRender(); },
   fltDate: el => { const st = lvState(el.dataset.m); const v = el.dataset.v; st.date = v ? { ...(st.date || {}), p: v } : null; if (v !== "custom") st.openFlt = null; st.page = 0; st.sel.clear(); scheduleRender(); },
   clearSel: el => { lvState(el.dataset.m).sel.clear(); scheduleRender(); },
-  massDelete: el => { const m = el.dataset.m; const st = lvState(m); if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; confirmBox(`Delete ${st.sel.size} ${MODULES[m].label.toLowerCase()}?`, "This permanently removes the selected records and their notes.", () => { [...st.sel].forEach(id => deleteRecord(m, id)); toast(`Deleted ${st.sel.size} records`); st.sel.clear(); }); },
-  massUpdate: el => massUpdate(el.dataset.m),
-  massOwner: el => massUpdate(el.dataset.m, true),
-  exportCsv: el => { if (!isManagerUp()) return; const m = el.dataset.m; const st = lvState(m); const rows = el.dataset.sel ? S.data[m].filter(r => st.sel.has(r.id)) : listRows(m); exportRows(m, rows, "xlsx"); },
+  massDelete: el => { const m = el.dataset.m; const st = lvState(m); if (!guard()) return; if (!canDelete(m)) { toast("You don't have permission to delete records.", true); return; } confirmBox(`Delete ${st.sel.size} ${MODULES[m].label.toLowerCase()}?`, "This permanently removes the selected records and their notes.", () => { [...st.sel].forEach(id => deleteRecord(m, id)); toast(`Deleted ${st.sel.size} records`); st.sel.clear(); }); },
+  massUpdate: el => { if (!canEdit(el.dataset.m, null)) { toast("You don't have permission to edit these records.", true); return; } massUpdate(el.dataset.m); },
+  massOwner: el => { if (!canEdit(el.dataset.m, null)) { toast("You don't have permission to edit these records.", true); return; } massUpdate(el.dataset.m, true); },
+  exportCsv: el => { const m = el.dataset.m; if (!canExportMod(m)) return; const st = lvState(m); const rows = el.dataset.sel ? S.data[m].filter(r => st.sel.has(r.id)) : listRows(m); exportRows(m, rows, "xlsx"); },
   importCsv: el => importCsv(el.dataset.m),
-  moduleMenu: el => { const m = el.dataset.m; showMenu(el, [...(DOC_MODS.includes(m) || noCreate(m) || !isManagerUp() ? [] : [{ label: `Bulk import ${MODULES[m].label} (Excel / CSV)`, icon: "upload", fn: () => bulkImport(m) }]), ...(isManagerUp() ? [{ label: "Export this view to Excel", icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") }, "-"] : []), { label: "Select all in view", icon: "check", fn: () => { const st = lvState(m); listRows(m).forEach(r => st.sel.add(r.id)); if (m === "deals") S.dealMode = "list"; scheduleRender(); } }]); },
-  createMenu: el => showMenu(el, [...MOD_KEYS.filter(m => !noCreate(m) && canOpen(m) && canTouch(m, null)).map(m => ({ label: MODULES[m].one, icon: MODULES[m].icon, fn: () => openForm(m) }))]),
-  recMenu: el => { const m = el.dataset.m, id = el.dataset.id; const r = byId(m, id); showMenu(el, [{ label: "Clone", icon: "copy", fn: () => { const c = clone(r); delete c.id; delete c.number; delete c.timeline; if (c.name) c.name += " (copy)"; else if (c.subject) c.subject += " (copy)"; openForm(m, null, c); } }, { label: "Edit", icon: "edit", fn: () => openForm(m, r) }, ...(isAdmin() ? ["-", { label: "Delete", icon: "trash", fn: () => { if (!guard()) return; confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” and its notes will be permanently removed.`, () => { deleteRecord(m, id); S.detail = null; toast(`${MODULES[m].one} deleted`); scheduleRender(); }); } }] : [])]); },
+  moduleMenu: el => { const m = el.dataset.m; showMenu(el, [...(DOC_MODS.includes(m) || noCreate(m) || !canImportMod(m) ? [] : [{ label: `Bulk import ${MODULES[m].label} (Excel / CSV)`, icon: "upload", fn: () => bulkImport(m) }]), ...(canExportMod(m) ? [{ label: "Export this view to Excel", icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") }, "-"] : []), { label: "Select all in view", icon: "check", fn: () => { const st = lvState(m); listRows(m).forEach(r => st.sel.add(r.id)); if (m === "deals") S.dealMode = "list"; scheduleRender(); } }]); },
+  createMenu: el => showMenu(el, [...MOD_KEYS.filter(m => !noCreate(m) && canOpen(m) && canCreate(m)).map(m => ({ label: MODULES[m].one, icon: MODULES[m].icon, fn: () => openForm(m) }))]),
+  recMenu: el => {
+    const m = el.dataset.m, id = el.dataset.id; const r = byId(m, id);
+    const items = [];
+    if (canCreate(m) && !noCreate(m)) items.push({ label: "Clone", icon: "copy", fn: () => { const c = clone(r); delete c.id; delete c.number; delete c.timeline; if (c.name) c.name += " (copy)"; else if (c.subject) c.subject += " (copy)"; openForm(m, null, c); } });
+    if (canEdit(m, r)) items.push({ label: "Edit", icon: "edit", fn: () => openForm(m, r) });
+    if (canDelete(m, r)) {
+      if (items.length) items.push("-");
+      items.push({ label: "Delete", icon: "trash", fn: () => { if (!guard()) return; confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” and its notes will be permanently removed.`, () => { deleteRecord(m, id); S.detail = null; toast(`${MODULES[m].one} deleted`); scheduleRender(); }); } });
+    }
+    showMenu(el, items.length ? items : [{ label: "No actions available", icon: "lock", fn: () => { } }]);
+  },
   dtab: el => { S.detail.tab = el.dataset.v; scheduleRender(); },
   jump: el => { if (S.detail.tab !== "overview") { S.detail.tab = "overview"; render(); } $("#" + el.dataset.v)?.scrollIntoView({ behavior: "smooth", block: "start" }); },
   relNew: el => {
@@ -1883,26 +2036,27 @@ const ACT = {
     openForm(child, null, pre);
   },
   addNote: el => { const t = $("#noteText").value.trim(); if (!t) { $("#noteText").focus(); return; } if (!guard()) return; $("#noteText").value = ""; Store.put("notes", { id: uid("not"), module: el.dataset.m, recordId: el.dataset.id, text: t, by: S.me, at: nowStr() }); toast("Note added"); },
-  delNote: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; confirmBox("Delete note?", "This note will be permanently removed.", () => Store.del("notes", el.dataset.id)); },
+  editNote: el => openEditNoteModal(el.dataset.id),
+  delNote: el => { const n = byId("notes", el.dataset.id); const pm = n?.module, rec = pm ? byId(pm, n.recordId) : null; if (!guard() || !(pm ? canDelete(pm, rec) : isAdmin())) { toast("You don't have permission to delete notes.", true); return; } confirmBox("Delete note?", "This note will be permanently removed.", () => Store.del("notes", el.dataset.id)); },
   convertLead: el => convertLead(el.dataset.id),
   quoteToInvoice: el => quoteToInvoice(el.dataset.id),
-  markPaid: el => { const r = byId("invoices", el.dataset.id); saveRecord("invoices", { ...clone(r), status: "Paid" }, false); toast("Invoice marked as paid"); },
-  completeTask: el => { const r = byId("tasks", el.dataset.id); saveRecord("tasks", { ...clone(r), status: "Completed" }, false); toast("Task completed"); },
-  setStage: el => { const r = byId("deals", el.dataset.id); if (r.stage === el.dataset.v) return; saveRecord("deals", { ...clone(r), stage: el.dataset.v }, false); toast(`Stage set to ${el.dataset.v}`); },
+  markPaid: el => { const r = byId("invoices", el.dataset.id); if (!guard() || !(canEdit("invoices", r) || canEditSub("invoices.payments"))) { toast("You don't have permission to update invoices.", true); return; } saveRecord("invoices", { ...clone(r), status: "Paid" }, false); toast("Invoice marked as paid"); },
+  completeTask: el => { const r = byId("tasks", el.dataset.id); if (!guard() || !canEdit("tasks", r)) { toast("You don't have permission to update tasks.", true); return; } saveRecord("tasks", { ...clone(r), status: "Completed" }, false); toast("Task completed"); },
+  setStage: el => { const r = byId("deals", el.dataset.id); if (r.stage === el.dataset.v) return; if (!guard() || !canEdit("deals", r)) { toast("You don't have permission to update deals.", true); return; } saveRecord("deals", { ...clone(r), stage: el.dataset.v }, false); toast(`Stage set to ${el.dataset.v}`); },
   dealOutcome: el => dealOutcome(el.dataset.id),
   pickReport: el => { S.report = el.dataset.v; scheduleRender(); },
   newReport: () => reportForm(),
   editReport: el => reportForm(byId("reports", el.dataset.v)),
-  delReport: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; confirmBox("Delete report?", "This saved report will be removed.", () => { Store.del("reports", el.dataset.v); S.report = "b_pipeline"; }); },
+  delReport: el => { if (!guard() || !canDeleteSub("reports.custom")) { toast("You don't have permission to delete reports.", true); return; } confirmBox("Delete report?", "This saved report will be removed.", () => { Store.del("reports", el.dataset.v); S.report = "b_pipeline"; }); },
   exportReport: el => { const rp = [...BUILTIN_REPORTS, ...S.data.reports].find(r => r.id === el.dataset.v); const res = runReport(rp); offerDownload(`${rp.name.replace(/[^\w]+/g, "-")}.csv`, [[groupLabel(rp), "Records", measureLabel(rp)].map(csvEsc).join(","), ...res.rows.map(([k, v, n]) => [monthLabel(k), n, v].map(csvEsc).join(","))].join("\r\n"), "text/csv"); },
   newWf: () => wfForm(),
   editWf: el => wfForm(byId("workflows", el.dataset.id)),
-  delWf: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; confirmBox("Delete workflow rule?", "The rule will stop running and be removed.", () => Store.del("workflows", el.dataset.id)); },
+  delWf: el => { if (!guard() || !canDeleteSub("automation.workflows")) { toast("You don't have permission to delete workflow rules.", true); return; } confirmBox("Delete workflow rule?", "The rule will stop running and be removed.", () => Store.del("workflows", el.dataset.id)); },
   saveCo: () => { if (!guard()) return; S.settings.company = $("#setCo").value.trim(); S.settings.currency = $("#setCur").value; Store.saveSettings(); toast("Settings saved"); },
   addUser: () => { if (!guard()) return; const n = $("#newUser").value.trim(); if (!n) return; if ((S.settings.users || []).includes(n)) { toast("That user already exists", true); return; } S.settings.users = [...(S.settings.users || []), n]; Store.saveSettings(); toast("User added"); },
   delUser: el => { if (!guard()) return; const u = el.dataset.v; confirmBox(`Remove ${u}?`, "Their records keep their owner name; they just won't appear in owner lists.", () => { S.settings.users = S.settings.users.filter(x => x !== u); if (S.me === u) { S.me = S.settings.users[0]; } Store.saveSettings(); }, "Remove"); },
   backup: () => { const out = { exportedAt: nowStr(), settings: S.settings }; COLLECTIONS.forEach(c => out[c] = S.data[c]); offerDownload(`crm-backup-${todayStr()}.json`, JSON.stringify(out, null, 1), "application/json"); },
-  exportAll: el => showMenu(el, MOD_KEYS.map(m => ({ label: MODULES[m].label, icon: MODULES[m].icon, fn: () => exportRows(m, vis(m), "xlsx") }))),
+  exportAll: el => showMenu(el, MOD_KEYS.filter(m => canOpen(m) && canExportMod(m)).map(m => ({ label: MODULES[m].label, icon: MODULES[m].icon, fn: () => exportRows(m, vis(m), "xlsx") }))),
   menu: () => $("#app").classList.toggle("open"),
 };
 const CHANGE = {
@@ -1912,12 +2066,18 @@ const CHANGE = {
   flt: el => { const st = lvState(el.dataset.m); const set = st.flt[el.dataset.k] || (st.flt[el.dataset.k] = new Set()); el.checked ? set.add(el.value) : set.delete(el.value); st.page = 0; scheduleRender(); },
   selRow: el => { const st = lvState(el.dataset.m); el.checked ? st.sel.add(el.dataset.id) : st.sel.delete(el.dataset.id); scheduleRender(); },
   selAll: el => { const m = el.dataset.m; const st = lvState(m); const rows = listRows(m).slice(st.page * 25, st.page * 25 + 25); rows.forEach(r => el.checked ? st.sel.add(r.id) : st.sel.delete(r.id)); scheduleRender(); },
-  doneTask: el => { const r = byId("tasks", el.dataset.id); if (r) { saveRecord("tasks", { ...clone(r), status: "Completed" }, false); toast("Task completed"); } },
-  wfToggle: el => { const w = byId("workflows", el.dataset.id); if (!guard()) { el.checked = !el.checked; return; } Store.put("workflows", { ...clone(w), active: el.checked, updatedAt: nowStr() }); toast(el.checked ? "Rule activated" : "Rule deactivated"); },
+  doneTask: el => { const r = byId("tasks", el.dataset.id); if (r) { if (!guard() || !canEdit("tasks", r)) { el.checked = false; toast("You don't have permission to update tasks.", true); return; } saveRecord("tasks", { ...clone(r), status: "Completed" }, false); toast("Task completed"); } },
+  wfToggle: el => { const w = byId("workflows", el.dataset.id); if (!guard() || !canEditAuto() || !canEditSub("automation.workflows")) { el.checked = !el.checked; toast("You don't have permission to change workflow rules.", true); return; } Store.put("workflows", { ...clone(w), active: el.checked, updatedAt: nowStr() }); toast(el.checked ? "Rule activated" : "Rule deactivated"); },
 };
 
 function wire() {
   document.addEventListener("click", e => {
+    const tel = e.target.closest?.('a[href^="tel:"]');
+    if (tel) {
+      const row = tel.closest("tr[data-row]");
+      if (row) { const [m, id] = row.dataset.row.split(":"); if (m && id) { markCallDial(m, id); scheduleRender(); } }
+      else if (S.detail) { markCallDial(S.detail.m, S.detail.id); scheduleRender(); }
+    }
     const ov = e.target.closest("[data-ovclose]"); if (ov && e.target === ov) { closeModal(); return; }
     const goEl = e.target.closest("[data-go]"); if (goEl) { e.preventDefault(); go(goEl.dataset.go); return; }
     const ie = e.target.closest("[data-ie]"); if (ie && !e.target.closest("a")) { startInlineEdit(ie); return; }
@@ -1956,11 +2116,12 @@ function wire() {
     const col = e.target.closest?.("[data-drop]"); if (!col) return; e.preventDefault();
     const [bm, bk] = (col.closest("[data-board]")?.dataset.board || "deals:stage").split(":");
     const id = e.dataTransfer.getData("text/plain"); const r = byId(bm, id); const st = col.dataset.drop;
-    if (r && r[bk] !== st) { if (!canTouch(bm, r)) { toast("You can only change your own records.", true); return; } if (bm === "leads" && bk === "leadStatus") { setField(bm, id, bk, st); return; } saveRecord(bm, { ...clone(r), [bk]: st }, false); toast(`Moved to ${st}`); }
+    if (r && r[bk] !== st) { if (!canEdit(bm, r)) { toast("You don't have permission to change this record.", true); return; } if (bm === "leads" && bk === "leadStatus") { setField(bm, id, bk, st); return; } saveRecord(bm, { ...clone(r), [bk]: st }, false); toast(`Moved to ${st}`); }
   });
   window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (h && (MODULES[h] || ["home", "activities", "reports", "automation", "settings", "templates", "forecasts"].includes(h)) && h !== S.route) go(h); });
 }
 function afterRender() {
+  $$('.permChk[data-indet="1"]').forEach(el => { el.indeterminate = true; });
   const el = S.route === "home" && !S.detail ? document.getElementById("leadActivity") : null;
   mountLeadActivity(el, el ? leadActivityProps() : null);
 }
@@ -1970,22 +2131,30 @@ function afterRender() {
 // timeline, a call attempt, a note or an email (notes). Creating/importing a lead and handing it
 // to someone (owner change) don't count. A lead counts once per date; on different dates, once each.
 const LA_SKIP = /^(Record created|Lead Owner changed)/;
-const LA_COLORS = { "Not Contacted": "#8aa4d6", Prospecting: "#c77700", Engaged: "#4f7be0", Qualified: "#1f9d61", "Negotiation/Proposal Sent": "#7b4dd6", "Closed Won": "#0f7b4a", "Closed Lost": "#d23f3f", Junk: "#8a8f99", Converted: "#0e8f8f" };
+const LA_COLORS = { "Not Contacted": "#8aa4d6", Prospecting: "#c77700", Engaged: "#4f7be0", Qualified: "#1f9d61", Negotiation: "#7b4dd6", "Negotiation/Proposal Sent": "#7b4dd6", "Closed Won": "#0f7b4a", "Closed Lost": "#d23f3f", Junk: "#8a8f99", Converted: "#0e8f8f" };
 const LA_SPARE = ["#a3134f", "#e08a00", "#2f6fb0", "#5aa36a", "#b05a9e", "#6d7a8c", "#c0563a", "#3a9aa0"];
 const LA_ALL_USERS = "__all";
-function leadActivityData(user, days) {
-  const today = todayStr(); const since = days ? addDays(todayStr(), -(days - 1)) : "";
+function leadActivityData(user, days, fromDate = "", toDate = "") {
+  const today = todayStr();
+  let since = "", until = today;
+  if (days === -1) {
+    let a = fromDate || "", b = toDate || today;
+    if (a && b && a > b) [a, b] = [b, a];
+    since = a; until = b || today;
+  } else if (days > 0) {
+    since = addDays(today, -(days - 1));
+  }
   const isAll = user === LA_ALL_USERS;
   const leads = vis("leads"); const byLead = new Map(leads.map(r => [r.id, r]));
   const todayLeadsCount = leads.filter(r => String(r.createdAt || r.leadCreatedAt || "").slice(0, 10) === today).length;
   const assignedCount = leads.filter(r => {
     if (isAll ? !r.owner : r.owner !== user) return false;
-    if (!days) return true;
+    if (days === 0) return true;
     const d = String(leadAssignDate(r) || "").slice(0, 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= since && d <= today;
+    return /^\d{4}-\d{2}-\d{2}$/.test(d) && (!since || d >= since) && (!until || d <= until);
   }).length;
   const perDay = new Map(); // date → Set(lead id)
-  const hit = (id, at) => { const d = String(at || "").slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < since || d > today) return; let set = perDay.get(d); if (!set) perDay.set(d, (set = new Set())); set.add(id); };
+  const hit = (id, at) => { const d = String(at || "").slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || (since && d < since) || (until && d > until)) return; let set = perDay.get(d); if (!set) perDay.set(d, (set = new Set())); set.add(id); };
   for (const r of leads) for (const t of r.timeline || []) if (t && (isAll ? !!t.by : t.by === user) && !LA_SKIP.test(String(t.msg || ""))) hit(r.id, t.at);
   for (const n of S.data.notes || []) if (n.module === "leads" && (isAll ? !!n.by : n.by === user) && byLead.has(n.recordId)) hit(n.recordId, n.at);
   const attended = new Set(); perDay.forEach(set => set.forEach(id => attended.add(id)));
@@ -1995,10 +2164,27 @@ function leadActivityData(user, days) {
   let spare = 0;
   const statuses = [...counts].sort((a, b) => order(a[0]) - order(b[0]) || b[1] - a[1]).map(([status, count]) => ({ status, count, color: LA_COLORS[status] || LA_SPARE[spare++ % LA_SPARE.length] }));
   const lab = d => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
-  // chart: every day in the period (zeros included); "All time" shows only days with activity
+  // chart: every day in the period (zeros included up to 120 days); "All time" shows only days with activity
   let chart;
-  if (days) { chart = []; for (let i = days - 1; i >= 0; i--) { const d = addDays(todayStr(), -i); chart.push({ label: lab(d).slice(0, 5), count: perDay.get(d)?.size || 0 }); } }
-  else { chart = [...perDay].sort((a, b) => a[0].localeCompare(b[0])).map(([date, set]) => ({ label: lab(date), count: set.size })); if (!chart.length) chart = [{ label: lab(today), count: 0 }]; }
+  if (days === -1 && /^\d{4}-\d{2}-\d{2}$/.test(since) && /^\d{4}-\d{2}-\d{2}$/.test(until)) {
+    const span = dayDiff(until, since) + 1;
+    if (span >= 1 && span <= 120) {
+      chart = [];
+      for (let i = 0; i < span; i++) {
+        const d = addDays(since, i);
+        chart.push({ label: span > 31 ? lab(d) : lab(d).slice(0, 5), count: perDay.get(d)?.size || 0 });
+      }
+    } else {
+      chart = [...perDay].sort((a, b) => a[0].localeCompare(b[0])).map(([date, set]) => ({ label: lab(date), count: set.size }));
+      if (!chart.length) chart = [{ label: lab(until), count: 0 }];
+    }
+  } else if (days > 0) {
+    chart = [];
+    for (let i = days - 1; i >= 0; i--) { const d = addDays(todayStr(), -i); chart.push({ label: lab(d).slice(0, 5), count: perDay.get(d)?.size || 0 }); }
+  } else {
+    chart = [...perDay].sort((a, b) => a[0].localeCompare(b[0])).map(([date, set]) => ({ label: lab(date), count: set.size }));
+    if (!chart.length) chart = [{ label: lab(today), count: 0 }];
+  }
   let totalTouches = 0; perDay.forEach(set => { totalTouches += set.size; });
   return { allLeadsCount: leads.length, todayLeadsCount, assignedCount, totalLeads: attended.size, totalTouches, activeDays: perDay.size, statuses, chart };
 }
@@ -2007,9 +2193,16 @@ function leadActivityProps() {
   if (!users.includes(S.laUser)) S.laUser = S.me;
   if (S.laDays == null) S.laDays = 30;
   return {
-    user: S.laUser, users, days: S.laDays, ...leadActivityData(S.laUser, S.laDays),
+    user: S.laUser, users, days: S.laDays, fromDate: S.laFrom || "", toDate: S.laTo || "",
+    ...leadActivityData(S.laUser, S.laDays, S.laFrom || "", S.laTo || ""),
     onUser: u => { S.laUser = u; scheduleRender(); },
-    onDays: d => { S.laDays = d; scheduleRender(); },
+    onDays: d => {
+      S.laDays = d;
+      if (d === -1 && (!S.laFrom || !S.laTo)) { S.laFrom = S.laFrom || addDays(todayStr(), -6); S.laTo = S.laTo || todayStr(); }
+      scheduleRender();
+    },
+    onFromDate: v => { S.laFrom = v; scheduleRender(); },
+    onToDate: v => { S.laTo = v; scheduleRender(); },
   };
 }
 
@@ -2042,529 +2235,529 @@ const QRLib = (function () {
   const __defs = {}, __cache = {};
   function __req(n) { n = n.replace('./', ''); if (__cache[n]) return __cache[n].exports; const module = { exports: {} }; __cache[n] = module; __defs[n](module, module.exports, __req); return module.exports; }
   __defs['QRMode'] = function (module, exports, require) {
-module.exports = {
-    MODE_NUMBER :       1 << 0,
-    MODE_ALPHA_NUM :    1 << 1,
-    MODE_8BIT_BYTE :    1 << 2,
-    MODE_KANJI :        1 << 3
-};
+    module.exports = {
+      MODE_NUMBER: 1 << 0,
+      MODE_ALPHA_NUM: 1 << 1,
+      MODE_8BIT_BYTE: 1 << 2,
+      MODE_KANJI: 1 << 3
+    };
 
   };
   __defs['QRErrorCorrectLevel'] = function (module, exports, require) {
-module.exports = {
-	L : 1,
-	M : 0,
-	Q : 3,
-	H : 2
-};
+    module.exports = {
+      L: 1,
+      M: 0,
+      Q: 3,
+      H: 2
+    };
 
 
   };
   __defs['QRMaskPattern'] = function (module, exports, require) {
-module.exports = {
-	PATTERN000 : 0,
-	PATTERN001 : 1,
-	PATTERN010 : 2,
-	PATTERN011 : 3,
-	PATTERN100 : 4,
-	PATTERN101 : 5,
-	PATTERN110 : 6,
-	PATTERN111 : 7
-};
+    module.exports = {
+      PATTERN000: 0,
+      PATTERN001: 1,
+      PATTERN010: 2,
+      PATTERN011: 3,
+      PATTERN100: 4,
+      PATTERN101: 5,
+      PATTERN110: 6,
+      PATTERN111: 7
+    };
 
   };
   __defs['QRMath'] = function (module, exports, require) {
-var QRMath = {
+    var QRMath = {
 
-	glog : function(n) {
-	
-		if (n < 1) {
-			throw new Error("glog(" + n + ")");
-		}
-		
-		return QRMath.LOG_TABLE[n];
-	},
-	
-	gexp : function(n) {
-	
-		while (n < 0) {
-			n += 255;
-		}
-	
-		while (n >= 256) {
-			n -= 255;
-		}
-	
-		return QRMath.EXP_TABLE[n];
-	},
-	
-	EXP_TABLE : new Array(256),
-	
-	LOG_TABLE : new Array(256)
+      glog: function (n) {
 
-};
-	
-for (var i = 0; i < 8; i++) {
-	QRMath.EXP_TABLE[i] = 1 << i;
-}
-for (var i = 8; i < 256; i++) {
-	QRMath.EXP_TABLE[i] = QRMath.EXP_TABLE[i - 4]
-		^ QRMath.EXP_TABLE[i - 5]
-		^ QRMath.EXP_TABLE[i - 6]
-		^ QRMath.EXP_TABLE[i - 8];
-}
-for (var i = 0; i < 255; i++) {
-	QRMath.LOG_TABLE[QRMath.EXP_TABLE[i] ] = i;
-}
+        if (n < 1) {
+          throw new Error("glog(" + n + ")");
+        }
 
-module.exports = QRMath;
+        return QRMath.LOG_TABLE[n];
+      },
+
+      gexp: function (n) {
+
+        while (n < 0) {
+          n += 255;
+        }
+
+        while (n >= 256) {
+          n -= 255;
+        }
+
+        return QRMath.EXP_TABLE[n];
+      },
+
+      EXP_TABLE: new Array(256),
+
+      LOG_TABLE: new Array(256)
+
+    };
+
+    for (var i = 0; i < 8; i++) {
+      QRMath.EXP_TABLE[i] = 1 << i;
+    }
+    for (var i = 8; i < 256; i++) {
+      QRMath.EXP_TABLE[i] = QRMath.EXP_TABLE[i - 4]
+        ^ QRMath.EXP_TABLE[i - 5]
+        ^ QRMath.EXP_TABLE[i - 6]
+        ^ QRMath.EXP_TABLE[i - 8];
+    }
+    for (var i = 0; i < 255; i++) {
+      QRMath.LOG_TABLE[QRMath.EXP_TABLE[i]] = i;
+    }
+
+    module.exports = QRMath;
 
   };
   __defs['QRPolynomial'] = function (module, exports, require) {
-var QRMath = require('./QRMath');
+    var QRMath = require('./QRMath');
 
-function QRPolynomial(num, shift) {
-	if (num.length === undefined) {
-		throw new Error(num.length + "/" + shift);
-	}
+    function QRPolynomial(num, shift) {
+      if (num.length === undefined) {
+        throw new Error(num.length + "/" + shift);
+      }
 
-	var offset = 0;
+      var offset = 0;
 
-	while (offset < num.length && num[offset] === 0) {
-		offset++;
-	}
+      while (offset < num.length && num[offset] === 0) {
+        offset++;
+      }
 
-	this.num = new Array(num.length - offset + shift);
-	for (var i = 0; i < num.length - offset; i++) {
-		this.num[i] = num[i + offset];
-	}
-}
+      this.num = new Array(num.length - offset + shift);
+      for (var i = 0; i < num.length - offset; i++) {
+        this.num[i] = num[i + offset];
+      }
+    }
 
-QRPolynomial.prototype = {
+    QRPolynomial.prototype = {
 
-	get : function(index) {
-		return this.num[index];
-	},
-	
-	getLength : function() {
-		return this.num.length;
-	},
-	
-	multiply : function(e) {
-	
-		var num = new Array(this.getLength() + e.getLength() - 1);
-	
-		for (var i = 0; i < this.getLength(); i++) {
-			for (var j = 0; j < e.getLength(); j++) {
-				num[i + j] ^= QRMath.gexp(QRMath.glog(this.get(i) ) + QRMath.glog(e.get(j) ) );
-			}
-		}
-	
-		return new QRPolynomial(num, 0);
-	},
-	
-	mod : function(e) {
-	
-		if (this.getLength() - e.getLength() < 0) {
-			return this;
-		}
-	
-		var ratio = QRMath.glog(this.get(0) ) - QRMath.glog(e.get(0) );
-	
-		var num = new Array(this.getLength() );
-		
-		for (var i = 0; i < this.getLength(); i++) {
-			num[i] = this.get(i);
-		}
-		
-		for (var x = 0; x < e.getLength(); x++) {
-			num[x] ^= QRMath.gexp(QRMath.glog(e.get(x) ) + ratio);
-		}
-	
-		// recursive call
-		return new QRPolynomial(num, 0).mod(e);
-	}
-};
+      get: function (index) {
+        return this.num[index];
+      },
 
-module.exports = QRPolynomial;
+      getLength: function () {
+        return this.num.length;
+      },
+
+      multiply: function (e) {
+
+        var num = new Array(this.getLength() + e.getLength() - 1);
+
+        for (var i = 0; i < this.getLength(); i++) {
+          for (var j = 0; j < e.getLength(); j++) {
+            num[i + j] ^= QRMath.gexp(QRMath.glog(this.get(i)) + QRMath.glog(e.get(j)));
+          }
+        }
+
+        return new QRPolynomial(num, 0);
+      },
+
+      mod: function (e) {
+
+        if (this.getLength() - e.getLength() < 0) {
+          return this;
+        }
+
+        var ratio = QRMath.glog(this.get(0)) - QRMath.glog(e.get(0));
+
+        var num = new Array(this.getLength());
+
+        for (var i = 0; i < this.getLength(); i++) {
+          num[i] = this.get(i);
+        }
+
+        for (var x = 0; x < e.getLength(); x++) {
+          num[x] ^= QRMath.gexp(QRMath.glog(e.get(x)) + ratio);
+        }
+
+        // recursive call
+        return new QRPolynomial(num, 0).mod(e);
+      }
+    };
+
+    module.exports = QRPolynomial;
 
   };
   __defs['QR8bitByte'] = function (module, exports, require) {
-var QRMode = require('./QRMode');
+    var QRMode = require('./QRMode');
 
-function QR8bitByte(data) {
-	this.mode = QRMode.MODE_8BIT_BYTE;
-	this.data = data;
-}
+    function QR8bitByte(data) {
+      this.mode = QRMode.MODE_8BIT_BYTE;
+      this.data = data;
+    }
 
-QR8bitByte.prototype = {
+    QR8bitByte.prototype = {
 
-	getLength : function() {
-		return this.data.length;
-	},
-	
-	write : function(buffer) {
-		for (var i = 0; i < this.data.length; i++) {
-			// not JIS ...
-			buffer.put(this.data.charCodeAt(i), 8);
-		}
-	}
-};
+      getLength: function () {
+        return this.data.length;
+      },
 
-module.exports = QR8bitByte;
+      write: function (buffer) {
+        for (var i = 0; i < this.data.length; i++) {
+          // not JIS ...
+          buffer.put(this.data.charCodeAt(i), 8);
+        }
+      }
+    };
+
+    module.exports = QR8bitByte;
 
   };
   __defs['QRBitBuffer'] = function (module, exports, require) {
-function QRBitBuffer() {
-	this.buffer = [];
-	this.length = 0;
-}
+    function QRBitBuffer() {
+      this.buffer = [];
+      this.length = 0;
+    }
 
-QRBitBuffer.prototype = {
+    QRBitBuffer.prototype = {
 
-	get : function(index) {
-		var bufIndex = Math.floor(index / 8);
-		return ( (this.buffer[bufIndex] >>> (7 - index % 8) ) & 1) == 1;
-	},
-	
-	put : function(num, length) {
-		for (var i = 0; i < length; i++) {
-			this.putBit( ( (num >>> (length - i - 1) ) & 1) == 1);
-		}
-	},
-	
-	getLengthInBits : function() {
-		return this.length;
-	},
-	
-	putBit : function(bit) {
-	
-		var bufIndex = Math.floor(this.length / 8);
-		if (this.buffer.length <= bufIndex) {
-			this.buffer.push(0);
-		}
-	
-		if (bit) {
-			this.buffer[bufIndex] |= (0x80 >>> (this.length % 8) );
-		}
-	
-		this.length++;
-	}
-};
+      get: function (index) {
+        var bufIndex = Math.floor(index / 8);
+        return ((this.buffer[bufIndex] >>> (7 - index % 8)) & 1) == 1;
+      },
 
-module.exports = QRBitBuffer;
+      put: function (num, length) {
+        for (var i = 0; i < length; i++) {
+          this.putBit(((num >>> (length - i - 1)) & 1) == 1);
+        }
+      },
+
+      getLengthInBits: function () {
+        return this.length;
+      },
+
+      putBit: function (bit) {
+
+        var bufIndex = Math.floor(this.length / 8);
+        if (this.buffer.length <= bufIndex) {
+          this.buffer.push(0);
+        }
+
+        if (bit) {
+          this.buffer[bufIndex] |= (0x80 >>> (this.length % 8));
+        }
+
+        this.length++;
+      }
+    };
+
+    module.exports = QRBitBuffer;
 
   };
   __defs['QRRSBlock'] = function (module, exports, require) {
-var QRErrorCorrectLevel = require('./QRErrorCorrectLevel');
+    var QRErrorCorrectLevel = require('./QRErrorCorrectLevel');
 
-function QRRSBlock(totalCount, dataCount) {
-	this.totalCount = totalCount;
-	this.dataCount  = dataCount;
-}
+    function QRRSBlock(totalCount, dataCount) {
+      this.totalCount = totalCount;
+      this.dataCount = dataCount;
+    }
 
-QRRSBlock.RS_BLOCK_TABLE = [
+    QRRSBlock.RS_BLOCK_TABLE = [
 
-	// L
-	// M
-	// Q
-	// H
+      // L
+      // M
+      // Q
+      // H
 
-	// 1
-	[1, 26, 19],
-	[1, 26, 16],
-	[1, 26, 13],
-	[1, 26, 9],
-	
-	// 2
-	[1, 44, 34],
-	[1, 44, 28],
-	[1, 44, 22],
-	[1, 44, 16],
+      // 1
+      [1, 26, 19],
+      [1, 26, 16],
+      [1, 26, 13],
+      [1, 26, 9],
 
-	// 3
-	[1, 70, 55],
-	[1, 70, 44],
-	[2, 35, 17],
-	[2, 35, 13],
+      // 2
+      [1, 44, 34],
+      [1, 44, 28],
+      [1, 44, 22],
+      [1, 44, 16],
 
-	// 4		
-	[1, 100, 80],
-	[2, 50, 32],
-	[2, 50, 24],
-	[4, 25, 9],
-	
-	// 5
-	[1, 134, 108],
-	[2, 67, 43],
-	[2, 33, 15, 2, 34, 16],
-	[2, 33, 11, 2, 34, 12],
-	
-	// 6
-	[2, 86, 68],
-	[4, 43, 27],
-	[4, 43, 19],
-	[4, 43, 15],
-	
-	// 7		
-	[2, 98, 78],
-	[4, 49, 31],
-	[2, 32, 14, 4, 33, 15],
-	[4, 39, 13, 1, 40, 14],
-	
-	// 8
-	[2, 121, 97],
-	[2, 60, 38, 2, 61, 39],
-	[4, 40, 18, 2, 41, 19],
-	[4, 40, 14, 2, 41, 15],
-	
-	// 9
-	[2, 146, 116],
-	[3, 58, 36, 2, 59, 37],
-	[4, 36, 16, 4, 37, 17],
-	[4, 36, 12, 4, 37, 13],
-	
-	// 10		
-	[2, 86, 68, 2, 87, 69],
-	[4, 69, 43, 1, 70, 44],
-	[6, 43, 19, 2, 44, 20],
-	[6, 43, 15, 2, 44, 16],
+      // 3
+      [1, 70, 55],
+      [1, 70, 44],
+      [2, 35, 17],
+      [2, 35, 13],
 
-	// 11
-	[4, 101, 81],
-	[1, 80, 50, 4, 81, 51],
-	[4, 50, 22, 4, 51, 23],
-	[3, 36, 12, 8, 37, 13],
+      // 4		
+      [1, 100, 80],
+      [2, 50, 32],
+      [2, 50, 24],
+      [4, 25, 9],
 
-	// 12
-	[2, 116, 92, 2, 117, 93],
-	[6, 58, 36, 2, 59, 37],
-	[4, 46, 20, 6, 47, 21],
-	[7, 42, 14, 4, 43, 15],
+      // 5
+      [1, 134, 108],
+      [2, 67, 43],
+      [2, 33, 15, 2, 34, 16],
+      [2, 33, 11, 2, 34, 12],
 
-	// 13
-	[4, 133, 107],
-	[8, 59, 37, 1, 60, 38],
-	[8, 44, 20, 4, 45, 21],
-	[12, 33, 11, 4, 34, 12],
+      // 6
+      [2, 86, 68],
+      [4, 43, 27],
+      [4, 43, 19],
+      [4, 43, 15],
 
-	// 14
-	[3, 145, 115, 1, 146, 116],
-	[4, 64, 40, 5, 65, 41],
-	[11, 36, 16, 5, 37, 17],
-	[11, 36, 12, 5, 37, 13],
+      // 7		
+      [2, 98, 78],
+      [4, 49, 31],
+      [2, 32, 14, 4, 33, 15],
+      [4, 39, 13, 1, 40, 14],
 
-	// 15
-	[5, 109, 87, 1, 110, 88],
-	[5, 65, 41, 5, 66, 42],
-	[5, 54, 24, 7, 55, 25],
-	[11, 36, 12],
+      // 8
+      [2, 121, 97],
+      [2, 60, 38, 2, 61, 39],
+      [4, 40, 18, 2, 41, 19],
+      [4, 40, 14, 2, 41, 15],
 
-	// 16
-	[5, 122, 98, 1, 123, 99],
-	[7, 73, 45, 3, 74, 46],
-	[15, 43, 19, 2, 44, 20],
-	[3, 45, 15, 13, 46, 16],
+      // 9
+      [2, 146, 116],
+      [3, 58, 36, 2, 59, 37],
+      [4, 36, 16, 4, 37, 17],
+      [4, 36, 12, 4, 37, 13],
 
-	// 17
-	[1, 135, 107, 5, 136, 108],
-	[10, 74, 46, 1, 75, 47],
-	[1, 50, 22, 15, 51, 23],
-	[2, 42, 14, 17, 43, 15],
+      // 10		
+      [2, 86, 68, 2, 87, 69],
+      [4, 69, 43, 1, 70, 44],
+      [6, 43, 19, 2, 44, 20],
+      [6, 43, 15, 2, 44, 16],
 
-	// 18
-	[5, 150, 120, 1, 151, 121],
-	[9, 69, 43, 4, 70, 44],
-	[17, 50, 22, 1, 51, 23],
-	[2, 42, 14, 19, 43, 15],
+      // 11
+      [4, 101, 81],
+      [1, 80, 50, 4, 81, 51],
+      [4, 50, 22, 4, 51, 23],
+      [3, 36, 12, 8, 37, 13],
 
-	// 19
-	[3, 141, 113, 4, 142, 114],
-	[3, 70, 44, 11, 71, 45],
-	[17, 47, 21, 4, 48, 22],
-	[9, 39, 13, 16, 40, 14],
+      // 12
+      [2, 116, 92, 2, 117, 93],
+      [6, 58, 36, 2, 59, 37],
+      [4, 46, 20, 6, 47, 21],
+      [7, 42, 14, 4, 43, 15],
 
-	// 20
-	[3, 135, 107, 5, 136, 108],
-	[3, 67, 41, 13, 68, 42],
-	[15, 54, 24, 5, 55, 25],
-	[15, 43, 15, 10, 44, 16],
+      // 13
+      [4, 133, 107],
+      [8, 59, 37, 1, 60, 38],
+      [8, 44, 20, 4, 45, 21],
+      [12, 33, 11, 4, 34, 12],
 
-	// 21
-	[4, 144, 116, 4, 145, 117],
-	[17, 68, 42],
-	[17, 50, 22, 6, 51, 23],
-	[19, 46, 16, 6, 47, 17],
+      // 14
+      [3, 145, 115, 1, 146, 116],
+      [4, 64, 40, 5, 65, 41],
+      [11, 36, 16, 5, 37, 17],
+      [11, 36, 12, 5, 37, 13],
 
-	// 22
-	[2, 139, 111, 7, 140, 112],
-	[17, 74, 46],
-	[7, 54, 24, 16, 55, 25],
-	[34, 37, 13],
+      // 15
+      [5, 109, 87, 1, 110, 88],
+      [5, 65, 41, 5, 66, 42],
+      [5, 54, 24, 7, 55, 25],
+      [11, 36, 12],
 
-	// 23
-	[4, 151, 121, 5, 152, 122],
-	[4, 75, 47, 14, 76, 48],
-	[11, 54, 24, 14, 55, 25],
-	[16, 45, 15, 14, 46, 16],
+      // 16
+      [5, 122, 98, 1, 123, 99],
+      [7, 73, 45, 3, 74, 46],
+      [15, 43, 19, 2, 44, 20],
+      [3, 45, 15, 13, 46, 16],
 
-	// 24
-	[6, 147, 117, 4, 148, 118],
-	[6, 73, 45, 14, 74, 46],
-	[11, 54, 24, 16, 55, 25],
-	[30, 46, 16, 2, 47, 17],
+      // 17
+      [1, 135, 107, 5, 136, 108],
+      [10, 74, 46, 1, 75, 47],
+      [1, 50, 22, 15, 51, 23],
+      [2, 42, 14, 17, 43, 15],
 
-	// 25
-	[8, 132, 106, 4, 133, 107],
-	[8, 75, 47, 13, 76, 48],
-	[7, 54, 24, 22, 55, 25],
-	[22, 45, 15, 13, 46, 16],
+      // 18
+      [5, 150, 120, 1, 151, 121],
+      [9, 69, 43, 4, 70, 44],
+      [17, 50, 22, 1, 51, 23],
+      [2, 42, 14, 19, 43, 15],
 
-	// 26
-	[10, 142, 114, 2, 143, 115],
-	[19, 74, 46, 4, 75, 47],
-	[28, 50, 22, 6, 51, 23],
-	[33, 46, 16, 4, 47, 17],
+      // 19
+      [3, 141, 113, 4, 142, 114],
+      [3, 70, 44, 11, 71, 45],
+      [17, 47, 21, 4, 48, 22],
+      [9, 39, 13, 16, 40, 14],
 
-	// 27
-	[8, 152, 122, 4, 153, 123],
-	[22, 73, 45, 3, 74, 46],
-	[8, 53, 23, 26, 54, 24],
-	[12, 45, 15, 28, 46, 16],
+      // 20
+      [3, 135, 107, 5, 136, 108],
+      [3, 67, 41, 13, 68, 42],
+      [15, 54, 24, 5, 55, 25],
+      [15, 43, 15, 10, 44, 16],
 
-	// 28
-	[3, 147, 117, 10, 148, 118],
-	[3, 73, 45, 23, 74, 46],
-	[4, 54, 24, 31, 55, 25],
-	[11, 45, 15, 31, 46, 16],
+      // 21
+      [4, 144, 116, 4, 145, 117],
+      [17, 68, 42],
+      [17, 50, 22, 6, 51, 23],
+      [19, 46, 16, 6, 47, 17],
 
-	// 29
-	[7, 146, 116, 7, 147, 117],
-	[21, 73, 45, 7, 74, 46],
-	[1, 53, 23, 37, 54, 24],
-	[19, 45, 15, 26, 46, 16],
+      // 22
+      [2, 139, 111, 7, 140, 112],
+      [17, 74, 46],
+      [7, 54, 24, 16, 55, 25],
+      [34, 37, 13],
 
-	// 30
-	[5, 145, 115, 10, 146, 116],
-	[19, 75, 47, 10, 76, 48],
-	[15, 54, 24, 25, 55, 25],
-	[23, 45, 15, 25, 46, 16],
+      // 23
+      [4, 151, 121, 5, 152, 122],
+      [4, 75, 47, 14, 76, 48],
+      [11, 54, 24, 14, 55, 25],
+      [16, 45, 15, 14, 46, 16],
 
-	// 31
-	[13, 145, 115, 3, 146, 116],
-	[2, 74, 46, 29, 75, 47],
-	[42, 54, 24, 1, 55, 25],
-	[23, 45, 15, 28, 46, 16],
+      // 24
+      [6, 147, 117, 4, 148, 118],
+      [6, 73, 45, 14, 74, 46],
+      [11, 54, 24, 16, 55, 25],
+      [30, 46, 16, 2, 47, 17],
 
-	// 32
-	[17, 145, 115],
-	[10, 74, 46, 23, 75, 47],
-	[10, 54, 24, 35, 55, 25],
-	[19, 45, 15, 35, 46, 16],
+      // 25
+      [8, 132, 106, 4, 133, 107],
+      [8, 75, 47, 13, 76, 48],
+      [7, 54, 24, 22, 55, 25],
+      [22, 45, 15, 13, 46, 16],
 
-	// 33
-	[17, 145, 115, 1, 146, 116],
-	[14, 74, 46, 21, 75, 47],
-	[29, 54, 24, 19, 55, 25],
-	[11, 45, 15, 46, 46, 16],
+      // 26
+      [10, 142, 114, 2, 143, 115],
+      [19, 74, 46, 4, 75, 47],
+      [28, 50, 22, 6, 51, 23],
+      [33, 46, 16, 4, 47, 17],
 
-	// 34
-	[13, 145, 115, 6, 146, 116],
-	[14, 74, 46, 23, 75, 47],
-	[44, 54, 24, 7, 55, 25],
-	[59, 46, 16, 1, 47, 17],
+      // 27
+      [8, 152, 122, 4, 153, 123],
+      [22, 73, 45, 3, 74, 46],
+      [8, 53, 23, 26, 54, 24],
+      [12, 45, 15, 28, 46, 16],
 
-	// 35
-	[12, 151, 121, 7, 152, 122],
-	[12, 75, 47, 26, 76, 48],
-	[39, 54, 24, 14, 55, 25],
-	[22, 45, 15, 41, 46, 16],
+      // 28
+      [3, 147, 117, 10, 148, 118],
+      [3, 73, 45, 23, 74, 46],
+      [4, 54, 24, 31, 55, 25],
+      [11, 45, 15, 31, 46, 16],
 
-	// 36
-	[6, 151, 121, 14, 152, 122],
-	[6, 75, 47, 34, 76, 48],
-	[46, 54, 24, 10, 55, 25],
-	[2, 45, 15, 64, 46, 16],
+      // 29
+      [7, 146, 116, 7, 147, 117],
+      [21, 73, 45, 7, 74, 46],
+      [1, 53, 23, 37, 54, 24],
+      [19, 45, 15, 26, 46, 16],
 
-	// 37
-	[17, 152, 122, 4, 153, 123],
-	[29, 74, 46, 14, 75, 47],
-	[49, 54, 24, 10, 55, 25],
-	[24, 45, 15, 46, 46, 16],
+      // 30
+      [5, 145, 115, 10, 146, 116],
+      [19, 75, 47, 10, 76, 48],
+      [15, 54, 24, 25, 55, 25],
+      [23, 45, 15, 25, 46, 16],
 
-	// 38
-	[4, 152, 122, 18, 153, 123],
-	[13, 74, 46, 32, 75, 47],
-	[48, 54, 24, 14, 55, 25],
-	[42, 45, 15, 32, 46, 16],
+      // 31
+      [13, 145, 115, 3, 146, 116],
+      [2, 74, 46, 29, 75, 47],
+      [42, 54, 24, 1, 55, 25],
+      [23, 45, 15, 28, 46, 16],
 
-	// 39
-	[20, 147, 117, 4, 148, 118],
-	[40, 75, 47, 7, 76, 48],
-	[43, 54, 24, 22, 55, 25],
-	[10, 45, 15, 67, 46, 16],
+      // 32
+      [17, 145, 115],
+      [10, 74, 46, 23, 75, 47],
+      [10, 54, 24, 35, 55, 25],
+      [19, 45, 15, 35, 46, 16],
 
-	// 40
-	[19, 148, 118, 6, 149, 119],
-	[18, 75, 47, 31, 76, 48],
-	[34, 54, 24, 34, 55, 25],
-	[20, 45, 15, 61, 46, 16]
-];
+      // 33
+      [17, 145, 115, 1, 146, 116],
+      [14, 74, 46, 21, 75, 47],
+      [29, 54, 24, 19, 55, 25],
+      [11, 45, 15, 46, 46, 16],
 
-QRRSBlock.getRSBlocks = function(typeNumber, errorCorrectLevel) {
-	
-	var rsBlock = QRRSBlock.getRsBlockTable(typeNumber, errorCorrectLevel);
-	
-	if (rsBlock === undefined) {
-		throw new Error("bad rs block @ typeNumber:" + typeNumber + "/errorCorrectLevel:" + errorCorrectLevel);
-	}
+      // 34
+      [13, 145, 115, 6, 146, 116],
+      [14, 74, 46, 23, 75, 47],
+      [44, 54, 24, 7, 55, 25],
+      [59, 46, 16, 1, 47, 17],
 
-	var length = rsBlock.length / 3;
-	
-	var list = [];
-	
-	for (var i = 0; i < length; i++) {
+      // 35
+      [12, 151, 121, 7, 152, 122],
+      [12, 75, 47, 26, 76, 48],
+      [39, 54, 24, 14, 55, 25],
+      [22, 45, 15, 41, 46, 16],
 
-		var count = rsBlock[i * 3 + 0];
-		var totalCount = rsBlock[i * 3 + 1];
-		var dataCount  = rsBlock[i * 3 + 2];
+      // 36
+      [6, 151, 121, 14, 152, 122],
+      [6, 75, 47, 34, 76, 48],
+      [46, 54, 24, 10, 55, 25],
+      [2, 45, 15, 64, 46, 16],
 
-		for (var j = 0; j < count; j++) {
-			list.push(new QRRSBlock(totalCount, dataCount) );	
-		}
-	}
-	
-	return list;
-};
+      // 37
+      [17, 152, 122, 4, 153, 123],
+      [29, 74, 46, 14, 75, 47],
+      [49, 54, 24, 10, 55, 25],
+      [24, 45, 15, 46, 46, 16],
 
-QRRSBlock.getRsBlockTable = function(typeNumber, errorCorrectLevel) {
+      // 38
+      [4, 152, 122, 18, 153, 123],
+      [13, 74, 46, 32, 75, 47],
+      [48, 54, 24, 14, 55, 25],
+      [42, 45, 15, 32, 46, 16],
 
-	switch(errorCorrectLevel) {
-	case QRErrorCorrectLevel.L :
-		return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 0];
-	case QRErrorCorrectLevel.M :
-		return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 1];
-	case QRErrorCorrectLevel.Q :
-		return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 2];
-	case QRErrorCorrectLevel.H :
-		return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 3];
-	default :
-		return undefined;
-	}
-};
+      // 39
+      [20, 147, 117, 4, 148, 118],
+      [40, 75, 47, 7, 76, 48],
+      [43, 54, 24, 22, 55, 25],
+      [10, 45, 15, 67, 46, 16],
 
-module.exports = QRRSBlock;
+      // 40
+      [19, 148, 118, 6, 149, 119],
+      [18, 75, 47, 31, 76, 48],
+      [34, 54, 24, 34, 55, 25],
+      [20, 45, 15, 61, 46, 16]
+    ];
+
+    QRRSBlock.getRSBlocks = function (typeNumber, errorCorrectLevel) {
+
+      var rsBlock = QRRSBlock.getRsBlockTable(typeNumber, errorCorrectLevel);
+
+      if (rsBlock === undefined) {
+        throw new Error("bad rs block @ typeNumber:" + typeNumber + "/errorCorrectLevel:" + errorCorrectLevel);
+      }
+
+      var length = rsBlock.length / 3;
+
+      var list = [];
+
+      for (var i = 0; i < length; i++) {
+
+        var count = rsBlock[i * 3 + 0];
+        var totalCount = rsBlock[i * 3 + 1];
+        var dataCount = rsBlock[i * 3 + 2];
+
+        for (var j = 0; j < count; j++) {
+          list.push(new QRRSBlock(totalCount, dataCount));
+        }
+      }
+
+      return list;
+    };
+
+    QRRSBlock.getRsBlockTable = function (typeNumber, errorCorrectLevel) {
+
+      switch (errorCorrectLevel) {
+        case QRErrorCorrectLevel.L:
+          return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 0];
+        case QRErrorCorrectLevel.M:
+          return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 1];
+        case QRErrorCorrectLevel.Q:
+          return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 2];
+        case QRErrorCorrectLevel.H:
+          return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 3];
+        default:
+          return undefined;
+      }
+    };
+
+    module.exports = QRRSBlock;
 
   };
   __defs['QRUtil'] = function (module, exports, require) {
-var QRMode = require('./QRMode');
-var QRPolynomial = require('./QRPolynomial');
-var QRMath = require('./QRMath');
-var QRMaskPattern = require('./QRMaskPattern');
+    var QRMode = require('./QRMode');
+    var QRPolynomial = require('./QRPolynomial');
+    var QRMath = require('./QRMath');
+    var QRMaskPattern = require('./QRMaskPattern');
 
-var QRUtil = {
+    var QRUtil = {
 
-    PATTERN_POSITION_TABLE : [
+      PATTERN_POSITION_TABLE: [
         [],
         [6, 18],
         [6, 22],
@@ -2575,7 +2768,7 @@ var QRUtil = {
         [6, 24, 42],
         [6, 26, 46],
         [6, 28, 50],
-        [6, 30, 54],        
+        [6, 30, 54],
         [6, 32, 58],
         [6, 34, 62],
         [6, 26, 46, 66],
@@ -2605,695 +2798,695 @@ var QRUtil = {
         [6, 32, 58, 84, 110, 136, 162],
         [6, 26, 54, 82, 110, 138, 166],
         [6, 30, 58, 86, 114, 142, 170]
-    ],
+      ],
 
-    G15 : (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | (1 << 0),
-    G18 : (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | (1 << 0),
-    G15_MASK : (1 << 14) | (1 << 12) | (1 << 10)    | (1 << 4) | (1 << 1),
+      G15: (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | (1 << 0),
+      G18: (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | (1 << 0),
+      G15_MASK: (1 << 14) | (1 << 12) | (1 << 10) | (1 << 4) | (1 << 1),
 
-    getBCHTypeInfo : function(data) {
+      getBCHTypeInfo: function (data) {
         var d = data << 10;
         while (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G15) >= 0) {
-            d ^= (QRUtil.G15 << (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G15) ) );    
+          d ^= (QRUtil.G15 << (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G15)));
         }
-        return ( (data << 10) | d) ^ QRUtil.G15_MASK;
-    },
+        return ((data << 10) | d) ^ QRUtil.G15_MASK;
+      },
 
-    getBCHTypeNumber : function(data) {
+      getBCHTypeNumber: function (data) {
         var d = data << 12;
         while (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G18) >= 0) {
-            d ^= (QRUtil.G18 << (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G18) ) );    
+          d ^= (QRUtil.G18 << (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G18)));
         }
         return (data << 12) | d;
-    },
+      },
 
-    getBCHDigit : function(data) {
+      getBCHDigit: function (data) {
 
         var digit = 0;
 
         while (data !== 0) {
-            digit++;
-            data >>>= 1;
+          digit++;
+          data >>>= 1;
         }
 
         return digit;
-    },
+      },
 
-    getPatternPosition : function(typeNumber) {
+      getPatternPosition: function (typeNumber) {
         return QRUtil.PATTERN_POSITION_TABLE[typeNumber - 1];
-    },
+      },
 
-    getMask : function(maskPattern, i, j) {
-        
+      getMask: function (maskPattern, i, j) {
+
         switch (maskPattern) {
-            
-        case QRMaskPattern.PATTERN000 : return (i + j) % 2 === 0;
-        case QRMaskPattern.PATTERN001 : return i % 2 === 0;
-        case QRMaskPattern.PATTERN010 : return j % 3 === 0;
-        case QRMaskPattern.PATTERN011 : return (i + j) % 3 === 0;
-        case QRMaskPattern.PATTERN100 : return (Math.floor(i / 2) + Math.floor(j / 3) ) % 2 === 0;
-        case QRMaskPattern.PATTERN101 : return (i * j) % 2 + (i * j) % 3 === 0;
-        case QRMaskPattern.PATTERN110 : return ( (i * j) % 2 + (i * j) % 3) % 2 === 0;
-        case QRMaskPattern.PATTERN111 : return ( (i * j) % 3 + (i + j) % 2) % 2 === 0;
 
-        default :
+          case QRMaskPattern.PATTERN000: return (i + j) % 2 === 0;
+          case QRMaskPattern.PATTERN001: return i % 2 === 0;
+          case QRMaskPattern.PATTERN010: return j % 3 === 0;
+          case QRMaskPattern.PATTERN011: return (i + j) % 3 === 0;
+          case QRMaskPattern.PATTERN100: return (Math.floor(i / 2) + Math.floor(j / 3)) % 2 === 0;
+          case QRMaskPattern.PATTERN101: return (i * j) % 2 + (i * j) % 3 === 0;
+          case QRMaskPattern.PATTERN110: return ((i * j) % 2 + (i * j) % 3) % 2 === 0;
+          case QRMaskPattern.PATTERN111: return ((i * j) % 3 + (i + j) % 2) % 2 === 0;
+
+          default:
             throw new Error("bad maskPattern:" + maskPattern);
         }
-    },
+      },
 
-    getErrorCorrectPolynomial : function(errorCorrectLength) {
+      getErrorCorrectPolynomial: function (errorCorrectLength) {
 
         var a = new QRPolynomial([1], 0);
 
         for (var i = 0; i < errorCorrectLength; i++) {
-            a = a.multiply(new QRPolynomial([1, QRMath.gexp(i)], 0) );
+          a = a.multiply(new QRPolynomial([1, QRMath.gexp(i)], 0));
         }
 
         return a;
-    },
+      },
 
-    getLengthInBits : function(mode, type) {
+      getLengthInBits: function (mode, type) {
 
         if (1 <= type && type < 10) {
 
-            // 1 - 9
+          // 1 - 9
 
-            switch(mode) {
-            case QRMode.MODE_NUMBER     : return 10;
-            case QRMode.MODE_ALPHA_NUM  : return 9;
-            case QRMode.MODE_8BIT_BYTE  : return 8;
-            case QRMode.MODE_KANJI      : return 8;
-            default :
-                throw new Error("mode:" + mode);
-            }
+          switch (mode) {
+            case QRMode.MODE_NUMBER: return 10;
+            case QRMode.MODE_ALPHA_NUM: return 9;
+            case QRMode.MODE_8BIT_BYTE: return 8;
+            case QRMode.MODE_KANJI: return 8;
+            default:
+              throw new Error("mode:" + mode);
+          }
 
         } else if (type < 27) {
 
-            // 10 - 26
+          // 10 - 26
 
-            switch(mode) {
-            case QRMode.MODE_NUMBER     : return 12;
-            case QRMode.MODE_ALPHA_NUM  : return 11;
-            case QRMode.MODE_8BIT_BYTE  : return 16;
-            case QRMode.MODE_KANJI      : return 10;
-            default :
-                throw new Error("mode:" + mode);
-            }
+          switch (mode) {
+            case QRMode.MODE_NUMBER: return 12;
+            case QRMode.MODE_ALPHA_NUM: return 11;
+            case QRMode.MODE_8BIT_BYTE: return 16;
+            case QRMode.MODE_KANJI: return 10;
+            default:
+              throw new Error("mode:" + mode);
+          }
 
         } else if (type < 41) {
 
-            // 27 - 40
+          // 27 - 40
 
-            switch(mode) {
-            case QRMode.MODE_NUMBER     : return 14;
-            case QRMode.MODE_ALPHA_NUM  : return 13;
-            case QRMode.MODE_8BIT_BYTE  : return 16;
-            case QRMode.MODE_KANJI      : return 12;
-            default :
-                throw new Error("mode:" + mode);
-            }
+          switch (mode) {
+            case QRMode.MODE_NUMBER: return 14;
+            case QRMode.MODE_ALPHA_NUM: return 13;
+            case QRMode.MODE_8BIT_BYTE: return 16;
+            case QRMode.MODE_KANJI: return 12;
+            default:
+              throw new Error("mode:" + mode);
+          }
 
         } else {
-            throw new Error("type:" + type);
+          throw new Error("type:" + type);
         }
-    },
+      },
 
-    getLostPoint : function(qrCode) {
-        
+      getLostPoint: function (qrCode) {
+
         var moduleCount = qrCode.getModuleCount();
         var lostPoint = 0;
-        var row = 0; 
+        var row = 0;
         var col = 0;
 
-        
+
         // LEVEL1
-        
+
         for (row = 0; row < moduleCount; row++) {
 
-            for (col = 0; col < moduleCount; col++) {
+          for (col = 0; col < moduleCount; col++) {
 
-                var sameCount = 0;
-                var dark = qrCode.isDark(row, col);
+            var sameCount = 0;
+            var dark = qrCode.isDark(row, col);
 
-                for (var r = -1; r <= 1; r++) {
+            for (var r = -1; r <= 1; r++) {
 
-                    if (row + r < 0 || moduleCount <= row + r) {
-                        continue;
-                    }
+              if (row + r < 0 || moduleCount <= row + r) {
+                continue;
+              }
 
-                    for (var c = -1; c <= 1; c++) {
+              for (var c = -1; c <= 1; c++) {
 
-                        if (col + c < 0 || moduleCount <= col + c) {
-                            continue;
-                        }
-
-                        if (r === 0 && c === 0) {
-                            continue;
-                        }
-
-                        if (dark === qrCode.isDark(row + r, col + c) ) {
-                            sameCount++;
-                        }
-                    }
+                if (col + c < 0 || moduleCount <= col + c) {
+                  continue;
                 }
 
-                if (sameCount > 5) {
-                    lostPoint += (3 + sameCount - 5);
+                if (r === 0 && c === 0) {
+                  continue;
                 }
+
+                if (dark === qrCode.isDark(row + r, col + c)) {
+                  sameCount++;
+                }
+              }
             }
+
+            if (sameCount > 5) {
+              lostPoint += (3 + sameCount - 5);
+            }
+          }
         }
 
         // LEVEL2
 
         for (row = 0; row < moduleCount - 1; row++) {
-            for (col = 0; col < moduleCount - 1; col++) {
-                var count = 0;
-                if (qrCode.isDark(row,     col    ) ) count++;
-                if (qrCode.isDark(row + 1, col    ) ) count++;
-                if (qrCode.isDark(row,     col + 1) ) count++;
-                if (qrCode.isDark(row + 1, col + 1) ) count++;
-                if (count === 0 || count === 4) {
-                    lostPoint += 3;
-                }
+          for (col = 0; col < moduleCount - 1; col++) {
+            var count = 0;
+            if (qrCode.isDark(row, col)) count++;
+            if (qrCode.isDark(row + 1, col)) count++;
+            if (qrCode.isDark(row, col + 1)) count++;
+            if (qrCode.isDark(row + 1, col + 1)) count++;
+            if (count === 0 || count === 4) {
+              lostPoint += 3;
             }
+          }
         }
 
         // LEVEL3
 
         for (row = 0; row < moduleCount; row++) {
-            for (col = 0; col < moduleCount - 6; col++) {
-                if (qrCode.isDark(row, col) && 
-                        !qrCode.isDark(row, col + 1) && 
-                         qrCode.isDark(row, col + 2) && 
-                         qrCode.isDark(row, col + 3) && 
-                         qrCode.isDark(row, col + 4) && 
-                        !qrCode.isDark(row, col + 5) && 
-                         qrCode.isDark(row, col + 6) ) {
-                    lostPoint += 40;
-                }
+          for (col = 0; col < moduleCount - 6; col++) {
+            if (qrCode.isDark(row, col) &&
+              !qrCode.isDark(row, col + 1) &&
+              qrCode.isDark(row, col + 2) &&
+              qrCode.isDark(row, col + 3) &&
+              qrCode.isDark(row, col + 4) &&
+              !qrCode.isDark(row, col + 5) &&
+              qrCode.isDark(row, col + 6)) {
+              lostPoint += 40;
             }
+          }
         }
 
         for (col = 0; col < moduleCount; col++) {
-            for (row = 0; row < moduleCount - 6; row++) {
-                if (qrCode.isDark(row, col) &&
-                        !qrCode.isDark(row + 1, col) &&
-                         qrCode.isDark(row + 2, col) &&
-                         qrCode.isDark(row + 3, col) &&
-                         qrCode.isDark(row + 4, col) &&
-                        !qrCode.isDark(row + 5, col) &&
-                         qrCode.isDark(row + 6, col) ) {
-                    lostPoint += 40;
-                }
+          for (row = 0; row < moduleCount - 6; row++) {
+            if (qrCode.isDark(row, col) &&
+              !qrCode.isDark(row + 1, col) &&
+              qrCode.isDark(row + 2, col) &&
+              qrCode.isDark(row + 3, col) &&
+              qrCode.isDark(row + 4, col) &&
+              !qrCode.isDark(row + 5, col) &&
+              qrCode.isDark(row + 6, col)) {
+              lostPoint += 40;
             }
+          }
         }
 
         // LEVEL4
-        
+
         var darkCount = 0;
 
         for (col = 0; col < moduleCount; col++) {
-            for (row = 0; row < moduleCount; row++) {
-                if (qrCode.isDark(row, col) ) {
-                    darkCount++;
-                }
+          for (row = 0; row < moduleCount; row++) {
+            if (qrCode.isDark(row, col)) {
+              darkCount++;
             }
+          }
         }
-        
+
         var ratio = Math.abs(100 * darkCount / moduleCount / moduleCount - 50) / 5;
         lostPoint += ratio * 10;
 
-        return lostPoint;       
-    }
+        return lostPoint;
+      }
 
-};
+    };
 
-module.exports = QRUtil;
+    module.exports = QRUtil;
 
   };
   __defs['index'] = function (module, exports, require) {
-//---------------------------------------------------------------------
-// QRCode for JavaScript
-//
-// Copyright (c) 2009 Kazuhiko Arase
-//
-// URL: http://www.d-project.com/
-//
-// Licensed under the MIT license:
-//   http://www.opensource.org/licenses/mit-license.php
-//
-// The word "QR Code" is registered trademark of 
-// DENSO WAVE INCORPORATED
-//   http://www.denso-wave.com/qrcode/faqpatent-e.html
-//
-//---------------------------------------------------------------------
-// Modified to work in node for this project (and some refactoring)
-//---------------------------------------------------------------------
+    //---------------------------------------------------------------------
+    // QRCode for JavaScript
+    //
+    // Copyright (c) 2009 Kazuhiko Arase
+    //
+    // URL: http://www.d-project.com/
+    //
+    // Licensed under the MIT license:
+    //   http://www.opensource.org/licenses/mit-license.php
+    //
+    // The word "QR Code" is registered trademark of 
+    // DENSO WAVE INCORPORATED
+    //   http://www.denso-wave.com/qrcode/faqpatent-e.html
+    //
+    //---------------------------------------------------------------------
+    // Modified to work in node for this project (and some refactoring)
+    //---------------------------------------------------------------------
 
-var QR8bitByte = require('./QR8bitByte');
-var QRUtil = require('./QRUtil');
-var QRPolynomial = require('./QRPolynomial');
-var QRRSBlock = require('./QRRSBlock');
-var QRBitBuffer = require('./QRBitBuffer');
+    var QR8bitByte = require('./QR8bitByte');
+    var QRUtil = require('./QRUtil');
+    var QRPolynomial = require('./QRPolynomial');
+    var QRRSBlock = require('./QRRSBlock');
+    var QRBitBuffer = require('./QRBitBuffer');
 
-function QRCode(typeNumber, errorCorrectLevel) {
-	this.typeNumber = typeNumber;
-	this.errorCorrectLevel = errorCorrectLevel;
-	this.modules = null;
-	this.moduleCount = 0;
-	this.dataCache = null;
-	this.dataList = [];
-}
+    function QRCode(typeNumber, errorCorrectLevel) {
+      this.typeNumber = typeNumber;
+      this.errorCorrectLevel = errorCorrectLevel;
+      this.modules = null;
+      this.moduleCount = 0;
+      this.dataCache = null;
+      this.dataList = [];
+    }
 
-QRCode.prototype = {
-	
-	addData : function(data) {
-		var newData = new QR8bitByte(data);
-		this.dataList.push(newData);
-		this.dataCache = null;
-	},
-	
-	isDark : function(row, col) {
-		if (row < 0 || this.moduleCount <= row || col < 0 || this.moduleCount <= col) {
-			throw new Error(row + "," + col);
-		}
-		return this.modules[row][col];
-	},
+    QRCode.prototype = {
 
-	getModuleCount : function() {
-		return this.moduleCount;
-	},
-	
-	make : function() {
-		// Calculate automatically typeNumber if provided is < 1
-		if (this.typeNumber < 1 ){
-			var typeNumber = 1;
-			for (typeNumber = 1; typeNumber < 40; typeNumber++) {
-				var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, this.errorCorrectLevel);
+      addData: function (data) {
+        var newData = new QR8bitByte(data);
+        this.dataList.push(newData);
+        this.dataCache = null;
+      },
 
-				var buffer = new QRBitBuffer();
-				var totalDataCount = 0;
-				for (var i = 0; i < rsBlocks.length; i++) {
-					totalDataCount += rsBlocks[i].dataCount;
-				}
+      isDark: function (row, col) {
+        if (row < 0 || this.moduleCount <= row || col < 0 || this.moduleCount <= col) {
+          throw new Error(row + "," + col);
+        }
+        return this.modules[row][col];
+      },
 
-				for (var x = 0; x < this.dataList.length; x++) {
-					var data = this.dataList[x];
-					buffer.put(data.mode, 4);
-					buffer.put(data.getLength(), QRUtil.getLengthInBits(data.mode, typeNumber) );
-					data.write(buffer);
-				}
-				if (buffer.getLengthInBits() <= totalDataCount * 8)
-					break;
-			}
-			this.typeNumber = typeNumber;
-		}
-		this.makeImpl(false, this.getBestMaskPattern() );
-	},
-	
-	makeImpl : function(test, maskPattern) {
-		
-		this.moduleCount = this.typeNumber * 4 + 17;
-		this.modules = new Array(this.moduleCount);
-		
-		for (var row = 0; row < this.moduleCount; row++) {
-			
-			this.modules[row] = new Array(this.moduleCount);
-			
-			for (var col = 0; col < this.moduleCount; col++) {
-				this.modules[row][col] = null;//(col + row) % 3;
-			}
-		}
-	
-		this.setupPositionProbePattern(0, 0);
-		this.setupPositionProbePattern(this.moduleCount - 7, 0);
-		this.setupPositionProbePattern(0, this.moduleCount - 7);
-		this.setupPositionAdjustPattern();
-		this.setupTimingPattern();
-		this.setupTypeInfo(test, maskPattern);
-		
-		if (this.typeNumber >= 7) {
-			this.setupTypeNumber(test);
-		}
-	
-		if (this.dataCache === null) {
-			this.dataCache = QRCode.createData(this.typeNumber, this.errorCorrectLevel, this.dataList);
-		}
-	
-		this.mapData(this.dataCache, maskPattern);
-	},
+      getModuleCount: function () {
+        return this.moduleCount;
+      },
 
-	setupPositionProbePattern : function(row, col)  {
-		
-		for (var r = -1; r <= 7; r++) {
-			
-			if (row + r <= -1 || this.moduleCount <= row + r) continue;
-			
-			for (var c = -1; c <= 7; c++) {
-				
-				if (col + c <= -1 || this.moduleCount <= col + c) continue;
-				
-				if ( (0 <= r && r <= 6 && (c === 0 || c === 6) ) || 
-                     (0 <= c && c <= 6 && (r === 0 || r === 6) ) || 
-                     (2 <= r && r <= 4 && 2 <= c && c <= 4) ) {
-					this.modules[row + r][col + c] = true;
-				} else {
-					this.modules[row + r][col + c] = false;
-				}
-			}		
-		}		
-	},
-	
-	getBestMaskPattern : function() {
-	
-		var minLostPoint = 0;
-		var pattern = 0;
-	
-		for (var i = 0; i < 8; i++) {
-			
-			this.makeImpl(true, i);
-	
-			var lostPoint = QRUtil.getLostPoint(this);
-	
-			if (i === 0 || minLostPoint >  lostPoint) {
-				minLostPoint = lostPoint;
-				pattern = i;
-			}
-		}
-	
-		return pattern;
-	},
-	
-	createMovieClip : function(target_mc, instance_name, depth) {
-	
-		var qr_mc = target_mc.createEmptyMovieClip(instance_name, depth);
-		var cs = 1;
-	
-		this.make();
+      make: function () {
+        // Calculate automatically typeNumber if provided is < 1
+        if (this.typeNumber < 1) {
+          var typeNumber = 1;
+          for (typeNumber = 1; typeNumber < 40; typeNumber++) {
+            var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, this.errorCorrectLevel);
 
-		for (var row = 0; row < this.modules.length; row++) {
-			
-			var y = row * cs;
-			
-			for (var col = 0; col < this.modules[row].length; col++) {
-	
-				var x = col * cs;
-				var dark = this.modules[row][col];
-			
-				if (dark) {
-					qr_mc.beginFill(0, 100);
-					qr_mc.moveTo(x, y);
-					qr_mc.lineTo(x + cs, y);
-					qr_mc.lineTo(x + cs, y + cs);
-					qr_mc.lineTo(x, y + cs);
-					qr_mc.endFill();
-				}
-			}
-		}
-		
-		return qr_mc;
-	},
+            var buffer = new QRBitBuffer();
+            var totalDataCount = 0;
+            for (var i = 0; i < rsBlocks.length; i++) {
+              totalDataCount += rsBlocks[i].dataCount;
+            }
 
-	setupTimingPattern : function() {
-		
-		for (var r = 8; r < this.moduleCount - 8; r++) {
-			if (this.modules[r][6] !== null) {
-				continue;
-			}
-			this.modules[r][6] = (r % 2 === 0);
-		}
-	
-		for (var c = 8; c < this.moduleCount - 8; c++) {
-			if (this.modules[6][c] !== null) {
-				continue;
-			}
-			this.modules[6][c] = (c % 2 === 0);
-		}
-	},
-	
-	setupPositionAdjustPattern : function() {
-	
-		var pos = QRUtil.getPatternPosition(this.typeNumber);
-		
-		for (var i = 0; i < pos.length; i++) {
-		
-			for (var j = 0; j < pos.length; j++) {
-			
-				var row = pos[i];
-				var col = pos[j];
-				
-				if (this.modules[row][col] !== null) {
-					continue;
-				}
-				
-				for (var r = -2; r <= 2; r++) {
-				
-					for (var c = -2; c <= 2; c++) {
-					
-						if (Math.abs(r) === 2 || 
-                            Math.abs(c) === 2 ||
-                            (r === 0 && c === 0) ) {
-							this.modules[row + r][col + c] = true;
-						} else {
-							this.modules[row + r][col + c] = false;
-						}
-					}
-				}
-			}
-		}
-	},
-	
-	setupTypeNumber : function(test) {
-	
-		var bits = QRUtil.getBCHTypeNumber(this.typeNumber);
+            for (var x = 0; x < this.dataList.length; x++) {
+              var data = this.dataList[x];
+              buffer.put(data.mode, 4);
+              buffer.put(data.getLength(), QRUtil.getLengthInBits(data.mode, typeNumber));
+              data.write(buffer);
+            }
+            if (buffer.getLengthInBits() <= totalDataCount * 8)
+              break;
+          }
+          this.typeNumber = typeNumber;
+        }
+        this.makeImpl(false, this.getBestMaskPattern());
+      },
+
+      makeImpl: function (test, maskPattern) {
+
+        this.moduleCount = this.typeNumber * 4 + 17;
+        this.modules = new Array(this.moduleCount);
+
+        for (var row = 0; row < this.moduleCount; row++) {
+
+          this.modules[row] = new Array(this.moduleCount);
+
+          for (var col = 0; col < this.moduleCount; col++) {
+            this.modules[row][col] = null;//(col + row) % 3;
+          }
+        }
+
+        this.setupPositionProbePattern(0, 0);
+        this.setupPositionProbePattern(this.moduleCount - 7, 0);
+        this.setupPositionProbePattern(0, this.moduleCount - 7);
+        this.setupPositionAdjustPattern();
+        this.setupTimingPattern();
+        this.setupTypeInfo(test, maskPattern);
+
+        if (this.typeNumber >= 7) {
+          this.setupTypeNumber(test);
+        }
+
+        if (this.dataCache === null) {
+          this.dataCache = QRCode.createData(this.typeNumber, this.errorCorrectLevel, this.dataList);
+        }
+
+        this.mapData(this.dataCache, maskPattern);
+      },
+
+      setupPositionProbePattern: function (row, col) {
+
+        for (var r = -1; r <= 7; r++) {
+
+          if (row + r <= -1 || this.moduleCount <= row + r) continue;
+
+          for (var c = -1; c <= 7; c++) {
+
+            if (col + c <= -1 || this.moduleCount <= col + c) continue;
+
+            if ((0 <= r && r <= 6 && (c === 0 || c === 6)) ||
+              (0 <= c && c <= 6 && (r === 0 || r === 6)) ||
+              (2 <= r && r <= 4 && 2 <= c && c <= 4)) {
+              this.modules[row + r][col + c] = true;
+            } else {
+              this.modules[row + r][col + c] = false;
+            }
+          }
+        }
+      },
+
+      getBestMaskPattern: function () {
+
+        var minLostPoint = 0;
+        var pattern = 0;
+
+        for (var i = 0; i < 8; i++) {
+
+          this.makeImpl(true, i);
+
+          var lostPoint = QRUtil.getLostPoint(this);
+
+          if (i === 0 || minLostPoint > lostPoint) {
+            minLostPoint = lostPoint;
+            pattern = i;
+          }
+        }
+
+        return pattern;
+      },
+
+      createMovieClip: function (target_mc, instance_name, depth) {
+
+        var qr_mc = target_mc.createEmptyMovieClip(instance_name, depth);
+        var cs = 1;
+
+        this.make();
+
+        for (var row = 0; row < this.modules.length; row++) {
+
+          var y = row * cs;
+
+          for (var col = 0; col < this.modules[row].length; col++) {
+
+            var x = col * cs;
+            var dark = this.modules[row][col];
+
+            if (dark) {
+              qr_mc.beginFill(0, 100);
+              qr_mc.moveTo(x, y);
+              qr_mc.lineTo(x + cs, y);
+              qr_mc.lineTo(x + cs, y + cs);
+              qr_mc.lineTo(x, y + cs);
+              qr_mc.endFill();
+            }
+          }
+        }
+
+        return qr_mc;
+      },
+
+      setupTimingPattern: function () {
+
+        for (var r = 8; r < this.moduleCount - 8; r++) {
+          if (this.modules[r][6] !== null) {
+            continue;
+          }
+          this.modules[r][6] = (r % 2 === 0);
+        }
+
+        for (var c = 8; c < this.moduleCount - 8; c++) {
+          if (this.modules[6][c] !== null) {
+            continue;
+          }
+          this.modules[6][c] = (c % 2 === 0);
+        }
+      },
+
+      setupPositionAdjustPattern: function () {
+
+        var pos = QRUtil.getPatternPosition(this.typeNumber);
+
+        for (var i = 0; i < pos.length; i++) {
+
+          for (var j = 0; j < pos.length; j++) {
+
+            var row = pos[i];
+            var col = pos[j];
+
+            if (this.modules[row][col] !== null) {
+              continue;
+            }
+
+            for (var r = -2; r <= 2; r++) {
+
+              for (var c = -2; c <= 2; c++) {
+
+                if (Math.abs(r) === 2 ||
+                  Math.abs(c) === 2 ||
+                  (r === 0 && c === 0)) {
+                  this.modules[row + r][col + c] = true;
+                } else {
+                  this.modules[row + r][col + c] = false;
+                }
+              }
+            }
+          }
+        }
+      },
+
+      setupTypeNumber: function (test) {
+
+        var bits = QRUtil.getBCHTypeNumber(this.typeNumber);
         var mod;
-	
-		for (var i = 0; i < 18; i++) {
-			mod = (!test && ( (bits >> i) & 1) === 1);
-			this.modules[Math.floor(i / 3)][i % 3 + this.moduleCount - 8 - 3] = mod;
-		}
-	
-		for (var x = 0; x < 18; x++) {
-			mod = (!test && ( (bits >> x) & 1) === 1);
-			this.modules[x % 3 + this.moduleCount - 8 - 3][Math.floor(x / 3)] = mod;
-		}
-	},
-	
-	setupTypeInfo : function(test, maskPattern) {
-	
-		var data = (this.errorCorrectLevel << 3) | maskPattern;
-		var bits = QRUtil.getBCHTypeInfo(data);
+
+        for (var i = 0; i < 18; i++) {
+          mod = (!test && ((bits >> i) & 1) === 1);
+          this.modules[Math.floor(i / 3)][i % 3 + this.moduleCount - 8 - 3] = mod;
+        }
+
+        for (var x = 0; x < 18; x++) {
+          mod = (!test && ((bits >> x) & 1) === 1);
+          this.modules[x % 3 + this.moduleCount - 8 - 3][Math.floor(x / 3)] = mod;
+        }
+      },
+
+      setupTypeInfo: function (test, maskPattern) {
+
+        var data = (this.errorCorrectLevel << 3) | maskPattern;
+        var bits = QRUtil.getBCHTypeInfo(data);
         var mod;
-	
-		// vertical		
-		for (var v = 0; v < 15; v++) {
-	
-			mod = (!test && ( (bits >> v) & 1) === 1);
-	
-			if (v < 6) {
-				this.modules[v][8] = mod;
-			} else if (v < 8) {
-				this.modules[v + 1][8] = mod;
-			} else {
-				this.modules[this.moduleCount - 15 + v][8] = mod;
-			}
-		}
-	
-		// horizontal
-		for (var h = 0; h < 15; h++) {
-	
-			mod = (!test && ( (bits >> h) & 1) === 1);
-			
-			if (h < 8) {
-				this.modules[8][this.moduleCount - h - 1] = mod;
-			} else if (h < 9) {
-				this.modules[8][15 - h - 1 + 1] = mod;
-			} else {
-				this.modules[8][15 - h - 1] = mod;
-			}
-		}
-	
-		// fixed module
-		this.modules[this.moduleCount - 8][8] = (!test);
-	
-	},
-	
-	mapData : function(data, maskPattern) {
-		
-		var inc = -1;
-		var row = this.moduleCount - 1;
-		var bitIndex = 7;
-		var byteIndex = 0;
-		
-		for (var col = this.moduleCount - 1; col > 0; col -= 2) {
-	
-			if (col === 6) col--;
-	
-			while (true) {
-	
-				for (var c = 0; c < 2; c++) {
-					
-					if (this.modules[row][col - c] === null) {
-						
-						var dark = false;
-	
-						if (byteIndex < data.length) {
-							dark = ( ( (data[byteIndex] >>> bitIndex) & 1) === 1);
-						}
-	
-						var mask = QRUtil.getMask(maskPattern, row, col - c);
-	
-						if (mask) {
-							dark = !dark;
-						}
-						
-						this.modules[row][col - c] = dark;
-						bitIndex--;
-	
-						if (bitIndex === -1) {
-							byteIndex++;
-							bitIndex = 7;
-						}
-					}
-				}
-								
-				row += inc;
-	
-				if (row < 0 || this.moduleCount <= row) {
-					row -= inc;
-					inc = -inc;
-					break;
-				}
-			}
-		}
-		
-	}
 
-};
+        // vertical		
+        for (var v = 0; v < 15; v++) {
 
-QRCode.PAD0 = 0xEC;
-QRCode.PAD1 = 0x11;
+          mod = (!test && ((bits >> v) & 1) === 1);
 
-QRCode.createData = function(typeNumber, errorCorrectLevel, dataList) {
-	
-	var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, errorCorrectLevel);
-	
-	var buffer = new QRBitBuffer();
-	
-	for (var i = 0; i < dataList.length; i++) {
-		var data = dataList[i];
-		buffer.put(data.mode, 4);
-		buffer.put(data.getLength(), QRUtil.getLengthInBits(data.mode, typeNumber) );
-		data.write(buffer);
-	}
+          if (v < 6) {
+            this.modules[v][8] = mod;
+          } else if (v < 8) {
+            this.modules[v + 1][8] = mod;
+          } else {
+            this.modules[this.moduleCount - 15 + v][8] = mod;
+          }
+        }
 
-	// calc num max data.
-	var totalDataCount = 0;
-	for (var x = 0; x < rsBlocks.length; x++) {
-		totalDataCount += rsBlocks[x].dataCount;
-	}
+        // horizontal
+        for (var h = 0; h < 15; h++) {
 
-	if (buffer.getLengthInBits() > totalDataCount * 8) {
-		throw new Error("code length overflow. (" + 
-            buffer.getLengthInBits() + 
-            ">" +  
-            totalDataCount * 8 + 
-            ")");
-	}
+          mod = (!test && ((bits >> h) & 1) === 1);
 
-	// end code
-	if (buffer.getLengthInBits() + 4 <= totalDataCount * 8) {
-		buffer.put(0, 4);
-	}
+          if (h < 8) {
+            this.modules[8][this.moduleCount - h - 1] = mod;
+          } else if (h < 9) {
+            this.modules[8][15 - h - 1 + 1] = mod;
+          } else {
+            this.modules[8][15 - h - 1] = mod;
+          }
+        }
 
-	// padding
-	while (buffer.getLengthInBits() % 8 !== 0) {
-		buffer.putBit(false);
-	}
+        // fixed module
+        this.modules[this.moduleCount - 8][8] = (!test);
 
-	// padding
-	while (true) {
-		
-		if (buffer.getLengthInBits() >= totalDataCount * 8) {
-			break;
-		}
-		buffer.put(QRCode.PAD0, 8);
-		
-		if (buffer.getLengthInBits() >= totalDataCount * 8) {
-			break;
-		}
-		buffer.put(QRCode.PAD1, 8);
-	}
+      },
 
-	return QRCode.createBytes(buffer, rsBlocks);
-};
+      mapData: function (data, maskPattern) {
 
-QRCode.createBytes = function(buffer, rsBlocks) {
+        var inc = -1;
+        var row = this.moduleCount - 1;
+        var bitIndex = 7;
+        var byteIndex = 0;
 
-	var offset = 0;
-	
-	var maxDcCount = 0;
-	var maxEcCount = 0;
-	
-	var dcdata = new Array(rsBlocks.length);
-	var ecdata = new Array(rsBlocks.length);
-	
-	for (var r = 0; r < rsBlocks.length; r++) {
+        for (var col = this.moduleCount - 1; col > 0; col -= 2) {
 
-		var dcCount = rsBlocks[r].dataCount;
-		var ecCount = rsBlocks[r].totalCount - dcCount;
+          if (col === 6) col--;
 
-		maxDcCount = Math.max(maxDcCount, dcCount);
-		maxEcCount = Math.max(maxEcCount, ecCount);
-		
-		dcdata[r] = new Array(dcCount);
-		
-		for (var i = 0; i < dcdata[r].length; i++) {
-			dcdata[r][i] = 0xff & buffer.buffer[i + offset];
-		}
-		offset += dcCount;
-		
-		var rsPoly = QRUtil.getErrorCorrectPolynomial(ecCount);
-		var rawPoly = new QRPolynomial(dcdata[r], rsPoly.getLength() - 1);
+          while (true) {
 
-		var modPoly = rawPoly.mod(rsPoly);
-		ecdata[r] = new Array(rsPoly.getLength() - 1);
-		for (var x = 0; x < ecdata[r].length; x++) {
-            var modIndex = x + modPoly.getLength() - ecdata[r].length;
-			ecdata[r][x] = (modIndex >= 0)? modPoly.get(modIndex) : 0;
-		}
+            for (var c = 0; c < 2; c++) {
 
-	}
-	
-	var totalCodeCount = 0;
-	for (var y = 0; y < rsBlocks.length; y++) {
-		totalCodeCount += rsBlocks[y].totalCount;
-	}
+              if (this.modules[row][col - c] === null) {
 
-	var data = new Array(totalCodeCount);
-	var index = 0;
+                var dark = false;
 
-	for (var z = 0; z < maxDcCount; z++) {
-		for (var s = 0; s < rsBlocks.length; s++) {
-			if (z < dcdata[s].length) {
-				data[index++] = dcdata[s][z];
-			}
-		}
-	}
+                if (byteIndex < data.length) {
+                  dark = (((data[byteIndex] >>> bitIndex) & 1) === 1);
+                }
 
-	for (var xx = 0; xx < maxEcCount; xx++) {
-		for (var t = 0; t < rsBlocks.length; t++) {
-			if (xx < ecdata[t].length) {
-				data[index++] = ecdata[t][xx];
-			}
-		}
-	}
+                var mask = QRUtil.getMask(maskPattern, row, col - c);
 
-	return data;
+                if (mask) {
+                  dark = !dark;
+                }
 
-};
+                this.modules[row][col - c] = dark;
+                bitIndex--;
 
-module.exports = QRCode;
+                if (bitIndex === -1) {
+                  byteIndex++;
+                  bitIndex = 7;
+                }
+              }
+            }
+
+            row += inc;
+
+            if (row < 0 || this.moduleCount <= row) {
+              row -= inc;
+              inc = -inc;
+              break;
+            }
+          }
+        }
+
+      }
+
+    };
+
+    QRCode.PAD0 = 0xEC;
+    QRCode.PAD1 = 0x11;
+
+    QRCode.createData = function (typeNumber, errorCorrectLevel, dataList) {
+
+      var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, errorCorrectLevel);
+
+      var buffer = new QRBitBuffer();
+
+      for (var i = 0; i < dataList.length; i++) {
+        var data = dataList[i];
+        buffer.put(data.mode, 4);
+        buffer.put(data.getLength(), QRUtil.getLengthInBits(data.mode, typeNumber));
+        data.write(buffer);
+      }
+
+      // calc num max data.
+      var totalDataCount = 0;
+      for (var x = 0; x < rsBlocks.length; x++) {
+        totalDataCount += rsBlocks[x].dataCount;
+      }
+
+      if (buffer.getLengthInBits() > totalDataCount * 8) {
+        throw new Error("code length overflow. (" +
+          buffer.getLengthInBits() +
+          ">" +
+          totalDataCount * 8 +
+          ")");
+      }
+
+      // end code
+      if (buffer.getLengthInBits() + 4 <= totalDataCount * 8) {
+        buffer.put(0, 4);
+      }
+
+      // padding
+      while (buffer.getLengthInBits() % 8 !== 0) {
+        buffer.putBit(false);
+      }
+
+      // padding
+      while (true) {
+
+        if (buffer.getLengthInBits() >= totalDataCount * 8) {
+          break;
+        }
+        buffer.put(QRCode.PAD0, 8);
+
+        if (buffer.getLengthInBits() >= totalDataCount * 8) {
+          break;
+        }
+        buffer.put(QRCode.PAD1, 8);
+      }
+
+      return QRCode.createBytes(buffer, rsBlocks);
+    };
+
+    QRCode.createBytes = function (buffer, rsBlocks) {
+
+      var offset = 0;
+
+      var maxDcCount = 0;
+      var maxEcCount = 0;
+
+      var dcdata = new Array(rsBlocks.length);
+      var ecdata = new Array(rsBlocks.length);
+
+      for (var r = 0; r < rsBlocks.length; r++) {
+
+        var dcCount = rsBlocks[r].dataCount;
+        var ecCount = rsBlocks[r].totalCount - dcCount;
+
+        maxDcCount = Math.max(maxDcCount, dcCount);
+        maxEcCount = Math.max(maxEcCount, ecCount);
+
+        dcdata[r] = new Array(dcCount);
+
+        for (var i = 0; i < dcdata[r].length; i++) {
+          dcdata[r][i] = 0xff & buffer.buffer[i + offset];
+        }
+        offset += dcCount;
+
+        var rsPoly = QRUtil.getErrorCorrectPolynomial(ecCount);
+        var rawPoly = new QRPolynomial(dcdata[r], rsPoly.getLength() - 1);
+
+        var modPoly = rawPoly.mod(rsPoly);
+        ecdata[r] = new Array(rsPoly.getLength() - 1);
+        for (var x = 0; x < ecdata[r].length; x++) {
+          var modIndex = x + modPoly.getLength() - ecdata[r].length;
+          ecdata[r][x] = (modIndex >= 0) ? modPoly.get(modIndex) : 0;
+        }
+
+      }
+
+      var totalCodeCount = 0;
+      for (var y = 0; y < rsBlocks.length; y++) {
+        totalCodeCount += rsBlocks[y].totalCount;
+      }
+
+      var data = new Array(totalCodeCount);
+      var index = 0;
+
+      for (var z = 0; z < maxDcCount; z++) {
+        for (var s = 0; s < rsBlocks.length; s++) {
+          if (z < dcdata[s].length) {
+            data[index++] = dcdata[s][z];
+          }
+        }
+      }
+
+      for (var xx = 0; xx < maxEcCount; xx++) {
+        for (var t = 0; t < rsBlocks.length; t++) {
+          if (xx < ecdata[t].length) {
+            data[index++] = ecdata[t][xx];
+          }
+        }
+      }
+
+      return data;
+
+    };
+
+    module.exports = QRCode;
 
   };
   return { QRCode: __req('index'), ECL: __req('QRErrorCorrectLevel') };
@@ -3362,7 +3555,7 @@ function invoiceData(m, r) {
   if (isInv) { const paid = paidOf(r); if (paid) after.push({ label: "Amount Paid", value: invMoney(paid) }, { label: "Balance Due", value: invMoney(Math.max(0, balanceOf(r))) }); }
   const meta = isInv ? [["Invoice #", r.number, true], ["Invoice Date", ddmmyyyy(r.invoiceDate), true], ["Due Date", ddmmyyyy(r.dueDate), false]]
     : isPro ? [["Proforma #", r.number, true], ["Date", ddmmyyyy(r.piDate || String(r.createdAt || "").slice(0, 10)), true], ["Valid Until", ddmmyyyy(r.validUntil), false]]
-    : [["Quote #", r.number, true], ["Date", ddmmyyyy(String(r.createdAt || "").slice(0, 10)), true], ["Valid Until", ddmmyyyy(r.validUntil), false]];
+      : [["Quote #", r.number, true], ["Date", ddmmyyyy(String(r.createdAt || "").slice(0, 10)), true], ["Valid Until", ddmmyyyy(r.validUntil), false]];
   const bank = (isInv || isPro) ? [["Account Name", st.accountName || st.legalName || st.company], ["Bank Name", st.bankName], ["Account Number", st.accountNo], ["IFSC Code", st.ifsc], ["Branch", st.branch], ["UPI ID", st.upiId]].filter(x => x[1] && (x[0] !== "Account Name" || st.bankName || st.accountNo)).map(([label, value]) => ({ label, value })) : [];
   return {
     title: isInv ? (r.noGst ? "INVOICE" : "TAX INVOICE") : isPro ? "PROFORMA INVOICE" : "QUOTATION",
@@ -3483,21 +3676,29 @@ function hiMerge(text) { return esc(text).replace(/\{\{\s*(\w+)\s*\}\}/g, '<span
 
 // ---------- Templates page
 function renderTemplates() {
-  const tab = S.tplTab || "whatsapp"; const list = templatesOf(tab);
+  const tplTabs = [["whatsapp", "WhatsApp", "whatsapp"], ["email", "Email", "mail"]].filter(([k]) => canViewSub("templates." + k));
+  if (!tplTabs.length) return `<div class="card empty"><b>No template channels enabled</b>Ask your Admin for access.</div>`;
+  const tab = tplTabs.some(([k]) => k === S.tplTab) ? S.tplTab : tplTabs[0][0];
+  S.tplTab = tab;
+  const list = templatesOf(tab);
+  const subK = "templates." + tab;
+  const canCr = isAdmin() && canCreateSub(subK);
+  const canEd = isAdmin() && canEditSub(subK);
+  const canDl = isAdmin() && canDeleteSub(subK);
   const ctxRec = S.tplCtx ? byId(S.tplCtx.m, S.tplCtx.id) : null; const vals = ctxRec ? mergeValues(S.tplCtx.m, ctxRec) : null;
-  const pickOpts = ["contacts", "leads", "deals", "quotes", "invoices", "cases"].map(m => `<optgroup label="${MODULES[m].label}">${vis(m).slice().sort((a, b) => MODULES[m].title(a).localeCompare(MODULES[m].title(b))).map(r => `<option value="${m}:${r.id}" ${S.tplCtx && S.tplCtx.m === m && S.tplCtx.id === r.id ? "selected" : ""}>${esc(MODULES[m].title(r))}</option>`).join("")}</optgroup>`).join("");
+  const pickOpts = ["contacts", "leads", "deals", "quotes", "invoices", "cases"].filter(canOpen).map(m => `<optgroup label="${MODULES[m].label}">${vis(m).slice().sort((a, b) => MODULES[m].title(a).localeCompare(MODULES[m].title(b))).map(r => `<option value="${m}:${r.id}" ${S.tplCtx && S.tplCtx.m === m && S.tplCtx.id === r.id ? "selected" : ""}>${esc(MODULES[m].title(r))}</option>`).join("")}</optgroup>`).join("");
   const cards = list.map(t => {
     const text = vals ? fillTemplate(t.body, vals) : t.body;
     return `<div class="card tpl"><div class="cardH"><span class="pill ${t.channel === "whatsapp" ? "green" : "blue"}">${esc(t.category || "General")}</span><h3>${esc(t.name)}</h3><span class="sp"></span>
-      <button class="btn sm pri" data-act="tplCopy" data-id="${t.id}">${ic("copy")}Copy</button>${isAdmin() ? `<button class="iconBtn" data-act="tplEdit" data-id="${t.id}" aria-label="Edit template">${ic("edit")}</button><button class="iconBtn" data-act="tplDel" data-id="${t.id}" aria-label="Delete template">${ic("trash")}</button>` : ""}</div>
+      <button class="btn sm pri" data-act="tplCopy" data-id="${t.id}">${ic("copy")}Copy</button>${canEd ? `<button class="iconBtn" data-act="tplEdit" data-id="${t.id}" aria-label="Edit template">${ic("edit")}</button>` : ""}${canDl ? `<button class="iconBtn" data-act="tplDel" data-id="${t.id}" aria-label="Delete template">${ic("trash")}</button>` : ""}</div>
       ${t.subject ? `<div class="tplSub"><span class="muted">Subject:</span> ${vals ? esc(fillTemplate(t.subject, vals)) : hiMerge(t.subject)}</div>` : ""}
       <div class="tplBody ${t.channel === "whatsapp" ? "wa" : ""}">${vals ? esc(text).replace(/\*([^*\n]+)\*/g, "<b>$1</b>") : hiMerge(text)}</div></div>`;
   }).join("");
   return `<div class="ph"><div><h1>Templates</h1><div class="muted" style="margin-top:3px">Ready-made messages. Pick a customer to fill in their details, then copy and paste into WhatsApp or your email.</div></div><span class="sp"></span>
-      ${isAdmin() ? `<button class="btn pri" data-act="tplNew">${ic("plus")}New Template</button>` : ""}</div>
-    <div class="ph"><div class="seg"><button class="${tab === "whatsapp" ? "on" : ""}" data-act="tplTab" data-v="whatsapp">${ic("whatsapp")}WhatsApp (${templatesOf("whatsapp").length})</button><button class="${tab === "email" ? "on" : ""}" data-act="tplTab" data-v="email">${ic("mail")}Email (${templatesOf("email").length})</button></div>
+      ${canCr ? `<button class="btn pri" data-act="tplNew">${ic("plus")}New Template</button>` : ""}</div>
+    <div class="ph"><div class="seg">${tplTabs.map(([k, l, icon]) => `<button class="${tab === k ? "on" : ""}" data-act="tplTab" data-v="${k}">${ic(icon)}${l} (${templatesOf(k).length})</button>`).join("")}</div>
       <span class="sp"></span><label class="who"><span>Fill in details for</span><select class="viewSel" data-change="tplCtx" style="max-width:280px"><option value="">— Show placeholders —</option>${pickOpts}</select></label></div>
-    ${list.length ? `<div class="tplGrid">${cards}</div>` : `<div class="card empty"><b>No ${tab === "whatsapp" ? "WhatsApp" : "email"} templates yet</b>Start with our ready-made set, written for Indian B2B sales and collections.<div style="margin-top:14px">${isAdmin() ? `<button class="btn pri" data-act="tplSeed">${ic("plus")}Add starter templates</button>` : ""}</div></div>`}
+    ${list.length ? `<div class="tplGrid">${cards}</div>` : `<div class="card empty"><b>No ${tab === "whatsapp" ? "WhatsApp" : "email"} templates yet</b>Start with our ready-made set, written for Indian B2B sales and collections.<div style="margin-top:14px">${canCr ? `<button class="btn pri" data-act="tplSeed">${ic("plus")}Add starter templates</button>` : ""}</div></div>`}
     <p class="hint" style="margin-top:14px">Words in <span class="mfld">{{double braces}}</span> are filled in automatically from the record — e.g. <span class="mfld">{{FirstName}}</span>, <span class="mfld">{{BalanceDue}}</span>, <span class="mfld">{{UPI}}</span>. Text between *stars* shows in <b>bold</b> on WhatsApp. Anything that can't be filled shows as ____ so you can spot it before sending.</p>`;
 }
 function templateForm(existing) {
@@ -3633,7 +3834,7 @@ function openEmail(m, id, opt = {}) {
     <div class="mf"><a class="btn" id="emMailto" target="_blank" rel="noopener">${ic("mail")}Open in mail app</a>${doc ? `<button class="btn" id="emDl">${ic("download")}PDF</button>` : ""}<span style="flex:1"></span>
       ${window.HEX_CONFIG ? "" : `<button class="btn" id="emDraft">Save as Gmail draft</button>`}<button class="btn pri" id="emSend">${ic("send")}${window.HEX_CONFIG ? "Send email" : "Send via Gmail"}</button></div>`);
   const updMailto = () => { $("#emMailto").href = `mailto:${encodeURIComponent($("#emTo").value)}?cc=${encodeURIComponent($("#emCc").value)}&subject=${encodeURIComponent($("#emSub").value)}&body=${encodeURIComponent($("#emBody").value)}`; };
-  updMailto(); ["#emTo", "#emCc", "#emSub", "#emBody"].forEach(s => $(s).addEventListener("input", updMailto));
+  updMailto();["#emTo", "#emCc", "#emSub", "#emBody"].forEach(s => $(s).addEventListener("input", updMailto));
   $("#emTpl").onchange = e => { const t = byId("templates", e.target.value); $("#emSub").value = t ? fillTemplate(t.subject, vals) : ""; $("#emBody").value = t ? fillTemplate(t.body, vals) : ""; updMailto(); };
   $("#emDl") && ($("#emDl").onclick = () => downloadDocPdf(m, id));
   $("#emMailto").onclick = () => { logMessage(m, id, `✉ Email opened in mail app to ${$("#emTo").value}\nSubject: ${$("#emSub").value}\n\n${$("#emBody").value}`); };
@@ -3675,12 +3876,15 @@ function openEmail(m, id, opt = {}) {
 
 // ---------- quote / invoice: totals view, preview, PDF, payments
 function renderPayments(r) {
+  if (!canViewSub("invoices.payments")) return "";
   const ps = (r.payments || []).map((p, i) => [p, i]).sort((a, b) => String(b[0].date).localeCompare(String(a[0].date)));
+  const canPay = !S.readOnly && !isMarketing() && (canCreateSub("invoices.payments") || canEditSub("invoices.payments"));
+  const canDel = !S.readOnly && canDeleteSub("invoices.payments") && (isManagerUp() || r.owner === S.me);
   return `<div class="card sec" id="rel-payments"><div class="cardH"><h3>Payments</h3><span class="pill">${ps.length}</span><span class="sp"></span>
     <span class="muted" style="font-size:12.5px">Paid ${money(paidOf(r))} · Balance ${money(Math.max(0, balanceOf(r)))}</span>
-    ${invStatus(r) !== "Paid" && r.status !== "Cancelled" ? `<button class="btn sm" data-act="recordPayment" data-id="${r.id}">${ic("plus")}Record payment</button>` : ""}</div>
+    ${canPay && invStatus(r) !== "Paid" && r.status !== "Cancelled" ? `<button class="btn sm" data-act="recordPayment" data-id="${r.id}">${ic("plus")}Record payment</button>` : ""}</div>
     ${ps.length ? `<div class="tblWrap"><table class="t"><thead><tr><th class="nos">Date</th><th class="nos num">Amount</th><th class="nos">Mode</th><th class="nos">Reference</th><th class="nos">Recorded by</th><th class="nos"></th></tr></thead><tbody>
-    ${ps.map(([p, i]) => `<tr><td>${esc(fmtDate(p.date))}</td><td class="num"><b>${money(p.amount)}</b></td><td>${pill(p.mode)}</td><td>${esc(p.ref || "—")}</td><td>${ownerChip(p.by)}</td><td>${isAdmin() ? `<button class="iconBtn" data-act="delPayment" data-id="${r.id}" data-i="${i}" aria-label="Delete payment">${ic("trash")}</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="cardB muted">No payments recorded yet.</div>`}</div>`;
+    ${ps.map(([p, i]) => `<tr><td>${esc(fmtDate(p.date))}</td><td class="num"><b>${money(p.amount)}</b></td><td>${pill(p.mode)}</td><td>${esc(p.ref || "—")}</td><td>${ownerChip(p.by)}</td><td>${canDel ? `<button class="iconBtn" data-act="delPayment" data-id="${r.id}" data-i="${i}" aria-label="Delete payment">${ic("trash")}</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="cardB muted">No payments recorded yet.</div>`}</div>`;
 }
 const PAY_MODES = ["UPI", "Bank transfer (NEFT/RTGS/IMPS)", "Cash", "Cheque", "Card", "Other"];
 async function downloadDocPdf(m, id) {
@@ -3724,12 +3928,13 @@ const safeLink = u => (typeof u === "string" && /^(https?:|blob:)/i.test(u.trim(
 async function attUrl(a) { return safeLink(a.url) || (window.HEX_SIGN ? await window.HEX_SIGN(a.assetId) : "/_blob/" + a.assetId); }
 const fmtSize = b => !b ? "" : b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(0) + " KB" : (b / 1048576).toFixed(1) + " MB";
 const ASSET_TYPES = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", csv: "text/csv", txt: "text/plain", md: "text/markdown", json: "application/json", mp4: "video/mp4", webm: "video/webm" };
+const canDeleteAttachment = (pm, rec, a) => !S.readOnly && (pm ? (canDelete(pm, rec) || canEdit(pm, rec) || (a && a.by === S.me && canViewSub(modSubKey(pm)))) : isAdmin());
 function renderAttachments(pm, rec) {
   const list = relRows("attachments", pm, rec.id);
-  const can = S.mode === "demo" || S.assetsOk;
+  const can = (S.mode === "demo" || S.assetsOk) && (canCreate(pm) || canEdit(pm, rec));
   return `<div class="card sec" id="rel-attachments"><div class="cardH"><h3>Attachments</h3><span class="pill">${list.length}</span><span class="sp"></span>
-    ${can ? `<label class="btn sm">${ic("upload")}Attach file<input type="file" hidden multiple data-change="attUpload" data-m="${pm}" data-id="${rec.id}"></label>` : `<span class="muted" style="font-size:12px">Only editors can attach files</span>`}</div>
-    ${list.length ? `<div class="mini cardB">${list.map(a => `<div class="row">${ic(/^image\//.test(a.type) ? "eye" : "file")}<span class="sp">${window.HEX_SIGN ? `<a data-act="openAtt" data-id="${a.id}">${esc(a.name)}</a>` : `<a href="${esc(safeLink(a.url) || "/_blob/" + encodeURIComponent(a.assetId || ""))}" target="_blank" rel="noopener">${esc(a.name)}</a>`}<br><small class="muted">${fmtSize(a.size)} · ${esc(a.by)} · ${esc(fmtAgo(a.at))}</small></span>${isAdmin() ? `<button class="iconBtn" data-act="delAtt" data-id="${a.id}" aria-label="Delete file">${ic("trash")}</button>` : ""}</div>`).join("")}</div>`
+    ${can ? `<label class="btn sm">${ic("upload")}Attach file<input type="file" hidden multiple data-change="attUpload" data-m="${pm}" data-id="${rec.id}"></label>` : `<span class="muted" style="font-size:12px">Only permitted editors can attach files</span>`}</div>
+    ${list.length ? `<div class="mini cardB">${list.map(a => `<div class="row">${ic(/^image\//.test(a.type) ? "eye" : "file")}<span class="sp">${window.HEX_SIGN ? `<a data-act="openAtt" data-id="${a.id}">${esc(a.name)}</a>` : `<a href="${esc(safeLink(a.url) || "/_blob/" + encodeURIComponent(a.assetId || ""))}" target="_blank" rel="noopener">${esc(a.name)}</a>`}<br><small class="muted">${fmtSize(a.size)} · ${esc(a.by)} · ${esc(fmtAgo(a.at))}</small></span>${canDeleteAttachment(pm, rec, a) ? `<button class="btn sm danger" data-act="delAtt" data-id="${a.id}" title="Delete attachment" aria-label="Delete file">${ic("trash")}Delete</button>` : ""}</div>`).join("")}</div>`
       : `<div class="cardB muted">No files yet. Attach PDFs, images, CSV or text files (up to 20 MB each) — signed POs, KYC documents, proposals.</div>`}</div>`;
 }
 async function uploadAttachments(el) {
@@ -3743,7 +3948,19 @@ async function uploadAttachments(el) {
       let rec = { id: uid("att"), module: m, recordId: id, name: f.name, size: f.size, type, by: S.me, at: nowStr() };
       if (S.mode === "demo") rec.url = URL.createObjectURL(f);
       else { if (!assets) { toast("Uploading isn't available for you here", true); return; } toast(`Uploading ${f.name}…`); const res = await assets.upload(f, { type }); rec.assetId = res.id; rec.size = res.sizeBytes; }
-      Store.put("attachments", rec); toast(`Attached ${f.name}`);
+      Store.put("attachments", rec);
+      if (type === "application/pdf" || /\.pdf$/i.test(f.name)) {
+        Store.put("notes", {
+          id: uid("not"),
+          module: m,
+          recordId: id,
+          kind: "attachment",
+          text: `📄 PDF attached: ${f.name}\nAttached by: ${S.me}\nDate & Time: ${fmtDT(rec.at)}`,
+          by: S.me,
+          at: rec.at,
+        });
+      }
+      toast(`Attached ${f.name}`);
     } catch (e) {
       console.warn(e);
       const msg = { too_large: "is too large (20 MB max)", unsupported_type: "is a file type that can't be stored", quota_or_state: "couldn't be stored — storage is full", rate_limited: "— too many uploads, wait a moment" }[e && e.code] || "couldn't be uploaded";
@@ -3775,8 +3992,10 @@ const canEditAuto = () => isManagerUp() && !S.readOnly;
 
 // ---------- Automation page with tabs
 function renderAutomation() {
-  const tab = S.autoTab || "workflows";
-  const tabs = [["workflows", "Workflow Rules"], ["assign", "Assignment Rules"], ["scoring", "Scoring Rules"], ["webforms", "Web Forms"]];
+  const tabs = [["workflows", "Workflow Rules"], ["assign", "Assignment Rules"], ["scoring", "Scoring Rules"], ["webforms", "Web Forms"]].filter(([k]) => canViewSub("automation." + k));
+  if (!tabs.length) return `<div class="card empty"><b>No automation tabs enabled</b>Ask your Admin for access.</div>`;
+  const tab = tabs.some(([k]) => k === S.autoTab) ? S.autoTab : tabs[0][0];
+  S.autoTab = tab;
   const body = tab === "assign" ? renderAssign() : tab === "scoring" ? renderScoring() : tab === "webforms" ? renderWebForms() : renderWorkflows();
   return `<div class="ph"><h1>Automation</h1>${isManagerUp() ? "" : `<span class="pill amber">View only — ask a Manager or Admin to change rules</span>`}</div>
     <div class="card" style="margin-bottom:14px"><div class="tabs">${tabs.map(([k, l]) => `<button class="${tab === k ? "on" : ""}" data-act="autoTab" data-v="${k}">${l}</button>`).join("")}</div></div>${body}`;
@@ -3785,15 +4004,17 @@ function renderAutomation() {
 // ---------- assignment rules
 function renderAssign() {
   const users = S.settings.users || [];
+  const canEd = canEditAuto() && (canCreateSub("automation.assign") || canEditSub("automation.assign"));
   return ASSIGN_MODULES.map(m => {
     const c = assignCfg(m); const pool = (c.users || []).filter(u => users.includes(u) && isUserActive(u)); const nextUser = pool.length ? pool[(Number(c.next) || 0) % pool.length] : "";
-    return `<div class="card sec"><div class="cardH"><h3>New ${esc(MODULES[m].label.toLowerCase())}</h3><span class="pill ${c.mode === "off" ? "" : "green"}">${c.mode === "off" ? "Off" : c.mode === "rules" ? "Rules + round robin" : "Round robin"}</span><span class="sp"></span>${nextUser && c.mode !== "off" ? `<span class="muted" style="font-size:12.5px">Next in line: <b>${esc(nextUser)}</b></span>` : ""}${canEditAuto() ? `<button class="btn sm" data-act="editAssign" data-m="${m}">${ic("edit")}Edit</button>` : ""}</div>
+    return `<div class="card sec"><div class="cardH"><h3>New ${esc(MODULES[m].label.toLowerCase())}</h3><span class="pill ${c.mode === "off" ? "" : "green"}">${c.mode === "off" ? "Off" : c.mode === "rules" ? "Rules + round robin" : "Round robin"}</span><span class="sp"></span>${nextUser && c.mode !== "off" ? `<span class="muted" style="font-size:12.5px">Next in line: <b>${esc(nextUser)}</b></span>` : ""}${canEd ? `<button class="btn sm" data-act="editAssign" data-m="${m}">${ic("edit")}Edit</button>` : ""}</div>
       <div class="cardB"><div class="rule">${c.mode === "off" ? `New ${esc(MODULES[m].label.toLowerCase())} are owned by whoever creates them.` : `${(c.rules || []).length ? `First, matching rules decide: ${(c.rules || []).map(x => `<div>• if <code>${esc(fieldOf(m, x.field)?.l || x.field)}</code> ${esc(x.op)} <code>${esc(x.value)}</code> → <b>${esc(x.user)}</b></div>`).join("")}Otherwise, records` : "Records"} rotate between <b>${pool.map(esc).join(", ") || "nobody yet"}</b>.`}</div>
       <p class="hint" style="margin-bottom:0">Applies to records created from forms (choose “Auto-assign” as owner), web forms and CSV imports without an owner column.</p></div></div>`;
   }).join("");
 }
 function assignForm(m) {
   if (!guard() || !needRole(isManagerUp)) return;
+  if (!canCreateSub("automation.assign") && !canEditSub("automation.assign")) { toast("You don't have permission to edit assignment rules.", true); return; }
   const c = clone(assignCfg(m)); c.rules = c.rules || []; c.users = c.users || [];
   const draw = () => {
     $("#asBody").innerHTML = `<div class="fi"><label>Mode</label><select id="asMode"><option value="off" ${c.mode === "off" ? "selected" : ""}>Off — creator owns the record</option><option value="roundrobin" ${c.mode === "roundrobin" ? "selected" : ""}>Round robin between selected users</option><option value="rules" ${c.mode === "rules" ? "selected" : ""}>Rules first, then round robin</option></select></div>
@@ -3817,7 +4038,8 @@ function assignForm(m) {
 function renderScoring() {
   const m = S.scoreMod || "leads"; const rules = (S.settings.scoring || []).filter(x => x.module === m);
   const top = vis(m).map(r => [r, scoreOf(m, r)]).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  return `<div class="ph"><div class="seg">${SCORE_MODULES.map(k => `<button class="${k === m ? "on" : ""}" data-act="scoreMod" data-v="${k}">${MODULES[k].label}</button>`).join("")}</div><span class="sp"></span>${canEditAuto() ? `<button class="btn pri" data-act="editScoring" data-m="${m}">${ic("edit")}Edit rules</button>` : ""}</div>
+  const canEd = canEditAuto() && (canCreateSub("automation.scoring") || canEditSub("automation.scoring"));
+  return `<div class="ph"><div class="seg">${SCORE_MODULES.map(k => `<button class="${k === m ? "on" : ""}" data-act="scoreMod" data-v="${k}">${MODULES[k].label}</button>`).join("")}</div><span class="sp"></span>${canEd ? `<button class="btn pri" data-act="editScoring" data-m="${m}">${ic("edit")}Edit rules</button>` : ""}</div>
     <div class="grid2"><div class="card"><div class="cardH"><h3>Rules for ${esc(MODULES[m].label)}</h3><span class="pill">${rules.length}</span></div><div class="cardB mini">
       ${rules.map(x => `<div class="row"><span class="sp">If <code>${esc(fieldOf(m, x.field)?.l || x.field)}</code> ${esc(x.op)} ${["is empty", "is not empty"].includes(x.op) ? "" : `<code>${esc(x.value)}</code>`}</span><b style="color:${Number(x.points) < 0 ? "var(--bad)" : "var(--ok)"}">${Number(x.points) > 0 ? "+" : ""}${Number(x.points)}</b></div>`).join("") || `<div class="muted">No scoring rules yet. Add rules to rank your ${esc(MODULES[m].label.toLowerCase())} by how promising they are.</div>`}</div></div>
     <div class="card"><div class="cardH"><h3>Highest scores now</h3></div><div class="cardB mini">${rules.length ? top.map(([r, s]) => `<div class="row"><span class="sp">${showVal(m, r, "_title")}<br><small class="muted">${esc(MODULES[m].sub(r))}</small></span>${scoreChip(s)}</div>`).join("") : `<div class="muted">Scores appear once rules exist.</div>`}</div></div></div>
@@ -3825,6 +4047,7 @@ function renderScoring() {
 }
 function scoringForm(m) {
   if (!guard() || !needRole(isManagerUp)) return;
+  if (!canCreateSub("automation.scoring") && !canEditSub("automation.scoring")) { toast("You don't have permission to edit scoring rules.", true); return; }
   let rules = clone((S.settings.scoring || []).filter(x => x.module === m));
   const draw = () => {
     $("#scBody").innerHTML = rules.map((x, i) => `<div class="act" style="grid-template-columns:1fr 110px 1fr 90px auto"><select data-ri="${i}" data-rf="field">${ruleFields(m).map(f => `<option value="${f.k}" ${f.k === x.field ? "selected" : ""}>${esc(f.l)}</option>`).join("")}</select><select data-ri="${i}" data-rf="op">${OPS.map(o => `<option ${o === x.op ? "selected" : ""}>${o}</option>`).join("")}</select>${valueInput(m, x.field, x.value, `data-ri="${i}" data-rf="value"`)}<input type="number" data-ri="${i}" data-rf="points" value="${esc(x.points)}" title="Points (use minus for negative)"><button class="iconBtn" data-rdel="${i}" aria-label="Remove rule">${ic("trash")}</button></div>`).join("") + `<button class="btn sm" id="scAdd">${ic("plus")}Add rule</button>`;
@@ -3849,16 +4072,20 @@ const WF_FIELDS = () => MODULES.leads.fields.filter(f => !["owner", "auto", "loo
 function renderWebForms() {
   const forms = S.data.webforms;
   const endpoint = S.settings.webFormEndpoint || !wfLocal();
-  return `<div class="ph"><div class="muted">Put a form on your website; every submission becomes a new lead, auto-assigned and scored.</div><span class="sp"></span>${canEditAuto() ? `<button class="btn pri" data-act="wfNewForm">${ic("plus")}Create Web Form</button>` : ""}</div>
+  const canCr = canEditAuto() && canCreateSub("automation.webforms");
+  const canEd = canEditAuto() && canEditSub("automation.webforms");
+  const canDl = canDeleteSub("automation.webforms");
+  return `<div class="ph"><div class="muted">Put a form on your website; every submission becomes a new lead, auto-assigned and scored.</div><span class="sp"></span>${canCr ? `<button class="btn pri" data-act="wfNewForm">${ic("plus")}Create Web Form</button>` : ""}</div>
     ${endpoint ? "" : `<div class="banner" style="border-radius:8px;margin-bottom:14px">Your website can send submissions here once HEX CRM is deployed (e.g. on Vercel) — until then, use <b>Preview & test</b> to try a form, and the <b>Embed code</b> is ready to paste.</div>`}
     <div class="card">${forms.map(f => {
-      const subs = S.data.leads.filter(l => l.webFormId === f.id).length;
-      return `<div class="wf">${ic("form")}<div class="body"><div class="t">${esc(f.name)}</div><div class="rule">${(f.fields || []).length} fields · lead source <code>${esc(f.source || "Web Form")}</code>${f.campaignId ? ` · campaign <code>${esc(lookupName("campaigns", f.campaignId))}</code>` : ""} · ${subs} lead${subs === 1 ? "" : "s"} captured</div></div>
-        <button class="btn sm" data-act="wfTest" data-id="${f.id}">${ic("eye")}Preview & test</button><button class="btn sm" data-act="wfEmbed" data-id="${f.id}">${ic("copy")}Embed code</button>${canEditAuto() ? `<button class="btn sm" data-act="wfEditForm" data-id="${f.id}">${ic("edit")}Edit</button>${isAdmin() ? `<button class="iconBtn" data-act="wfDelForm" data-id="${f.id}" aria-label="Delete form">${ic("trash")}</button>` : ""}` : ""}</div>`;
-    }).join("") || `<div class="empty"><b>No web forms yet</b>Create a “Contact us” form for your website in a minute.</div>`}</div>`;
+    const subs = S.data.leads.filter(l => l.webFormId === f.id).length;
+    return `<div class="wf">${ic("form")}<div class="body"><div class="t">${esc(f.name)}</div><div class="rule">${(f.fields || []).length} fields · lead source <code>${esc(f.source || "Web Form")}</code>${f.campaignId ? ` · campaign <code>${esc(lookupName("campaigns", f.campaignId))}</code>` : ""} · ${subs} lead${subs === 1 ? "" : "s"} captured</div></div>
+        <button class="btn sm" data-act="wfTest" data-id="${f.id}">${ic("eye")}Preview & test</button><button class="btn sm" data-act="wfEmbed" data-id="${f.id}">${ic("copy")}Embed code</button>${canEd ? `<button class="btn sm" data-act="wfEditForm" data-id="${f.id}">${ic("edit")}Edit</button>` : ""}${canDl ? `<button class="iconBtn" data-act="wfDelForm" data-id="${f.id}" aria-label="Delete form">${ic("trash")}</button>` : ""}</div>`;
+  }).join("") || `<div class="empty"><b>No web forms yet</b>Create a “Contact us” form for your website in a minute.</div>`}</div>`;
 }
 function webFormForm(existing) {
   if (!guard() || !needRole(isManagerUp)) return;
+  if (existing ? !canEditSub("automation.webforms") : !canCreateSub("automation.webforms")) { toast("You don't have permission to modify web forms.", true); return; }
   const f = existing ? wfNorm(clone(existing)) : { name: "Website enquiry form", fields: ["fullName", "company", "email", "phone", "description"], required: ["fullName", "email"], source: "Web Form", campaignId: "", button: "Send enquiry", thanks: "Thank you! Our team will get in touch within one business day." };
   openModal(`<div class="mh"><h2>${existing ? "Edit" : "Create"} Web Form</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px"><div class="fg">
@@ -3936,8 +4163,10 @@ document.getElementById("hexcrm-${f.id}").addEventListener("submit", function (e
 
 // ---------- Settings page with tabs
 function renderSettings() {
-  const tab = S.setTab || "company";
-  const tabs = [["company", "Company & invoicing"], ["users", "Users & roles"], ["pipelines", "Pipelines"], ["fields", "Custom fields"], ["data", "Data"]];
+  const tabs = [["company", "Company & invoicing"], ["users", "Users & roles"], ["pipelines", "Pipelines"], ["fields", "Custom fields"], ["data", "Data"]].filter(([k]) => canViewSub("settings." + k));
+  if (!tabs.length) return `<div class="card empty"><b>No settings tabs enabled</b>Ask your Admin for access.</div>`;
+  const tab = tabs.some(([k]) => k === S.setTab) ? S.setTab : tabs[0][0];
+  S.setTab = tab;
   const body = { company: setCompany, users: setUsers, pipelines: setPipelines, fields: setFields, data: setData }[tab]();
   return `<div class="ph"><h1>Settings</h1>${isAdmin() ? "" : `<span class="pill amber">${esc(myRole())} — some settings are Admin-only</span>`}</div>
     <div class="card" style="margin-bottom:14px"><div class="tabs">${tabs.map(([k, l]) => `<button class="${tab === k ? "on" : ""}" data-act="setTab" data-v="${k}">${l}</button>`).join("")}</div></div>${body}`;
@@ -4081,8 +4310,8 @@ function autoAssignLeads() {
   const tile = (label, v, cls = "") => `<div class="aaTile ${cls}"><span>${label}</span><b>${v}</b></div>`;
   const body = !P.newToday.length ? `<div class="empty"><b>No new leads today yet</b>Run this after today's leads come in from the Google Sheet.</div>`
     : !P.reps.length ? `<div class="empty"><b>No active Sales Reps to assign to</b>Add or set Sales Reps to Active in Settings → Users &amp; roles.</div>`
-    : !P.todo.length ? `<div class="empty"><b>All ${P.newToday.length} of today's leads already have an owner</b>Nothing to assign.</div>`
-    : `<h4 class="aaH">By state</h4><div class="tblWrap"><table class="items aaT"><thead><tr><th>State</th><th class="num">Leads</th><th>Matched by</th><th>Matching reps</th><th>Will go to</th></tr></thead><tbody>${stateRows}${unRows}</tbody></table></div>
+      : !P.todo.length ? `<div class="empty"><b>All ${P.newToday.length} of today's leads already have an owner</b>Nothing to assign.</div>`
+        : `<h4 class="aaH">By state</h4><div class="tblWrap"><table class="items aaT"><thead><tr><th>State</th><th class="num">Leads</th><th>Matched by</th><th>Matching reps</th><th>Will go to</th></tr></thead><tbody>${stateRows}${unRows}</tbody></table></div>
        <h4 class="aaH">By rep (today)</h4><div class="tblWrap"><table class="items aaT"><thead><tr><th>Sales Rep</th><th class="num">Had</th><th class="num">New</th><th class="num">Total</th></tr></thead><tbody>${repRows}</tbody></table></div>
        ${P.reps.some(u => !(profileOf(u).languages || []).length && !statesOf(u).length) ? `<p class="hint">Reps without states or languages only get leads that match nobody. Set them in Settings → Users & roles (✎).</p>` : ""}`;
   openModal(`<div class="mh"><h2>Auto-assign today's leads</h2><button class="iconBtn" data-act="closeModal" aria-label="Close">${ic("x")}</button></div>
@@ -4144,34 +4373,99 @@ function setCompany() {
       ${inp("webFormEndpoint", "Web form endpoint (optional: leave blank to use this site)", "https://your-crm.vercel.app/api/web-form", "w")}
     </div>${isAdmin() ? `<div style="display:flex;justify-content:flex-end;margin-top:14px;gap:8px"><button class="btn" data-act="sampleInvoice">${ic("eye")}Preview an invoice</button><button class="btn pri" data-act="saveCompany">Save settings</button></div>` : ""}</div></div></div>`;
 }
+const permExpSet = () => S.permExpanded || (S.permExpanded = new Set());
+const permRoleVal = () => (["Admin", ...PERM_ROLES].includes(S.permRole) ? S.permRole : "Admin");
+const permSource = () => (S.permDirty && S.permDraft ? S.permDraft : S.settings);
+function ensurePermDraft() {
+  if (S.permDirty && S.permDraft) return S.permDraft;
+  const ra = {};
+  for (const r of PERM_ROLES) {
+    ra[r] = {};
+    for (const t of ACCESS_TREE) for (const s of t.subs) ra[r][s.k] = { ...permCrud(r, s.k, S.settings) };
+  }
+  S.permDraft = { roleAccess: ra, rolePerms: clone(S.settings.rolePerms || {}) };
+  return S.permDraft;
+}
+function renderPermMatrix() {
+  // Only an Admin can grant or remove permissions via checking/unchecking the UI checkboxes.
+  if (!isAdmin()) return "";
+  const selRole = permRoleVal();
+  const isAdmSel = selRole === "Admin";
+  const exp = permExpSet();
+  const src = permSource();
+  const allExpanded = ACCESS_TREE.every(t => exp.has(t.k));
+  const dirty = !!S.permDirty;
+  const cell = (k, op, on, indet, dis, label) =>
+    `<td class="pmCell"><input type="checkbox" class="permChk" data-change="permDraft" data-r="${esc(selRole)}" data-k="${esc(k)}" data-op="${op}" ${on ? "checked" : ""} ${indet ? 'data-indet="1"' : ""} ${dis ? "disabled" : ""} aria-label="${esc(selRole)} ${esc(op)} access for ${esc(label)}"></td>`;
+  const rows = ACCESS_TREE.map(t => {
+    const isExp = exp.has(t.k);
+    const parentCells = isAdmSel
+      ? PERM_OPS.map(([op]) => cell(t.k, op, true, false, true, t.l)).join("")
+      : (() => {
+        const subPerms = t.subs.map(s => permCrud(selRole, s.k, src));
+        return PERM_OPS.map(([op]) => {
+          const all = subPerms.every(p => p[op]);
+          const some = subPerms.some(p => p[op]);
+          return cell(t.k, op, all, some && !all, false, t.l);
+        }).join("");
+      })();
+    const childRows = isExp ? t.subs.map(s => {
+      const cells = isAdmSel
+        ? PERM_OPS.map(([op]) => cell(s.k, op, true, false, true, s.l)).join("")
+        : (() => {
+          const p = permCrud(selRole, s.k, src);
+          return PERM_OPS.map(([op]) => cell(s.k, op, p[op], false, false, s.l)).join("");
+        })();
+      return `<tr class="permSub" data-parent="${esc(t.k)}"><td class="pmName"><span class="pmSubLbl">${esc(s.l)}</span></td>${cells}</tr>`;
+    }).join("") : "";
+    return `<tr class="permParent" data-tab="${esc(t.k)}"><td class="pmName"><button type="button" class="permExp" data-act="permToggle" data-k="${esc(t.k)}" aria-expanded="${isExp}" aria-label="${isExp ? "Collapse" : "Expand"} ${esc(t.l)}">${isExp ? "▾" : "▸"}</button><b>${esc(t.l)}</b><span class="pmCnt">${t.subs.length}</span></td>${parentCells}</tr>${childRows}`;
+  }).join("");
+  return `<div class="card"><div class="cardH"><h3>User &amp; Role Access Management</h3>${dirty ? `<span class="pill amber">Unsaved changes</span>` : ""}<span class="sp"></span>
+      <label class="pmRoleLbl"><span>Role</span><select class="viewSel" data-change="permRole" aria-label="Select role">${["Admin", ...PERM_ROLES].map(r => `<option value="${esc(r)}" ${r === selRole ? "selected" : ""}>${esc(r)}</option>`).join("")}</select></label>
+      <button type="button" class="btn sm" data-act="permExpandAll">${allExpanded ? "Collapse all" : "Expand all"}</button>
+      <button type="button" class="btn sm" data-act="permCancel" ${dirty ? "" : "disabled"}>Cancel</button>
+      <button type="button" class="btn sm pri" data-act="permSave" ${dirty ? "" : "disabled"}>Save Changes</button></div>
+    <div class="cardB"><div class="tblWrap"><table class="items permTbl permMatrix">
+      <thead>
+        <tr><th rowspan="2" class="pmNameH">Tab / Submodule</th><th colspan="4" class="grpH">${esc(selRole.toUpperCase())}</th></tr>
+        <tr>${PERM_OPS.map(([, l]) => `<th class="pmOp">${esc(l)}</th>`).join("")}</tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table></div>
+    <div class="permBar">
+      <p class="hint" style="margin:0;flex:1">${isAdmSel ? "Admin always has full View, Create, Edit, and Delete access. Select Manager or Sales Rep from the Role dropdown to check or uncheck permissions." : `Only an Admin can grant or remove permissions for <b>${esc(selRole)}</b> by checking and unchecking the boxes above. Unchecking View on all submodules hides the parent tab automatically.`}</p>
+      <button type="button" class="btn" data-act="permCancel" ${dirty ? "" : "disabled"}>Cancel</button>
+      <button type="button" class="btn pri" data-act="permSave" ${dirty ? "" : "disabled"}>Save Changes</button>
+    </div></div></div>`;
+}
 function setUsers() {
   const st = S.settings;
-  return `<div class="grid2"><div class="card"><div class="cardH"><h3>Users & roles</h3><span class="pill">${(st.users || []).length}</span></div><div class="cardB users">
+  return `<div class="usersStack"><div class="card"><div class="cardH"><h3>Users & roles</h3><span class="pill">${(st.users || []).length}</span></div><div class="cardB users">
     ${(st.users || []).map(u => `<div class="u">${avatar(u)}<span class="sp">${esc(u)}${u === S.me ? ' <span class="pill blue">You</span>' : ""}${profileLine(u)}</span>
       ${isAdmin() && window.HEX_SETPROFILE ? `<button class="iconBtn" data-act="editProfile" data-v="${esc(u)}" aria-label="Languages and states" title="Languages and states">${ic("edit")}</button>` : ""}
-      <select data-change="setRole" data-u="${esc(u)}" ${isAdmin() ? "" : "disabled"} aria-label="Role">${ROLES.map(r => `<option ${r === roleOf(u) ? "selected" : ""}>${r}</option>`).join("")}</select>
+      <select data-change="setRole" data-u="${esc(u)}" ${isAdmin() && u !== S.me ? "" : "disabled"} aria-label="Role">${ROLES.map(r => `<option ${r === roleOf(u) ? "selected" : ""}>${r}</option>`).join("")}</select>
       <select class="uStatus${isUserActive(u) ? "" : " off"}" data-change="setUserStatus" data-u="${esc(u)}" ${isAdmin() ? "" : "disabled"} aria-label="Auto-assign status"><option value="Active" ${isUserActive(u) ? "selected" : ""}>Active</option><option value="Inactive" ${!isUserActive(u) ? "selected" : ""}>Inactive</option></select>
       <span class="muted" style="font-size:12px;width:80px;text-align:right">${MOD_KEYS.reduce((s, m) => s + S.data[m].filter(r => r.owner === u).length, 0)} records</span>
-      ${isAdmin() && window.HEX_RESETPW && u !== S.me ? `<button class="iconBtn" data-act="resetPw" data-v="${esc(u)}" aria-label="Reset password" title="Reset password">${ic("lock")}</button>` : ""}${isAdmin() && (st.users || []).length > 1 ? `<button class="iconBtn" data-act="delUser" data-v="${esc(u)}" aria-label="Remove user">${ic("trash")}</button>` : ""}</div>`).join("")}
+      ${isAdmin() && window.HEX_RESETPW && u !== S.me ? `<button class="iconBtn" data-act="resetPw" data-v="${esc(u)}" aria-label="Reset password" title="Reset password">${ic("lock")}</button>` : ""}${isAdmin() && (st.users || []).length > 1 && u !== S.me ? `<button class="iconBtn" data-act="delUser" data-v="${esc(u)}" aria-label="Remove user">${ic("trash")}</button>` : ""}</div>`).join("")}
     ${isAdmin() && window.HEX_INVITE ? `<div class="noteBox" style="margin-top:10px;flex-wrap:wrap"><input id="newUser" class="q" style="flex:1;min-width:160px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Full name"><input id="newEmail" type="email" class="q" style="flex:1;min-width:180px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Work email"><select id="newRole" style="border:1px solid var(--line);border-radius:7px">${ROLES.map(r => `<option ${r === "Sales Rep" ? "selected" : ""}>${r}</option>`).join("")}</select><div class="newProfile">${langPicker("newLangs")}${statePicker("newStates")}<button class="btn pri" data-act="inviteUser">${ic("send")}Invite</button></div></div><p class="hint">Languages and the states they cover are needed for every new user. You get a temporary password to give them; they choose their own when they first sign in.</p>` : ""}
     ${isAdmin() && !window.HEX_INVITE ? `<div class="noteBox" style="margin-top:10px"><input id="newUser" class="q" style="flex:1;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Full name of a teammate"><select id="newRole" style="border:1px solid var(--line);border-radius:7px">${ROLES.map(r => `<option ${r === "Sales Rep" ? "selected" : ""}>${r}</option>`).join("")}</select><button class="btn" data-act="addUser">${ic("plus")}Add</button></div>` : ""}</div></div>
-    <div class="card"><div class="cardH"><h3>Tab &amp; module access</h3></div><div class="cardB">
-      <table class="items permTbl"><thead><tr><th>Tab</th><th>Admin</th><th>Manager</th><th>Sales Rep</th></tr></thead><tbody>
-      ${PERM_MODULES.map(([k, l]) => `<tr><td>${esc(l)}</td><td><input type="checkbox" class="permChk" checked disabled aria-label="Admin access to ${esc(l)}"></td>${PERM_ROLES.map(r => `<td><input type="checkbox" class="permChk" data-change="setRolePerm" data-r="${esc(r)}" data-m="${esc(k)}" ${canOpenAs(r, k) ? "checked" : ""} ${isAdmin() ? "" : "disabled"} aria-label="${esc(r)} access to ${esc(l)}"></td>`).join("")}</tr>`).join("")}</tbody></table>
-      <p class="hint">Only an Admin can check or uncheck tabs for Manager and Sales Rep. Unchecked tabs are hidden from that role and blocked in the database. Sales Reps still only see records they own in owned modules.</p></div></div></div>`;
+    ${renderPermMatrix()}</div>`;
 }
 function setPipelines() {
-  const can = isManagerUp();
-  return `<div class="ph"><div class="muted">Run different sales processes side by side — e.g. direct sales and partner/channel deals — each with its own stages.</div><span class="sp"></span>${can ? `<button class="btn pri" data-act="editPipe">${ic("plus")}New Pipeline</button>` : ""}</div>
+  const canCr = isManagerUp() && canCreateSub("settings.pipelines");
+  const canEd = isManagerUp() && canEditSub("settings.pipelines");
+  const canDl = canDeleteSub("settings.pipelines");
+  return `<div class="ph"><div class="muted">Run different sales processes side by side — e.g. direct sales and partner/channel deals — each with its own stages.</div><span class="sp"></span>${canCr ? `<button class="btn pri" data-act="editPipe">${ic("plus")}New Pipeline</button>` : ""}</div>
     <div class="card">${pipelines().map(p => {
     const n = S.data.deals.filter(d => pipeIdOf(d) === p.id); const open = n.filter(isOpenDeal); return `<div class="wf">${ic("deals")}<div class="body"><div class="t">${esc(p.name)} ${p.id === pipelines()[0].id ? `<span class="pill">Default</span>` : ""}</div>
       <div class="pipeStages">${p.stages.map((x, i) => `<span class="pill" style="background:${STAGE_PALETTE[i % STAGE_PALETTE.length]}22;color:${STAGE_PALETTE[i % STAGE_PALETTE.length]}">${esc(x.name)} · ${Number(x.prob) || 0}%</span>`).join("<span class='muted'>›</span>")}<span class="muted">›</span>${pill("Closed Won")}${pill("Closed Lost")}</div>
       <div class="rule" style="margin-top:6px">${n.length} deals · ${open.length} open worth ${money(open.reduce((s, d) => s + (Number(d.amount) || 0), 0), 1)}</div></div>
-      ${can ? `<button class="btn sm" data-act="editPipe" data-id="${esc(p.id)}">${ic("edit")}Edit</button>${pipelines().length > 1 && isAdmin() ? `<button class="iconBtn" data-act="delPipe" data-id="${esc(p.id)}" aria-label="Delete pipeline">${ic("trash")}</button>` : ""}` : ""}</div>`;
+      ${canEd ? `<button class="btn sm" data-act="editPipe" data-id="${esc(p.id)}">${ic("edit")}Edit</button>` : ""}${pipelines().length > 1 && canDl ? `<button class="iconBtn" data-act="delPipe" data-id="${esc(p.id)}" aria-label="Delete pipeline">${ic("trash")}</button>` : ""}</div>`;
   }).join("")}</div>`;
 }
 function pipeForm(pid) {
   if (!guard() || !needRole(isManagerUp)) return;
+  if (pid ? !canEditSub("settings.pipelines") : !canCreateSub("settings.pipelines")) { toast("You don't have permission to modify pipelines.", true); return; }
   const ex = pid ? pipeById(pid) : null;
   const p = ex ? clone(ex) : { id: "", name: "Partner / Channel Sales", stages: [{ name: "Partner Registered", prob: 10 }, { name: "Joint Discovery", prob: 30 }, { name: "Solution Proposed", prob: 60 }, { name: "Commercials Agreed", prob: 85 }] };
   const draw = () => {
@@ -4259,6 +4553,7 @@ function fcLabel(ms) { if (ms.length === 1) return `${MONTHS[+ms[0].slice(5) - 1
 function renderForecasts() {
   const ms = fcMonths(); const inP = d => ms.includes(String(d.closingDate || "").slice(0, 7));
   const users = isManagerUp() ? (S.settings.users || []) : [S.me];
+  const canSetTargets = isManagerUp() && (canCreateSub("forecasts.targets") || canEditSub("forecasts.targets"));
   const T = S.settings.targets || {};
   const rows = users.map(u => {
     const target = ms.reduce((s, mo) => s + (Number((T[mo] || {})[u]) || 0), 0);
@@ -4278,7 +4573,7 @@ function renderForecasts() {
   return `<div class="ph"><div><h1>Forecasts</h1><div class="muted" style="margin-top:3px">Targets vs. what's won and what's likely to close — ${esc(fcLabel(ms))}</div></div><span class="sp"></span>
       <div class="seg"><button class="${(S.fcMode || "quarter") === "month" ? "on" : ""}" data-act="fcMode" data-v="month">Month</button><button class="${(S.fcMode || "quarter") === "quarter" ? "on" : ""}" data-act="fcMode" data-v="quarter">Quarter</button></div>
       <select class="viewSel" data-change="fcKey">${periodOpts.map(([k, l]) => `<option value="${k}" ${k === cur ? "selected" : ""}>${l}</option>`).join("")}</select>
-      ${isManagerUp() ? `<button class="btn pri" data-act="setTargets">${ic("target")}Set targets</button>` : ""}</div>
+      ${canSetTargets ? `<button class="btn pri" data-act="setTargets">${ic("target")}Set targets</button>` : ""}</div>
     <div class="kpis">
       <div class="card kpi"><div class="l">Target</div><div class="v">${money(tot.target, 1)}</div><div class="s">${tot.target ? "" : "No targets set for this period"}</div></div>
       <div class="card kpi"><div class="l">Won</div><div class="v" style="color:var(--ok)">${money(tot.won, 1)}</div><div class="s">${pct(tot.won, tot.target)}% of target</div></div>
@@ -4291,6 +4586,7 @@ function renderForecasts() {
 }
 function targetsForm() {
   if (!guard() || !needRole(isManagerUp)) return;
+  if (!canCreateSub("forecasts.targets") && !canEditSub("forecasts.targets")) { toast("You don't have permission to edit sales targets.", true); return; }
   const ms = fcMonths(); const T = clone(S.settings.targets || {}); const users = S.settings.users || [];
   openModal(`<div class="mh"><h2>Sales targets · ${esc(fcLabel(ms))}</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px"><table class="items"><thead><tr><th>Salesperson</th>${ms.map(mo => `<th class="r">${MONTHS[+mo.slice(5) - 1]} ${mo.slice(0, 4)}</th>`).join("")}</tr></thead><tbody>
@@ -4306,22 +4602,22 @@ Object.assign(ACT, {
   docPreview: el => docPreview(el.dataset.m, el.dataset.id),
   docPdf: el => downloadDocPdf(el.dataset.m, el.dataset.id),
   recordPayment: el => recordPayment(el.dataset.id),
-  delPayment: el => { const r = byId("invoices", el.dataset.id); if (!r || !guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; const i = +el.dataset.i; const p = r.payments[i]; confirmBox("Delete payment?", `${esc(money(p.amount))} on ${esc(fmtDate(p.date))} will be removed and the balance updated.`, () => { const rec = clone(r); rec.payments.splice(i, 1); if (rec.status === "Paid" || rec.status === "Partially Paid") rec.status = rec.payments.length ? "Partially Paid" : "Sent"; rec.timeline = [...(rec.timeline || []), tlEntry(`Payment of ${money(p.amount)} deleted`)]; saveRecord("invoices", rec, false, { force: true }); }); },
-  markPaid: el => { const r = byId("invoices", el.dataset.id); const bal = balanceOf(r); const rec = clone(r); if (bal > 0) rec.payments = [...(rec.payments || []), { amount: bal, date: todayStr(), mode: "Other", ref: "Marked as paid", by: S.me, at: nowStr() }]; rec.status = "Paid"; saveRecord("invoices", rec, false, { force: true }); toast("Invoice marked as paid"); },
-  delAtt: el => { if (!needRole(isAdmin, "Only an Admin can delete.")) return; deleteAttachment(el.dataset.id); },
+  delPayment: el => { const r = byId("invoices", el.dataset.id); if (!r || !guard()) return; if (!canDeleteSub("invoices.payments") || (!isManagerUp() && r.owner !== S.me)) { toast("You don't have permission to delete payments.", true); return; } const i = +el.dataset.i; const p = r.payments[i]; confirmBox("Delete payment?", `${esc(money(p.amount))} on ${esc(fmtDate(p.date))} will be removed and the balance updated.`, () => { const rec = clone(r); rec.payments.splice(i, 1); if (rec.status === "Paid" || rec.status === "Partially Paid") rec.status = rec.payments.length ? "Partially Paid" : "Sent"; rec.timeline = [...(rec.timeline || []), tlEntry(`Payment of ${money(p.amount)} deleted`)]; saveRecord("invoices", rec, false, { force: true, skipPerm: true }); }); },
+  markPaid: el => { const r = byId("invoices", el.dataset.id); if (!r || !guard()) return; if (!canEdit("invoices", r) && !canEditSub("invoices.payments")) { toast("You don't have permission to update invoices.", true); return; } const bal = balanceOf(r); const rec = clone(r); if (bal > 0) rec.payments = [...(rec.payments || []), { amount: bal, date: todayStr(), mode: "Other", ref: "Marked as paid", by: S.me, at: nowStr() }]; rec.status = "Paid"; saveRecord("invoices", rec, false, { force: true, skipPerm: true }); toast("Invoice marked as paid"); },
+  delAtt: el => { const a = byId("attachments", el.dataset.id); const rec = a?.module ? byId(a.module, a.recordId) : null; if (!guard() || !canDeleteAttachment(a?.module, rec, a)) { toast("You don't have permission to delete files.", true); return; } deleteAttachment(el.dataset.id); },
   tplTab: el => { S.tplTab = el.dataset.v; scheduleRender(); },
   tplNew: () => templateForm(),
   tplEdit: el => templateForm(byId("templates", el.dataset.id)),
-  tplDel: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; const t = byId("templates", el.dataset.id); confirmBox("Delete template?", `“${esc(t.name)}” will be removed for everyone.`, () => Store.del("templates", t.id)); },
+  tplDel: el => { const t = byId("templates", el.dataset.id); if (!t || !guard()) return; if (!isAdmin() || !canDeleteSub("templates." + (t.channel || "whatsapp"))) { toast("You don't have permission to delete templates.", true); return; } confirmBox("Delete template?", `“${esc(t.name)}” will be removed for everyone.`, () => Store.del("templates", t.id)); },
   tplCopy: el => { const t = byId("templates", el.dataset.id); const rec = S.tplCtx ? byId(S.tplCtx.m, S.tplCtx.id) : null; const vals = rec ? mergeValues(S.tplCtx.m, rec) : null; const body = vals ? fillTemplate(t.body, vals) : t.body; const sub = t.subject ? (vals ? fillTemplate(t.subject, vals) : t.subject) : ""; copyText(t.channel === "email" && sub ? `Subject: ${sub}\n\n${body}` : body, t.channel === "whatsapp" ? "Copied — paste it into WhatsApp" : "Copied — paste it into your email"); },
-  tplSeed: async () => { if (!guard() || !needRole(isAdmin, "Only an Admin can manage templates.")) return; const have = new Set(S.data.templates.map(t => t.id)); for (const t of DEFAULT_TEMPLATES) if (!have.has(t.id)) await Store.put("templates", { ...t, createdAt: nowStr(), updatedAt: nowStr(), owner: S.me }); toast("Starter templates added"); },
+  tplSeed: async () => { if (!guard() || !needRole(isAdmin, "Only an Admin can manage templates.") || !canCreateSub("templates." + (S.tplTab || "whatsapp"))) return; const have = new Set(S.data.templates.map(t => t.id)); for (const t of DEFAULT_TEMPLATES) if (!have.has(t.id)) await Store.put("templates", { ...t, createdAt: nowStr(), updatedAt: nowStr(), owner: S.me }); toast("Starter templates added"); },
   autoTab: el => { S.autoTab = el.dataset.v; scheduleRender(); },
   editAssign: el => assignForm(el.dataset.m),
   scoreMod: el => { S.scoreMod = el.dataset.v; scheduleRender(); },
   editScoring: el => scoringForm(el.dataset.m),
   wfNewForm: () => webFormForm(),
   wfEditForm: el => webFormForm(byId("webforms", el.dataset.id)),
-  wfDelForm: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; const f = byId("webforms", el.dataset.id); confirmBox("Delete web form?", `“${esc(f.name)}” stops accepting submissions. Leads already captured stay.`, () => Store.del("webforms", f.id)); },
+  wfDelForm: el => { if (!guard() || !canDeleteSub("automation.webforms")) { toast("You don't have permission to delete web forms.", true); return; } const f = byId("webforms", el.dataset.id); confirmBox("Delete web form?", `“${esc(f.name)}” stops accepting submissions. Leads already captured stay.`, () => Store.del("webforms", f.id)); },
   wfTest: el => webFormTest(el.dataset.id),
   wfEmbed: el => webFormEmbed(el.dataset.id),
   setTab: el => { S.setTab = el.dataset.v; scheduleRender(); },
@@ -4330,14 +4626,42 @@ Object.assign(ACT, {
   signatureRemove: () => { if (!guard() || !needRole(isAdmin)) return; S.settings.signature = ""; Store.saveSettings(); },
   sampleInvoice: () => { const inv = vis("invoices")[0]; if (!inv) { toast("Create an invoice first", true); return; } $$("[data-sk]").forEach(el => { S.settings[el.dataset.sk] = el.value.trim(); }); docPreview("invoices", inv.id); },
   addUser: () => { if (!guard() || !needRole(isAdmin)) return; const n = $("#newUser").value.trim(); if (!n) return; if ((S.settings.users || []).includes(n)) { toast("That user already exists", true); return; } S.settings.users = [...(S.settings.users || []), n]; S.settings.roles = { ...(S.settings.roles || {}), [n]: $("#newRole").value }; Store.saveSettings(); toast("User added"); },
-  delUser: el => { if (!guard() || !needRole(isAdmin)) return; const u = el.dataset.v; confirmBox(`Remove ${esc(u)}?`, "Their records keep their owner name; they just won't appear in owner lists or rotations.", async () => { if (window.HEX_DELUSER) { try { await window.HEX_DELUSER(u); } catch (e) { toast(`Couldn't remove ${u}: ${e.message || e}`, true); return; } } S.settings.users = S.settings.users.filter(x => x !== u); const r = { ...(S.settings.roles || {}) }; delete r[u]; S.settings.roles = r; const us = { ...(S.settings.userStatus || {}) }; delete us[u]; S.settings.userStatus = us; if (S.me === u) S.me = S.settings.users[0]; Store.saveSettings(); }, "Remove"); },
+  delUser: el => { if (!guard() || !needRole(isAdmin)) return; const u = el.dataset.v; if (u === S.me) { toast("You can't remove yourself.", true); return; } confirmBox(`Remove ${esc(u)}?`, "Their records keep their owner name; they just won't appear in owner lists or rotations.", async () => { if (window.HEX_DELUSER) { try { await window.HEX_DELUSER(u); } catch (e) { toast(`Couldn't remove ${u}: ${e.message || e}`, true); return; } } S.settings.users = S.settings.users.filter(x => x !== u); const r = { ...(S.settings.roles || {}) }; delete r[u]; S.settings.roles = r; const us = { ...(S.settings.userStatus || {}) }; delete us[u]; S.settings.userStatus = us; Store.saveSettings(); }, "Remove"); },
   editPipe: el => pipeForm(el.dataset.id),
-  delPipe: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; const p = pipeById(el.dataset.id); const deals = S.data.deals.filter(d => pipeIdOf(d) === p.id); const dest = pipelines().find(x => x.id !== p.id); confirmBox(`Delete “${esc(p.name)}”?`, `${deals.length} deal(s) will move to “${esc(dest.name)}” (open deals go to its first stage).`, () => { S.settings.pipelines = pipelines().filter(x => x.id !== p.id); Store.saveSettings(); deals.forEach(d => saveRecord("deals", { ...clone(d), pipelineId: dest.id, stage: isOpenDeal(d) ? dest.stages[0].name : d.stage }, false)); if (S.pipe === p.id) S.pipe = dest.id; }); },
+  delPipe: el => { if (!guard() || !canDeleteSub("settings.pipelines")) { toast("You don't have permission to delete pipelines.", true); return; } const p = pipeById(el.dataset.id); const deals = S.data.deals.filter(d => pipeIdOf(d) === p.id); const dest = pipelines().find(x => x.id !== p.id); confirmBox(`Delete “${esc(p.name)}”?`, `${deals.length} deal(s) will move to “${esc(dest.name)}” (open deals go to its first stage).`, () => { S.settings.pipelines = pipelines().filter(x => x.id !== p.id); Store.saveSettings(); deals.forEach(d => saveRecord("deals", { ...clone(d), pipelineId: dest.id, stage: isOpenDeal(d) ? dest.stages[0].name : d.stage }, false, { skipPerm: true })); if (S.pipe === p.id) S.pipe = dest.id; }); },
   cfNew: () => cfForm(S.cfMod || "leads"),
   cfEdit: el => cfForm(S.cfMod || "leads", +el.dataset.i),
   cfDel: el => { if (!guard() || !needRole(isAdmin)) return; const m = S.cfMod || "leads"; const all = clone((S.settings.customFields || {})[m] || []); const f = all[+el.dataset.i]; confirmBox(`Delete field “${esc(f.l)}”?`, "The field disappears from forms and lists. Values already saved stay in the records and come back if you re-create a field with the same name.", () => { all.splice(+el.dataset.i, 1); S.settings.customFields = { ...(S.settings.customFields || {}), [m]: all }; applyCustomFields(); Store.saveSettings(); }); },
   fcMode: el => { S.fcMode = el.dataset.v; S.fcKey = null; scheduleRender(); },
   setTargets: () => targetsForm(),
+  permToggle: el => { const exp = permExpSet(); const k = el.dataset.k; if (exp.has(k)) exp.delete(k); else exp.add(k); scheduleRender(); },
+  permExpandAll: () => { const exp = permExpSet(); const all = ACCESS_TREE.every(t => exp.has(t.k)); exp.clear(); if (!all) ACCESS_TREE.forEach(t => exp.add(t.k)); scheduleRender(); },
+  permCancel: () => { S.permDraft = null; S.permDirty = false; scheduleRender(); toast("Unsaved permission changes discarded"); },
+  permSave: async () => {
+    if (!guard() || !needRole(isAdmin, "Only an Admin can configure permissions.")) return;
+    if (!S.permDirty || !S.permDraft) return;
+    const ra = {};
+    const rp = {};
+    for (const r of PERM_ROLES) {
+      ra[r] = {};
+      rp[r] = {};
+      for (const t of ACCESS_TREE) {
+        for (const s of t.subs) {
+          const p = permCrud(r, s.k, S.permDraft);
+          ra[r][s.k] = { v: !!p.v, c: !!(p.v && p.c), e: !!(p.v && p.e), d: !!(p.v && p.d) };
+        }
+        const subVals = t.subs.map(s => ra[r][s.k]);
+        rp[r][t.k] = subVals.some(x => x.v);
+      }
+    }
+    S.settings.roleAccess = ra;
+    S.settings.rolePerms = rp;
+    await Store.saveSettings();
+    S.permDraft = null;
+    S.permDirty = false;
+    scheduleRender();
+    toast("Role permissions saved");
+  },
 });
 ACT.assignInvalid = el => assignInvalid(el.dataset.id ? [el.dataset.id] : [...lvState("invalidleads").sel]);
 // header button: the ticked leads, or else every unassigned lead in the current view and filters
@@ -4357,36 +4681,54 @@ const _recMenu = ACT.recMenu;
 ACT.recMenu = el => {
   const m = el.dataset.m, r = byId(m, el.dataset.id);
   if (noCreate(m) && r) { // no Clone: these records come only from the import
-    showMenu(el, [...(canTouch(m, r) ? [{ label: "Edit", icon: "edit", fn: () => openForm(m, r) }] : []),
-      ...(m === "invalidleads" && r.leadId ? [{ label: "Open in Leads", icon: "leads", fn: () => ACT.openMovedLead({ dataset: { id: r.id } }) }]
-        : m === "invalidleads" && canAssignInvalid() ? [{ label: "Assign to user", icon: "contacts", fn: () => assignInvalid([r.id]) }] : []),
-      ...(isAdmin() ? ["-", { label: "Delete", icon: "trash", fn: () => confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” will be permanently removed.`, () => { deleteRecord(m, r.id); S.detail = null; scheduleRender(); }) }] : [])]);
+    showMenu(el, [...(canEdit(m, r) ? [{ label: "Edit", icon: "edit", fn: () => openForm(m, r) }] : []),
+    ...(m === "invalidleads" && r.leadId ? [{ label: "Open in Leads", icon: "leads", fn: () => ACT.openMovedLead({ dataset: { id: r.id } }) }]
+      : m === "invalidleads" && canAssignInvalid() ? [{ label: "Assign to user", icon: "contacts", fn: () => assignInvalid([r.id]) }] : []),
+    ...(canDelete(m, r) ? ["-", { label: "Delete", icon: "trash", fn: () => confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” will be permanently removed.`, () => { deleteRecord(m, r.id); S.detail = null; scheduleRender(); }) }] : [])]);
     return;
   }
   if (m === "invoices" && r) {
-    const items = [{ label: "Mark as paid", icon: "check", fn: () => ACT.markPaid({ dataset: { id: r.id } }) }, { label: "Cancel invoice", icon: "x", fn: () => confirmBox("Cancel invoice?", "The invoice stays on record with status Cancelled.", () => saveRecord("invoices", { ...clone(r), status: "Cancelled" }, false), "Cancel invoice") }];
-    showMenu(el, [...items, "-", { label: "More…", icon: "more", fn: () => setTimeout(() => _recMenu(el), 0) }]); return;
+    const canUpd = canEdit("invoices", r) || canEditSub("invoices.payments");
+    const items = canUpd ? [{ label: "Mark as paid", icon: "check", fn: () => ACT.markPaid({ dataset: { id: r.id } }) }, { label: "Cancel invoice", icon: "x", fn: () => confirmBox("Cancel invoice?", "The invoice stays on record with status Cancelled.", () => saveRecord("invoices", { ...clone(r), status: "Cancelled" }, false), "Cancel invoice") }] : [];
+    if (items.length) { showMenu(el, [...items, "-", { label: "More…", icon: "more", fn: () => setTimeout(() => _recMenu(el), 0) }]); return; }
   }
-  if (r && !canTouch(m, r)) { showMenu(el, [{ label: "Clone", icon: "copy", fn: () => { const c = clone(r); delete c.id; delete c.number; delete c.timeline; c.owner = S.me; openForm(m, null, c); } }]); return; }
+  if (r && !canEdit(m, r) && !canDelete(m, r)) {
+    if (canCreate(m) && !noCreate(m)) { showMenu(el, [{ label: "Clone", icon: "copy", fn: () => { const c = clone(r); delete c.id; delete c.number; delete c.timeline; c.owner = S.me; openForm(m, null, c); } }]); }
+    else showMenu(el, [{ label: "No actions available", icon: "lock", fn: () => { } }]);
+    return;
+  }
   _recMenu(el);
 };
 const _massDelete = ACT.massDelete;
-ACT.massDelete = el => { if (!needRole(isAdmin, "Only an Admin can delete.")) return; _massDelete(el); };
+ACT.massDelete = el => { const m = el.dataset.m; if (!canDelete(m)) { toast("You don't have permission to delete records.", true); return; } _massDelete(el); };
 Object.assign(CHANGE, {
   setPipe: el => { S.pipe = el.value; scheduleRender(); },
   attUpload: el => uploadAttachments(el),
   tplCtx: el => { const [m, id] = el.value.split(":"); S.tplCtx = el.value ? { m, id } : null; scheduleRender(); },
-  setRole: async el => { if (!guard() || !needRole(isAdmin)) { scheduleRender(); return; } const u = el.dataset.u, role = el.value; if (window.HEX_SETROLE) { try { await window.HEX_SETROLE(u, role); } catch (e) { toast(`Couldn't change the role: ${e.message || e}`, true); scheduleRender(); return; } } S.settings.roles = { ...(S.settings.roles || {}), [u]: role }; Store.saveSettings(); toast(`${u} is now ${role}`); },
-  setRolePerm: el => {
-    if (!guard() || !needRole(isAdmin)) { scheduleRender(); return; }
-    const r = el.dataset.r, m = el.dataset.m, on = !!el.checked;
-    if (!PERM_ROLES.includes(r) || !PERM_MODULES.some(x => x[0] === m)) return;
-    const cur = clone(S.settings.rolePerms || {});
-    cur[r] = { ...(cur[r] || {}), [m]: on };
-    S.settings.rolePerms = cur;
-    Store.saveSettings();
-    const label = PERM_MODULES.find(x => x[0] === m)?.[1] || m;
-    toast(`${r}: ${label} ${on ? "enabled" : "hidden"}`);
+  setRole: async el => { if (!guard() || !needRole(isAdmin)) { scheduleRender(); return; } const u = el.dataset.u, role = el.value; if (u === S.me) { toast("You can't change your own role.", true); scheduleRender(); return; } if (window.HEX_SETROLE) { try { await window.HEX_SETROLE(u, role); } catch (e) { toast(`Couldn't change the role: ${e.message || e}`, true); scheduleRender(); return; } } S.settings.roles = { ...(S.settings.roles || {}), [u]: role }; Store.saveSettings(); toast(`${u} is now ${role}`); },
+  permRole: el => {
+    if (!isAdmin()) { scheduleRender(); return; }
+    S.permRole = ["Admin", ...PERM_ROLES].includes(el.value) ? el.value : "Admin";
+    scheduleRender();
+  },
+  permDraft: el => {
+    // Only an Admin can grant or remove permissions via checking/unchecking the UI checkboxes.
+    if (!guard() || !needRole(isAdmin, "Only an Admin can configure permissions.")) { scheduleRender(); return; }
+    const r = el.dataset.r, k = el.dataset.k, op = el.dataset.op, on = !!el.checked;
+    if (!PERM_ROLES.includes(r) || !["v", "c", "e", "d"].includes(op)) { scheduleRender(); return; }
+    const draft = ensurePermDraft();
+    const applySub = (subKey, val) => {
+      const cur = draft.roleAccess[r][subKey] || permCrud(r, subKey, draft);
+      const next = { ...cur, [op]: val };
+      if (op === "v" && !val) { next.c = false; next.e = false; next.d = false; }
+      if (op !== "v" && val) next.v = true;
+      draft.roleAccess[r][subKey] = next;
+    };
+    const pNode = ACCESS_MAP[k];
+    if (pNode?.subs?.length) pNode.subs.forEach(s => applySub(s.k, on));
+    else applySub(k, on);
+    S.permDirty = true;
+    scheduleRender();
   },
   setUserStatus: el => { if (!guard() || !needRole(isAdmin)) { scheduleRender(); return; } const u = el.dataset.u, status = el.value === "Inactive" ? "Inactive" : "Active"; const next = { ...(S.settings.userStatus || {}) }; if (status === "Inactive") next[u] = "Inactive"; else delete next[u]; S.settings.userStatus = next; Store.saveSettings(); toast(`${u} is now ${status} for auto-assign`); },
   cfMod: el => { S.cfMod = el.value; scheduleRender(); },
@@ -4402,6 +4744,7 @@ Object.assign(ACT, {
   signOut: () => window.HEX_SIGNOUT && window.HEX_SIGNOUT(),
   changePw: () => window.HEX_CHANGEPW && window.HEX_CHANGEPW(),
   accountMenu: (el, e) => accountMenu(el, e),
+  notifMenu: (el, e) => notifMenu(el, e),
   resetPw: el => window.HEX_RESETPW && window.HEX_RESETPW(el.dataset.v),
   editProfile: el => { if (needRole(isAdmin)) editProfile(el.dataset.v); },
   combo: el => openCombo(el),
@@ -4444,10 +4787,10 @@ Object.assign(CHANGE, {
 
 // fields shown first when creating a record; everything else sits under "More details"
 const QUICK = {
-  leads: ["fullName", "company", "phone", "phones", "email", "city", "state", "adName", "productId", "trucks", "devices", "leadSource", "leadStatus", "nfd", "rating", "owner"],
+  leads: ["fullName", "leadCreatedAt", "company", "phone", "phones", "email", "city", "state", "adName", "productId", "trucks", "devices", "leadSource", "leadStatus", "nfd", "rating", "owner"],
   contacts: ["firstName", "lastName", "accountId", "phone", "phones", "email", "title", "owner"],
   accounts: ["name", "phone", "industry", "type", "city", "owner"],
-  deals: ["name", "accountId", "contactId", "amount", "closingDate", "pipelineId", "stage", "owner"],
+  deals: ["name", "accountId", "contactId", "amount", "annualRevenue", "closingDate", "pipelineId", "stage", "owner"],
   tasks: ["subject", "dueDate", "reminder", "priority", "related", "owner"],
   meetings: ["title", "start", "end", "location", "related", "owner"],
   calls: ["subject", "callType", "callStart", "duration", "result", "related"],
@@ -4461,7 +4804,7 @@ const QUICK_SET = { leads: ["leadStatus", "rating"], deals: ["stage"], tasks: ["
 
 // step-by-step status path shown at the top of a record
 const PATHS = {
-  leads: { k: "leadStatus", steps: ["Not Contacted", "Prospecting", "Engaged", "Qualified", "Negotiation/Proposal Sent", "Closed Won"], other: ["Closed Lost", "Junk"] },
+  leads: { k: "leadStatus", steps: ["Not Contacted", "Prospecting", "Engaged", "Qualified", "Negotiation", "Closed Won"], other: ["Closed Lost", "Junk"] },
   tasks: { k: "status", steps: ["Not Started", "In Progress", "Waiting for input", "Completed"], other: ["Deferred"] },
   cases: { k: "status", steps: ["New", "On Hold", "Escalated", "Closed"], other: [] },
   quotes: { k: "stage", steps: ["Draft", "Delivered", "Negotiation", "Confirmed", "Closed Won"], other: ["On Hold", "Closed Lost"] },
@@ -4478,19 +4821,20 @@ function optionsOf(m, k, r) {
 function pathBar(m, r) {
   const P = PATHS[m]; if (!P) return "";
   const cur = r[P.k]; const idx = P.steps.indexOf(cur); const off = idx < 0;
+  const dis = canEdit(m, r) ? "" : "disabled";
   const steps = P.steps.map((s, i) => {
     const cls = off ? "" : i < idx ? "done" : i === idx ? (s === "Closed Won" || s === "Completed" || s === "Closed" || s === "Complete" ? "won" : "cur") : "";
-    return `<button data-act="setField" data-m="${m}" data-id="${r.id}" data-k="${P.k}" data-v="${esc(s)}" class="${cls}" title="Set to ${esc(s)}">${i < idx && !off ? "✓ " : ""}${esc(s)}</button>`;
+    return `<button ${dis} data-act="setField" data-m="${m}" data-id="${r.id}" data-k="${P.k}" data-v="${esc(s)}" class="${cls}" title="Set to ${esc(s)}">${i < idx && !off ? "✓ " : ""}${esc(s)}</button>`;
   }).join("");
-  const other = P.other.length ? `<button data-act="pathOther" data-m="${m}" data-id="${r.id}" class="${off ? (BAD_END.has(cur) ? "lost" : "cur") : ""}">${off ? esc(cur || "Other") : "Other"} ▾</button>` : "";
-  const convert = m === "leads" ? `<button class="go" data-act="convertLead" data-id="${r.id}">Convert ▸</button>` : "";
+  const other = P.other.length ? `<button ${dis} data-act="pathOther" data-m="${m}" data-id="${r.id}" class="${off ? (BAD_END.has(cur) ? "lost" : "cur") : ""}">${off ? esc(cur || "Other") : "Other"} ▾</button>` : "";
+  const convert = m === "leads" && canEdit("leads", r) && canCreate("contacts") ? `<button class="go" data-act="convertLead" data-id="${r.id}">Convert ▸</button>` : "";
   return `<div class="stages path">${steps}${other}${convert}</div>`;
 }
 
 // list cells: status pills become one-click dropdowns
 function cellVal(m, r, k) {
   if (k === "leadCreatedAt") return r[k] ? esc(fmtDate(String(r[k]).slice(0, 10))) : "—"; // lists show the date only
-  if ((QUICK_SET[m] || []).includes(k) && !S.readOnly && canTouch(m, r)) return `<button class="pillBtn" data-act="quickSet" data-m="${m}" data-id="${r.id}" data-k="${k}" title="Change ${esc(fieldOf(m, k)?.l || k)}">${showVal(m, r, k)}<span class="car">▾</span></button>`;
+  if ((QUICK_SET[m] || []).includes(k) && !S.readOnly && canEdit(m, r)) return `<button class="pillBtn" data-act="quickSet" data-m="${m}" data-id="${r.id}" data-k="${k}" title="Change ${esc(fieldOf(m, k)?.l || k)}">${showVal(m, r, k)}<span class="car">▾</span></button>`;
   return showVal(m, r, k);
 }
 function quickSetMenu(el) {
@@ -4502,7 +4846,7 @@ function quickSetMenu(el) {
 }
 function setField(m, id, k, v) {
   const r = byId(m, id); if (!r || r[k] === v || !guard()) return;
-  if (!canTouch(m, r)) { toast("You can only change your own records.", true); return; }
+  if (!canEdit(m, r)) { toast("You don't have permission to edit this record.", true); return; }
   const next = { ...clone(r), [k]: v };
   if (m === "leads" && k === "leadStatus") {
     if (v === "Closed Lost") { askLostReason(next); return; }
@@ -4535,8 +4879,8 @@ function rowActs(m, r) {
     out.push(`<button class="iconBtn wa" data-act="${DOC_MODS.includes(m) ? "waDoc" : "waRow"}" data-m="${m}" data-id="${r.id}" title="WhatsApp" aria-label="WhatsApp">${ic("whatsapp")}</button>`);
     out.push(`<button class="iconBtn" data-act="mailRow" data-m="${m}" data-id="${r.id}" title="Email" aria-label="Email">${ic("mail")}</button>`);
   }
-  if (m === "tasks" && r.status !== "Completed") out.push(`<button class="btn sm" data-act="completeTask" data-id="${r.id}" title="Mark complete">${ic("check")}Done</button>`);
-  if (m === "invoices" && !["Paid", "Cancelled"].includes(invStatus(r))) out.push(`<button class="btn sm" data-act="recordPayment" data-id="${r.id}">${ic("rupee")}Pay</button>`);
+  if (m === "tasks" && r.status !== "Completed" && canEdit("tasks", r)) out.push(`<button class="btn sm" data-act="completeTask" data-id="${r.id}" title="Mark complete">${ic("check")}Done</button>`);
+  if (m === "invoices" && !["Paid", "Cancelled"].includes(invStatus(r)) && (canCreateSub("invoices.payments") || canEditSub("invoices.payments"))) out.push(`<button class="btn sm" data-act="recordPayment" data-id="${r.id}">${ic("rupee")}Pay</button>`);
   return out.length ? `<div class="rowActs">${out.join("")}</div>` : "";
 }
 
@@ -4544,14 +4888,14 @@ function rowActs(m, r) {
 function renderLeadsBoard() {
   const st = lvState("leads"); const rows = listRows("leads");
   const COLS = [...PATHS.leads.steps, ...PATHS.leads.other];
-  const colColor = s => ({ "Not Contacted": "#8aa4d6", Prospecting: "#c77700", Engaged: "#4f7be0", Qualified: "#1f9d61", "Negotiation/Proposal Sent": "#7b4dd6", "Closed Won": "#0f7b4a" }[s] || "#d23f3f");
+  const colColor = s => ({ "Not Contacted": "#8aa4d6", Prospecting: "#c77700", Engaged: "#4f7be0", Qualified: "#1f9d61", Negotiation: "#7b4dd6", "Closed Won": "#0f7b4a" }[s] || "#d23f3f");
   const cols = COLS.map(s => {
     const ls = rows.filter(r => (r.leadStatus || "Not Contacted") === s);
     return `<div class="kcol" data-drop="${esc(s)}"><div class="kh" style="--c:${colColor(s)}"><b>${esc(s)}</b><small>${ls.length} lead${ls.length === 1 ? "" : "s"}</small></div>
-      <div class="kbody">${ls.map(r => `<div class="kc" draggable="true" data-drag="${r.id}" data-open="leads:${r.id}">
+      <div class="kbody">${ls.map(r => `<div class="kc" draggable="${canEdit("leads", r) ? "true" : "false"}" data-drag="${r.id}" data-open="leads:${r.id}">
         <div class="nm">${esc(MODULES.leads.title(r))}</div><div class="ln"><span>${esc(r.company || "—")}</span>${(S.settings.scoring || []).some(x => x.module === "leads") ? scoreChip(scoreOf("leads", r)) : ""}</div>
         <div class="ln"><span>${esc(r.phone || r.email || "")}</span></div>
-        <div class="ln"><span>${ownerChip(r.owner)}</span>${s === "Qualified" ? `<button class="btn sm pri" data-act="convertLead" data-id="${r.id}">Convert</button>` : ""}</div></div>`).join("")}</div></div>`;
+        <div class="ln"><span>${ownerChip(r.owner)}</span>${s === "Qualified" && canEdit("leads", r) && canCreate("contacts") ? `<button class="btn sm pri" data-act="convertLead" data-id="${r.id}">Convert</button>` : ""}</div></div>`).join("")}</div></div>`;
   }).join("");
   return `${moduleHeader("leads", `<input class="q viewSel" style="font-weight:400;min-width:220px" placeholder="Search leads…" value="${esc(st.q)}" data-input="lvq" data-m="leads" data-keep="lbq">`)}
     <div class="kb" data-board="leads:leadStatus">${cols}</div><p class="hint">Drag a card to another column to change its status. Qualified leads show a Convert button. Moving a lead to Closed Lost asks for the reason.</p>`;
@@ -4577,7 +4921,7 @@ function findDups(m, rec) {
 
 // ---------- Home: quick actions + getting-started checklist (Admins)
 function homeQuick() {
-  return `<div class="qa">${[["leads", "Lead"], ["deals", "Deal"], ["tasks", "Task"], ["meetings", "Meeting"], ["proformas", "Proforma"], ["invoices", "Invoice"]].filter(([m]) => canOpen(m)).map(([m, l]) => `<button class="btn" data-act="create" data-m="${m}">${ic("plus")}${l}</button>`).join("")}</div>`;
+  return `<div class="qa">${[["leads", "Lead"], ["deals", "Deal"], ["tasks", "Task"], ["meetings", "Meeting"], ["proformas", "Proforma"], ["invoices", "Invoice"]].filter(([m]) => canOpen(m) && canCreate(m)).map(([m, l]) => `<button class="btn" data-act="create" data-m="${m}">${ic("plus")}${l}</button>`).join("")}</div>`;
 }
 function gettingStarted() {
   if (!isAdmin()) return "";
@@ -4791,6 +5135,7 @@ function payBar(r) {
 // ---------- record a full or partial payment
 function recordPayment(id) {
   const r = byId("invoices", id); if (!r || !guard()) return;
+  if (!canCreateSub("invoices.payments") && !canEditSub("invoices.payments")) { toast("You don't have permission to record payments.", true); return; }
   const total = lineTotals(r).total, paid = paidOf(r), bal = Math.max(0, balanceOf(r));
   openModal(`<div class="mh"><h2>${ic("rupee")} Receive payment · ${esc(r.number)}</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px">
@@ -4820,7 +5165,7 @@ function recordPayment(id) {
     const fullyPaid = balanceOf(rec) <= 0.5;
     rec.status = fullyPaid ? "Paid" : "Partially Paid";
     rec.timeline = [...(rec.timeline || []), tlEntry(`${fullyPaid ? "Payment" : "Part payment"} of ${money(amt)} received (${$("#pyMode").value})${fullyPaid ? "" : ` — ${money(balanceOf(rec))} still due`}`)];
-    saveRecord("invoices", rec, false, { force: true });
+    saveRecord("invoices", rec, false, { force: true, skipPerm: true });
     const thanks = $("#pyThanks").checked;
     closeModal(); toast(fullyPaid ? "Payment saved — invoice fully paid ✓" : `Part payment saved — ${money(balanceOf(rec))} still due`);
     if (thanks) setTimeout(() => { openWhatsApp("invoices", id); const opt = [...$("#waTpl").options].find(o => /payment received/i.test(o.textContent)); if (opt) { $("#waTpl").value = opt.value; $("#waTpl").dispatchEvent(new Event("change")); } }, 150);
@@ -4858,7 +5203,7 @@ function ACT_LOG_WA(m, id, how) { logMessage(m, id, `💬 WhatsApp ${how} · ${d
 // ---------- call attempts + next follow-up
 function bumpAttempt(m, id, k) {
   const r = byId(m, id); if (!r || !guard()) return;
-  if (!canTouch(m, r)) { toast("You can only edit your own records.", true); return; }
+  if (!canEdit(m, r)) { toast("You don't have permission to edit this record.", true); return; }
   const n = (Number(r[k]) || 0) + 1;
   const rec = { ...clone(r), [k]: n, lastAttempt: nowStr() };
   if (m === "leads" && (!r.leadStatus || r.leadStatus === "Not Contacted")) rec.leadStatus = "Prospecting";
@@ -4878,7 +5223,7 @@ function bumpAttempt(m, id, k) {
     if (m === "leads" && /interested$/.test(out) && !/not/.test(out) && ["Not Contacted", "Prospecting"].includes(cur.leadStatus)) cur.leadStatus = "Engaged";
     if (m === "leads" && /not interested/.test(out)) { cur.leadStatus = "Closed Lost"; if (!String(cur.lostReason || "").trim()) cur.lostReason = "Not interested" + (note ? ` — ${note}` : ""); }
     saveRecord(m, cur, false);
-    Store.put("notes", { id: uid("not"), module: m, recordId: id, text: `📞 Call attempt #${n}: ${out}${note ? ` — ${note}` : ""}${cur.nfd ? `\nNext follow-up: ${fmtDT(cur.nfd)}` : ""}`, by: S.me, at: nowStr() });
+    Store.put("notes", { id: uid("not"), module: m, recordId: id, kind: "call", text: `📞 Call attempt #${n}: ${out}${note ? ` — ${note}` : ""}${cur.nfd ? `\nNext follow-up: ${fmtDT(cur.nfd)}` : ""}`, by: S.me, at: nowStr() });
     closeModal(); toast(cur.nfd ? `Follow-up set for ${fmtDT(cur.nfd)}` : "Saved");
   };
 }
@@ -4917,6 +5262,7 @@ function dueReminders() {
 let _remShown = new Set();
 function checkReminders() {
   const list = dueReminders();
+  updateNotifBadge();
   let stack = $("#remStack"); if (!stack) { stack = document.createElement("div"); stack.id = "remStack"; stack.setAttribute("aria-live", "polite"); document.body.appendChild(stack); }
   const keys = new Set(list.map(x => x.key));
   $$(".remCard", stack).forEach(c => { if (!keys.has(c.dataset.key)) c.remove(); });
@@ -4942,8 +5288,8 @@ function remAct(card, act, btn) {
   if (act === "snooze") {
     showMenu(btn, [["5 minutes", 5], ["10 minutes", 10], ["30 minutes", 30], ["1 hour", 60], ["Tomorrow 10 AM", -1]].map(([l, n]) => ({
       label: l, fn: () => {
-      let t = Date.now() + n * 60000; if (n < 0) { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(10, 0, 0, 0); t = d.getTime(); }
-      const s2 = remState(); s2[key] = t; remSave(s2); _remShown.delete(key); close(); toast(`Snoozed until ${fmtDT(localDT(new Date(t)))}`);
+        let t = Date.now() + n * 60000; if (n < 0) { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(10, 0, 0, 0); t = d.getTime(); }
+        const s2 = remState(); s2[key] = t; remSave(s2); _remShown.delete(key); close(); toast(`Snoozed until ${fmtDT(localDT(new Date(t)))}`);
       }
     })));
   }
@@ -4964,7 +5310,216 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-rem]"); if (!b) return;
   const card = b.closest(".remCard"); if (card) remAct(card, b.dataset.rem, b);
 });
-setInterval(() => { if (S.mode !== "loading") checkReminders(); }, 15000);
+setInterval(() => {
+  if (S.mode !== "loading") {
+    checkReminders();
+    if (S.detail && $("#rel-notes")) scheduleRender();
+  }
+}, 15000);
+
+// ---------- call-linked 24h note editing + header notifications
+const CALL_EDIT_WINDOW_MS = 24 * 60 * 60 * 1000;
+const CALL_DIAL_STORE = "hex.callDial.v1";
+const NOTIF_SEEN_STORE = "hex.notifSeen.v1";
+
+function parseLocalTs(s) {
+  if (!s) return NaN;
+  const t = Date.parse(String(s).trim().replace(" ", "T"));
+  return Number.isFinite(t) ? t : NaN;
+}
+function readCallDials() { try { return JSON.parse(localStorage.getItem(CALL_DIAL_STORE) || "{}"); } catch (e) { return S._callDials || {}; } }
+function markCallDial(m, id) {
+  const next = readCallDials();
+  next[`${m}:${id}`] = Date.now();
+  S._callDials = next;
+  try { localStorage.setItem(CALL_DIAL_STORE, JSON.stringify(next)); } catch (e) { }
+}
+const isCallNote = n => !!n && (n.kind === "call" || /^📞\s*Call attempt/i.test(String(n.text || "")));
+const isAuditAttachmentNote = n => !!n && (n.kind === "attachment" || /^📄\s*PDF attached:/i.test(String(n.text || "")));
+
+function lastRecordCallMs(pm, rec) {
+  if (!pm || !rec) return NaN;
+  const candidates = [];
+  const pushTs = v => { const t = typeof v === "number" ? v : parseLocalTs(v); if (Number.isFinite(t)) candidates.push(t); };
+  if (pm === "calls") pushTs(rec.callStart || rec.createdAt);
+  if (rec.lastAttempt) pushTs(rec.lastAttempt);
+  for (const c of S.data.calls || []) {
+    if (c.relatedModule === pm && c.relatedId === rec.id) pushTs(c.callStart || c.createdAt);
+  }
+  for (const n of S.data.notes || []) {
+    if (n.module === pm && n.recordId === rec.id && isCallNote(n)) pushTs(n.at);
+  }
+  const dialAt = readCallDials()[`${pm}:${rec.id}`];
+  if (Number.isFinite(dialAt)) candidates.push(dialAt);
+  const now = Date.now();
+  const valid = candidates.filter(t => t <= now + 5 * 60000);
+  return valid.length ? Math.max(...valid) : NaN;
+}
+
+function canEditCallNote(pm, rec, n) {
+  if (!pm || !rec || !n || S.readOnly || !canEdit(pm, rec)) return false;
+  if (isAuditAttachmentNote(n)) return false;
+  const now = Date.now();
+  const noteAt = parseLocalTs(n.at);
+  if (!Number.isFinite(noteAt) || noteAt > now + 5 * 60000) return false;
+  if (now - noteAt > CALL_EDIT_WINDOW_MS) return false;
+  if (pm === "calls" || isCallNote(n)) return true;
+  const callAt = lastRecordCallMs(pm, rec);
+  if (!Number.isFinite(callAt)) return false;
+  return now - callAt <= CALL_EDIT_WINDOW_MS && Math.abs(noteAt - callAt) <= CALL_EDIT_WINDOW_MS;
+}
+
+function noteEditDisabledReason(pm, rec, n) {
+  if (S.readOnly || !canEdit(pm, rec)) return "You don't have permission to edit notes on this record";
+  if (isAuditAttachmentNote(n)) return "Attachment logs cannot be edited";
+  const now = Date.now();
+  const noteAt = parseLocalTs(n.at);
+  if (Number.isFinite(noteAt) && now - noteAt > CALL_EDIT_WINDOW_MS) return "Edit disabled — 24-hour edit window has expired";
+  const callAt = lastRecordCallMs(pm, rec);
+  if (!Number.isFinite(callAt) || now - callAt > CALL_EDIT_WINDOW_MS) return "Edit enables only when making a call for this record (24h window)";
+  return "Edit disabled — 24-hour call window expired";
+}
+
+function openEditNoteModal(noteId) {
+  const n = byId("notes", noteId);
+  const pm = n?.module;
+  const rec = pm ? byId(pm, n.recordId) : null;
+  if (!n || !rec || !guard()) return;
+  if (!canEditCallNote(pm, rec, n)) { toast(noteEditDisabledReason(pm, rec, n), true); return; }
+  const leftMs = Math.max(0, CALL_EDIT_WINDOW_MS - (Date.now() - parseLocalTs(n.at)));
+  const hrs = Math.floor(leftMs / 3600000), mins = Math.floor((leftMs % 3600000) / 60000);
+  const leftLabel = hrs > 0 ? `${hrs}h ${mins}m left` : `${Math.max(1, mins)}m left`;
+  openModal(`<div class="mh"><h2>Edit note</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
+    <div class="mb" style="padding-top:14px">
+      <p class="hint" style="margin:0 0 10px">Call-linked note edit window: <b>${esc(leftLabel)}</b> (disables 24 hours after the call).</p>
+      <div class="fg"><div class="fi w"><label>Note</label><textarea id="enText" rows="5">${esc(n.text || "")}</textarea></div></div>
+    </div>
+    <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="enSave">Save changes</button></div>`, "sm");
+  $("#enSave").onclick = () => {
+    const latest = byId("notes", noteId);
+    const curRec = latest?.module ? byId(latest.module, latest.recordId) : null;
+    if (!latest || !curRec || !canEditCallNote(latest.module, curRec, latest)) {
+      closeModal();
+      toast("Edit window expired (24 hours after call).", true);
+      scheduleRender();
+      return;
+    }
+    const nextText = $("#enText").value.trim();
+    if (!nextText) { $("#enText").focus(); toast("Note text cannot be empty", true); return; }
+    Store.put("notes", { ...clone(latest), text: nextText, editedAt: nowStr(), editedBy: S.me });
+    closeModal();
+    toast("Note updated");
+  };
+}
+
+function notifSeenState() { try { return JSON.parse(localStorage.getItem(NOTIF_SEEN_STORE) || "{}"); } catch (e) { return S._notifSeen || {}; } }
+function saveNotifSeen(st) { S._notifSeen = st; try { localStorage.setItem(NOTIF_SEEN_STORE, JSON.stringify(st)); } catch (e) { } }
+
+function collectNotifications() {
+  if (S.mode === "loading") return [];
+  const items = []; const seenIds = new Set(); const today = todayStr(); const rem = remState(); const seen = notifSeenState();
+  for (const x of dueReminders()) {
+    const uidKey = `${x.m}:${x.r.id}:${x.when}`;
+    seenIds.add(`${x.m}:${x.r.id}`);
+    const sub = x.m === "leads" ? [x.r.company, x.r.phone || x.r.mobile].filter(Boolean).join(" · ") : relatedLabel(x.r);
+    items.push({ key: uidKey, m: x.m, id: x.r.id, kind: x.kind, title: MODULES[x.m].title(x.r), sub, when: x.when, due: true, unread: !seen[uidKey] });
+  }
+  for (const t of S.data.tasks || []) {
+    if (t.owner === S.me && t.status !== "Completed" && String(t.dueDate || "").slice(0, 10) === today && !seenIds.has(`tasks:${t.id}`)) {
+      const k = `tasks:${t.id}:${t.dueDate}`;
+      if (rem[k] === "done") continue;
+      seenIds.add(`tasks:${t.id}`);
+      items.push({ key: k, m: "tasks", id: t.id, kind: "Task due today", title: MODULES.tasks.title(t), sub: relatedLabel(t), when: t.dueDate, due: false, unread: !seen[k] });
+    }
+  }
+  for (const l of S.data.leads || []) {
+    if (l.owner !== S.me || LEAD_DONE.includes(l.leadStatus) || seenIds.has(`leads:${l.id}`)) continue;
+    if (String(l.nfd || "").slice(0, 10) === today) {
+      const k = `leads:${l.id}:${String(l.nfd).slice(0, 16)}`;
+      if (rem[k] === "done") continue;
+      seenIds.add(`leads:${l.id}`);
+      items.push({ key: k, m: "leads", id: l.id, kind: "Follow-up today", title: MODULES.leads.title(l), sub: [l.company, l.phone].filter(Boolean).join(" · "), when: l.nfd, due: false, unread: !seen[k] });
+    } else if (String(leadAssignDate(l) || "").slice(0, 10) === today && l.leadStatus === "Not Contacted") {
+      const k = `leadnew:${l.id}:${today}`;
+      if (rem[k] === "done") continue;
+      seenIds.add(`leads:${l.id}`);
+      items.push({ key: k, m: "leads", id: l.id, kind: "Lead assigned today", title: MODULES.leads.title(l), sub: [l.company, l.phone].filter(Boolean).join(" · "), when: leadAssignDate(l), due: false, unread: !seen[k] });
+    }
+  }
+  for (const mt of S.data.meetings || []) {
+    if (mt.owner === S.me && String(mt.start || "").slice(0, 10) === today && !seenIds.has(`meetings:${mt.id}`)) {
+      const k = `meetings:${mt.id}:${String(mt.start).slice(0, 16)}`;
+      if (rem[k] === "done") continue;
+      seenIds.add(`meetings:${mt.id}`);
+      items.push({ key: k, m: "meetings", id: mt.id, kind: "Meeting today", title: MODULES.meetings.title(mt), sub: relatedLabel(mt), when: mt.start, due: false, unread: !seen[k] });
+    }
+  }
+  return items.sort((a, b) => (b.due ? 1 : 0) - (a.due ? 1 : 0) || String(b.when || "").localeCompare(String(a.when || "")));
+}
+
+function updateNotifBadge() {
+  const btn = $("#notifBtn"), badge = $("#notifBadge");
+  if (!btn || !badge) return;
+  const items = collectNotifications();
+  const unread = items.filter(x => x.unread).length;
+  btn.classList.toggle("hasUnread", unread > 0);
+  btn.title = unread ? `${unread} notification${unread === 1 ? "" : "s"}` : "Notifications";
+  badge.hidden = unread === 0;
+  badge.textContent = unread > 99 ? "99+" : String(unread);
+}
+
+let notifDone = null;
+function notifMenu(anchor, ev) {
+  if (notifDone) { const open = $("#menu")?.dataset.for === "notif"; notifDone(); if (open) return; }
+  if (acctDone) acctDone();
+  closeMenu();
+  const items = collectNotifications();
+  const m = document.createElement("div");
+  m.className = "menu notifMenu"; m.id = "menu"; m.dataset.for = "notif"; m.setAttribute("role", "menu");
+  const listHtml = items.length
+    ? items.map((x, i) => `<button role="menuitem" class="notifItem ${x.due ? "due" : ""}" data-ni="${i}">
+        <span class="notifTop"><span class="notifKind">${esc(x.kind)}</span><span>${esc(x.when ? (x.when.length > 10 ? fmtDT(x.when) : fmtDate(x.when)) : "")}</span></span>
+        <span class="notifTitle">${esc(x.title)}</span>
+        ${x.sub ? `<span class="notifSub">${esc(x.sub)}</span>` : ""}
+      </button>`).join("")
+    : `<div class="notifEmpty">No notifications right now.</div>`;
+  m.innerHTML = `<div class="notifHead"><b>Notifications (${items.length})</b>${items.some(x => x.unread) ? `<button type="button" class="notifClear" data-nc="seen">Mark all read</button>` : ""}</div>
+    <div class="notifList">${listHtml}</div>`;
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, window.innerWidth - m.offsetWidth - 10)) + "px";
+  m.style.top = (r.bottom + 6) + "px";
+  anchor.setAttribute("aria-expanded", "true");
+  const done = () => { if ($("#menu") === m) closeMenu(); else m.remove(); anchor.setAttribute("aria-expanded", "false"); document.removeEventListener("click", off); document.removeEventListener("keydown", onKey); notifDone = null; };
+  notifDone = done;
+  const off = e => { if (!m.contains(e.target) && !anchor.contains(e.target)) done(); };
+  const onKey = e => { if (e.key === "Escape") { done(); anchor.focus(); } };
+  m.addEventListener("click", e => {
+    const cl = e.target.closest("[data-nc]");
+    if (cl) {
+      const seen = notifSeenState();
+      items.forEach(x => { seen[x.key] = 1; });
+      saveNotifSeen(seen);
+      updateNotifBadge();
+      done();
+      return;
+    }
+    const itEl = e.target.closest("[data-ni]");
+    if (!itEl) return;
+    const x = items[+itEl.dataset.ni];
+    if (x) {
+      const seen = notifSeenState();
+      seen[x.key] = 1;
+      saveNotifSeen(seen);
+      updateNotifBadge();
+      done();
+      openRecord(x.m, x.id);
+    }
+  });
+  document.addEventListener("keydown", onKey);
+  setTimeout(() => document.addEventListener("click", off), 0);
+  if (ev && ev.detail === 0) m.querySelector("button")?.focus();
+}
 
 Object.assign(ACT, {
   waDoc: el => waDoc(el.dataset.m, el.dataset.id),
@@ -5153,14 +5708,14 @@ function xlsxFor(m, rows, kind) {
   const S1 = sheetXml([head, ...data], { freeze: true, widths, colStyle, validations, headerHeight: 22, filter: true });
   // instructions
   const ins = [[{ v: `How to import ${M.label} into HEXAENNEA CRM`, s: 7 }], [""],
-    ["1. Fill in one row per " + M.one.toLowerCase() + " on the first sheet (“" + M.label + "”). Don't rename or reorder the header row."],
-    ["2. Columns marked * (magenta) are required. Columns with a ▾ have a drop-down list — pick from it."],
-    ["3. Save the file (Excel .xlsx or CSV both work) and upload it in the CRM: " + M.label + " → Import / Export → Bulk import."],
-    ["4. The CRM checks every row before importing and shows you any problems first. Nothing is saved until you click Import."],
-    ["5. To update records in bulk: export to Excel, edit the rows, and import the file back. Rows that keep their Record ID update the existing record; rows with a blank Record ID are added as new."],
-    [""], [{ v: "Column", s: 1 }, { v: "Required", s: 1 }, { v: "What to enter", s: 1 }, { v: "Allowed values / example", s: 1 }],
-    ...fields.map(f => { const [what, ex] = fieldHelp(m, f); return [{ v: f.l, s: 5 }, f.req ? "Yes" : "", what, { v: ex, s: 3 }]; }),
-    [{ v: ID_HEAD, s: 5 }, "", "Filled in by the CRM on export. Leave blank for new records.", ""]];
+  ["1. Fill in one row per " + M.one.toLowerCase() + " on the first sheet (“" + M.label + "”). Don't rename or reorder the header row."],
+  ["2. Columns marked * (magenta) are required. Columns with a ▾ have a drop-down list — pick from it."],
+  ["3. Save the file (Excel .xlsx or CSV both work) and upload it in the CRM: " + M.label + " → Import / Export → Bulk import."],
+  ["4. The CRM checks every row before importing and shows you any problems first. Nothing is saved until you click Import."],
+  ["5. To update records in bulk: export to Excel, edit the rows, and import the file back. Rows that keep their Record ID update the existing record; rows with a blank Record ID are added as new."],
+  [""], [{ v: "Column", s: 1 }, { v: "Required", s: 1 }, { v: "What to enter", s: 1 }, { v: "Allowed values / example", s: 1 }],
+  ...fields.map(f => { const [what, ex] = fieldHelp(m, f); return [{ v: f.l, s: 5 }, f.req ? "Yes" : "", what, { v: ex, s: 3 }]; }),
+  [{ v: ID_HEAD, s: 5 }, "", "Filled in by the CRM on export. Leave blank for new records.", ""]];
   const S2 = sheetXml(ins, { widths: [30, 10, 46, 70] });
   const sheets = [{ name: M.label.slice(0, 31), xml: S1, filterName: `'${M.label.slice(0, 31)}'!$A$1:$${colName(head.length - 1)}$1` }, { name: "Instructions", xml: S2 }];
   if (lists.length) sheets.push({ name: "Lists", xml: sheetXml(listRows, { widths: lists.map(() => 26) }), hidden: false });
@@ -5242,7 +5797,7 @@ function cellIn(m, f, cell, ctx) {
 // ---------- the import wizard
 function importCsv(m) { bulkImport(m); }
 function bulkImport(m) {
-  if (!isManagerUp()) { toast("Only Managers and Admins can import.", true); return; }
+  if (!canImportMod(m)) { toast(`You don't have permission to import ${MODULES[m].label.toLowerCase()}.`, true); return; }
   if (noCreate(m)) { toast(`${MODULES[m].label} come only from the Google Sheet import`, true); return; }
   if (!guard()) return;
   const M = MODULES[m];
@@ -5325,7 +5880,8 @@ function bulkCheck() {
     const rec = {}; const errs = []; const id = idCol >= 0 ? String(row[idCol]?.v ?? "").trim() : "";
     const old = id ? byId(m, id) : null;
     if (id && !old) errs.push(`Record ID “${id}” isn't in the CRM (clear it to add as new)`);
-    if (old && !canTouch(m, old)) errs.push("You can't edit this record (it belongs to someone else)");
+    if (old && !canEdit(m, old)) errs.push("You don't have permission to edit this record");
+    if (!old && !canCreate(m)) errs.push("You don't have permission to create records");
     for (const [ci, k] of used) {
       const f = fieldOf(m, k); const r = cellIn(m, f, row[ci], ctx);
       if (r.err) errs.push(r.err); else { rec[k] = r.v; if (r.newAccount) newAccts.add(r.newAccount); }
@@ -5412,28 +5968,35 @@ async function bulkRun(ready) {
 // ---------- menus + settings card
 function bulkMenu(el, m) {
   const st = lvState(m); const sel = st.sel.size;
+  const imp = !DOC_MODS.includes(m) && !noCreate(m) && canImportMod(m);
+  const exp = canExportMod(m);
   showMenu(el, [
-    ...(DOC_MODS.includes(m) || noCreate(m) || !isManagerUp() ? [] : [{ label: "Bulk import from Excel / CSV…", icon: "upload", fn: () => bulkImport(m) }, { label: "Download blank template (Excel)", icon: "download", fn: () => downloadTemplate(m, "xlsx") }, { label: "Download blank template (CSV)", icon: "download", fn: () => downloadTemplate(m, "csv") }, "-"]),
-    { label: `Export this view to Excel (${listRows(m).length})`, icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") },
-    { label: "Export this view to CSV", icon: "download", fn: () => exportRows(m, listRows(m), "csv") },
-    ...(sel ? [{ label: `Export ${sel} selected to Excel`, icon: "download", fn: () => exportRows(m, S.data[m].filter(r => st.sel.has(r.id)), "xlsx") }] : []),
+    ...(imp ? [{ label: "Bulk import from Excel / CSV…", icon: "upload", fn: () => bulkImport(m) }, { label: "Download blank template (Excel)", icon: "download", fn: () => downloadTemplate(m, "xlsx") }, { label: "Download blank template (CSV)", icon: "download", fn: () => downloadTemplate(m, "csv") }, ...(exp ? ["-"] : [])] : []),
+    ...(exp ? [
+      { label: `Export this view to Excel (${listRows(m).length})`, icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") },
+      { label: "Export this view to CSV", icon: "download", fn: () => exportRows(m, listRows(m), "csv") },
+      ...(sel ? [{ label: `Export ${sel} selected to Excel`, icon: "download", fn: () => exportRows(m, S.data[m].filter(r => st.sel.has(r.id)), "xlsx") }] : []),
+    ] : []),
   ]);
 }
 function bulkCard() {
-  const opts = MOD_KEYS.filter(k => !noCreate(k)).map(k => `<option value="${k}" ${k === (S.bulkMod || "leads") ? "selected" : ""}>${esc(MODULES[k].label)}</option>`).join("");
+  const mods = MOD_KEYS.filter(k => !noCreate(k) && canOpen(k) && (canImportMod(k) || canExportMod(k)));
+  if (!mods.length) return "";
+  const cur = mods.includes(S.bulkMod) ? S.bulkMod : mods[0];
+  const opts = mods.map(k => `<option value="${k}" ${k === cur ? "selected" : ""}>${esc(MODULES[k].label)}</option>`).join("");
   return `<div class="card" style="margin-top:14px"><div class="cardH"><h3>${ic("upload")} Bulk import & export</h3></div><div class="cardB">
     <p class="hint" style="margin-top:0">Add or update hundreds of records at once. Download a template, fill it in Excel or Google Sheets, and upload it — every row is checked before anything is saved.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select id="bkMod" style="width:auto">${opts}</select>
-      ${isManagerUp() ? `<button class="btn pri" data-act="bkGo" data-v="import">${ic("upload")}Bulk import…</button>` : ""}<button class="btn" data-act="bkGo" data-v="tplx">${ic("download")}Excel template</button><button class="btn" data-act="bkGo" data-v="tplc">CSV template</button><button class="btn" data-act="bkGo" data-v="expx">${ic("download")}Export all to Excel</button></div></div></div>`;
+      ${mods.some(canImportMod) ? `<button class="btn pri" data-act="bkGo" data-v="import">${ic("upload")}Bulk import…</button>` : ""}<button class="btn" data-act="bkGo" data-v="tplx">${ic("download")}Excel template</button><button class="btn" data-act="bkGo" data-v="tplc">CSV template</button><button class="btn" data-act="bkGo" data-v="expx">${ic("download")}Export all to Excel</button></div></div></div>`;
 }
 Object.assign(ACT, {
-  bulkMenu: el => { if (isManagerUp()) bulkMenu(el, el.dataset.m); },
+  bulkMenu: el => { const m = el.dataset.m; if (canImportMod(m) || canExportMod(m)) bulkMenu(el, m); },
   bkGo: el => {
     const m = $("#bkMod").value; S.bulkMod = m;
-    if (el.dataset.v === "import") bulkImport(m);
-    if (el.dataset.v === "tplx") { if (DOC_MODS.includes(m)) toast("Quotes, proformas and invoices can't be bulk imported", true); else downloadTemplate(m, "xlsx"); }
-    if (el.dataset.v === "tplc") { if (DOC_MODS.includes(m)) toast("Quotes, proformas and invoices can't be bulk imported", true); else downloadTemplate(m, "csv"); }
-    if (el.dataset.v === "expx") exportRows(m, vis(m), "xlsx");
+    if (el.dataset.v === "import") { bulkImport(m); return; }
+    if (el.dataset.v === "tplx") { if (!canImportMod(m)) toast("You don't have import permission for this module.", true); else if (DOC_MODS.includes(m)) toast("Quotes, proformas and invoices can't be bulk imported", true); else downloadTemplate(m, "xlsx"); return; }
+    if (el.dataset.v === "tplc") { if (!canImportMod(m)) toast("You don't have import permission for this module.", true); else if (DOC_MODS.includes(m)) toast("Quotes, proformas and invoices can't be bulk imported", true); else downloadTemplate(m, "csv"); return; }
+    if (el.dataset.v === "expx") { if (!canExportMod(m)) toast("You don't have export permission for this module.", true); else exportRows(m, vis(m), "xlsx"); }
   },
 });
 
