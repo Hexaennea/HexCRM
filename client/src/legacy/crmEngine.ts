@@ -208,7 +208,7 @@ const MODULES = {
       F("phones", "More Phone Numbers", "phones", { w: 1 }),
       F("email", "Email", "email"), F("website", "Website", "url"),
       F("productId", "Product Interested", "lookup", { lk: "products" }),
-      F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("adName", "Ad Name"), F("leadCreatedAt", "Lead Created Time", "datetime"),
+      F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("adName", "Ad Name"), F("leadCreatedAt", "Lead Created Time", "datetime", { once: 1 }),
       F("leadStatus", "Lead Status", "select", { o: LEAD_STATUSES, def: "Not Contacted" }),
       F("lostReason", "Lost Reason", "textarea", { w: 1, showIf: r => r.leadStatus === "Closed Lost", reqIf: r => r.leadStatus === "Closed Lost" }),
       F("nfd", "Next Follow-up (NFD)", "datetime"), F("callAttempts", "Call Attempts", "counter"),
@@ -244,7 +244,8 @@ const MODULES = {
       F("accountId", "Account Name", "lookup", { lk: "accounts" }), F("title", "Title"), F("department", "Department"),
       F("email", "Email", "email"), F("phone", "Phone", "phone"), F("mobile", "Mobile", "phone"),
       F("phones", "More Phone Numbers", "phones", { w: 1 }),
-      F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("owner", "Contact Owner", "owner"),
+      F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("nfd", "Next Follow-up (NFD)", "datetime", { ro: 1 }),
+      F("owner", "Contact Owner", "owner"),
       ...ADDR("Address Information"),
       F("description", "Description", "textarea", { sec: "Description Information", w: 1 }),
     ],
@@ -561,6 +562,8 @@ function getVal(m, r, k) {
   if (k === "expectedRevenue" && m === "deals") return Math.round((Number(r.amount) || 0) * (Number(r.probability) || 0) / 100);
   if (k === "related") return relatedLabel(r);
   if (k === "pipelineId" && m === "deals") return pipeIdOf(r);
+  // a contact converted before NFD was copied over: take it from the follow-up task made at conversion
+  if (k === "nfd" && m === "contacts" && !r.nfd) { const t = (S.data.tasks || []).find(t => t.relatedModule === "contacts" && t.relatedId === r.id && /^Follow up: /.test(t.subject || "") && t.reminder); return t ? t.reminder : r.nfd; }
   return r[k];
 }
 // display text (plain) of a value — used for sort, search, csv, reports
@@ -1328,8 +1331,8 @@ function renderRelated(pm, rec, child) {
   if (child === "notes") {
     const notes = relRows("notes", pm, id);
     return `<div class="card sec" id="rel-notes"><div class="cardH"><h3>Notes</h3><span class="pill">${notes.length}</span></div><div class="cardB">
-      <div class="noteBox"><textarea id="noteText" placeholder="Add a note…" data-keep="note"></textarea><button class="btn pri" data-act="addNote" data-m="${pm}" data-id="${id}">Save</button></div>
-      ${notes.map(n => `<div class="note"><div class="h">${avatar(n.by)}<b style="color:var(--ink)">${esc(n.by)}</b><span>${esc(fmtAgo(n.at))}</span><span class="sp"></span>${isAdmin() ? `<button class="iconBtn" data-act="delNote" data-id="${n.id}" aria-label="Delete note">${ic("trash")}</button>` : ""}</div><div style="margin:6px 0 0 36px;white-space:pre-wrap">${esc(n.text)}</div></div>`).join("") || `<div class="muted" style="padding:6px 0">No notes yet.</div>`}
+      <div class="noteBox"><textarea id="noteText" placeholder="Add a note…" data-keep="note" data-note="${pm}:${id}">${esc(noteDraft(pm, id))}</textarea>${leadEditable(pm, rec) ? "" : `<button class="btn pri" data-act="addNote" data-m="${pm}" data-id="${id}">Save</button>`}</div>
+      ${notes.map(n => `<div class="note"><div class="h">${avatar(n.by)}<b style="color:var(--ink)">${esc(n.by || "—")}</b><span title="${esc(fmtAgo(n.at))}">${esc(fmtDT(n.at))}</span><span class="sp"></span>${isAdmin() ? `<button class="iconBtn" data-act="delNote" data-id="${n.id}" aria-label="Delete note">${ic("trash")}</button>` : ""}</div><div style="margin:6px 0 0 36px;white-space:pre-wrap">${esc(n.text)}</div></div>`).join("") || `<div class="muted" style="padding:6px 0">No notes yet.</div>`}
     </div></div>`;
   }
   if (child === "activities") {
@@ -1391,8 +1394,8 @@ function renderDetail(m, r) {
       <div class="fld"><div class="k">Last modified</div><div class="v">${esc(fmtDT(r.updatedAt))}</div></div></div></div>`;
   // notes sit right under the main information card for people records
   const notesUp = NOTES_UP.includes(m) && M.related.includes("notes");
-  const secHtml = sectionsOf(m).map((s, i) => (s.fields[0].t === "items" ? renderItemsView(m, r) : `<div class="card sec"><div class="cardH"><h3>${esc(s.name)}</h3></div><div class="fields">${s.fields.map(f => fieldView(m, r, f)).join("")}</div></div>`) + (notesUp && i === 0 ? renderRelated(m, r, "notes") : "")).join("");
-  const overview = `${notesUp ? secHtml : secs}${sys}${M.related.filter(c => !(notesUp && c === "notes")).map(c => renderRelated(m, r, c)).join("")}`;
+  const secHtml = sectionsOf(m).map((s, i) => (leadEditable(m, r) && s.fields[0].t !== "items" ? leadInfoCard(r, s) : s.fields[0].t === "items" ? renderItemsView(m, r) : `<div class="card sec"><div class="cardH"><h3>${esc(s.name)}</h3></div><div class="fields">${s.fields.map(f => fieldView(m, r, f)).join("")}</div></div>`) + (notesUp && i === 0 ? renderRelated(m, r, "notes") : "")).join("");
+  const overview = `${notesUp ? secHtml : secs}${sys}${M.related.filter(c => !(notesUp && c === "notes")).map(c => renderRelated(m, r, c)).join("")}${leadEditable(m, r) ? leadSaveBar(r) : ""}`;
   const timeline = renderTimeline(m, r);
   return `<div class="crumb"><a data-go="${M.activity ? "activities" : m}">${esc(M.label)}</a> › ${esc(M.title(r))}</div>
     <div class="card"><div class="dh">${avatar(M.title(r), "big")}<div><h1>${esc(M.title(r))}</h1><div class="sub">${esc(M.sub(r))}</div><div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${ownerChip(r.owner)}${SCORE_MODULES.includes(m) && (S.settings.scoring || []).some(x => x.module === m) ? scoreChip(scoreOf(m, r)) : ""}${m === "invoices" ? pill(invStatus(r)) : ""}</div></div><div class="acts">${acts}</div></div>
@@ -1403,7 +1406,7 @@ function renderDetail(m, r) {
 }
 function fieldView(m, r, f) {
   if (f.showIf && !f.showIf(r)) return "";
-  const editable = !f.ro && f.t !== "auto" && !S.readOnly && canEdit(m, r);
+  const editable = !f.ro && !f.once && f.t !== "auto" && !S.readOnly && canEdit(m, r);
   let v;
   if (f.t === "textarea") v = r[f.k] ? esc(r[f.k]) : `<span class="muted">—</span>`;
   else v = showVal(m, r, f.k);
@@ -1471,6 +1474,7 @@ function openForm(m, rec, prefill = {}) {
     if (m === "invoices") { data.taxPct = 18; data.items = []; }
     if (m === "proformas") { data.validUntil = addDays(todayStr(), 15); data.taxPct = 18; data.items = []; data.discType = "%"; data.terms = S.settings.proformaTerms || "1. Prices are valid until the date shown above.\n2. 100% advance payment along with the purchase order.\n3. Goods once sold will not be taken back."; }
     Object.assign(data, prefill);
+    if (m === "leads" && !data.leadCreatedAt) data.leadCreatedAt = nowStr().slice(0, 16); // defaults to now; editable only here
   }
   if (DOC_MODS.includes(m)) data.items = data.items || [];
   if (ASSIGN_MODULES.includes(m) && assignCfg(m).mode !== "off" && isNew && isManagerUp()) data.__autoOk = m;
@@ -1480,7 +1484,7 @@ function openForm(m, rec, prefill = {}) {
     if (f.t === "related") {
       return `<div class="fi w"><label>Related To</label><div class="rel2"><select id="relM">${ACT_MODS.map(x => `<option value="${x}" ${x === (data.relatedModule || "deals") ? "selected" : ""}>${MODULES[x].one}</option>`).join("")}</select><select id="relId"></select></div></div>`;
     }
-    return `<div class="fi ${f.w ? "w" : ""}" data-fi="${f.k}"${f.showIf && !f.showIf(data) ? ' style="display:none"' : ""}><label for="f_${f.k}">${esc(f.l)}${f.req || f.reqIf ? ' <span class="req">*</span>' : ""}</label>${f.ro ? `<input readonly style="background:#f5f7fb" value="${esc(showValPlain(m, data, f.k))}">` : inputFor(f, data[f.k], "", data)}</div>`;
+    return `<div class="fi ${f.w ? "w" : ""}" data-fi="${f.k}"${f.showIf && !f.showIf(data) ? ' style="display:none"' : ""}><label for="f_${f.k}">${esc(f.l)}${f.req || f.reqIf ? ' <span class="req">*</span>' : ""}</label>${f.ro || (f.once && !isNew) ? `<input readonly style="background:#f5f7fb" value="${esc(showValPlain(m, data, f.k))}">` : inputFor(f, data[f.k], "", data)}</div>`;
   };
   let secs;
   if (quick) {
@@ -1517,7 +1521,7 @@ function openForm(m, rec, prefill = {}) {
     let bad = false;
     $$(".fi.err", form).forEach(x => { x.classList.remove("err"); x.querySelector(".em")?.remove(); });
     for (const f of M.fields) {
-      if (f.t === "items" || f.t === "auto" || f.ro) continue;
+      if (f.t === "items" || f.t === "auto" || f.ro || (f.once && !isNew)) continue;
       if (f.t === "related") { out.relatedModule = relM.value; out.relatedId = relId.value; if (!relId.value) out.relatedModule = ""; continue; }
       const val = readInput(f, $("#f_" + f.k, form)); out[f.k] = val;
       let msg = "";
@@ -1560,10 +1564,11 @@ function startInlineEdit(el) {
   if (f.t === "related" || f.t === "phones") { openForm(m, rec); return; }
   el.innerHTML = inputFor(f, rec[k], "", rec);
   const inp = el.querySelector("input,select,textarea"); inp.removeAttribute("id"); inp.focus();
-  let done = false;
+  let done = false, touched = false; // clicking a field and leaving it must not save (or mark the record modified)
+  inp.addEventListener("input", () => { touched = true; }); inp.addEventListener("change", () => { touched = true; });
   const commit = save => {
     if (done) return; done = true;
-    if (save) {
+    if (save && touched) {
       const val = readInput(f, inp);
       if (f.req && (val === "" || val == null)) { toast(`${f.l} is required`, true); scheduleRender(); return; }
       if (f.t === "email" && val && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) { toast("Enter a valid email address", true); scheduleRender(); return; }
@@ -1619,7 +1624,9 @@ function renderHome() {
   const months = []; const d0 = new Date(t + "T00:00:00");
   for (let i = 5; i >= 0; i--) { const d = new Date(d0.getFullYear(), d0.getMonth() - i, 1); months.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`); }
   const wonByMonth = months.map(mo => [MONTHS[+mo.slice(5) - 1], won.filter(d => String(d.closingDate).slice(0, 7) === mo).reduce((s, d) => s + (Number(d.amount) || 0), 0)]);
-  const recent = MOD_KEYS.filter(canOpen).flatMap(m => vis(m).map(r => [m, r])).sort((a, b) => String(b[1].updatedAt).localeCompare(String(a[1].updatedAt))).slice(0, 8);
+  // only records someone edited after creating them: a new or imported record isn't "modified"
+  const edited = r => r.updatedAt && String(r.updatedAt).slice(0, 16) !== String(r.createdAt || "").slice(0, 16);
+  const recent = MOD_KEYS.filter(canOpen).flatMap(m => vis(m).filter(edited).map(r => [m, r])).sort((a, b) => String(b[1].updatedAt).localeCompare(String(a[1].updatedAt))).slice(0, 8);
   const hr = new Date().getHours(); const greet = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
   const dashHtml = showDash ? `<div class="kpis">
       <div class="card kpi"><div class="l">Open pipeline</div><div class="v">${money(pipe, 1)}</div><div class="s">${open.length} open deals · weighted ${money(weighted, 1)}</div></div>
@@ -1849,16 +1856,22 @@ function convertLead(id) {
     <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="cvGo">Convert</button></div>`);
   $("#cvDeal").onchange = e => ["cvName", "cvAmt", "cvClose", "cvStage"].forEach(i => $("#" + i).disabled = !e.target.checked);
   $("#cvGo").onclick = () => {
-    const owner = $("#cvOwner").value; let accId = $("#cvAcc").value;
+    const deal = $("#cvDeal").checked ? { name: $("#cvName").value.trim(), amount: Number($("#cvAmt").value) || 0, closingDate: $("#cvClose").value, stage: $("#cvStage").value } : null;
+    const c = convertLeadCore(L, { owner: $("#cvOwner").value, accId: $("#cvAcc").value, deal });
+    closeModal(); toast("Lead converted"); openRecord("contacts", c.id);
+  };
+}
+function convertLeadCore(L, { owner, accId, deal }) {
+    const id = L.id;
     const addr = { street: L.street, city: L.city, state: L.state, zip: L.zip, country: L.country };
     if (accId === "__new") {
       const a = saveRecord("accounts", { name: L.company || MODULES.leads.title(L), phone: L.phone, website: L.website, annualRevenue: L.annualRevenue, rating: L.rating, type: "Prospect", description: [byId("products", L.productId) ? `Product: ${byId("products", L.productId).name}` : "", L.trucks ? `Trucks: ${L.trucks}` : "", L.devices ? `Devices needed: ${L.devices}` : ""].filter(Boolean).join(" · "), owner, ...addr }, true, { createdMsg: `Created from lead conversion (${MODULES.leads.title(L)})` });
       accId = a.id;
     }
-    const c = saveRecord("contacts", { ...(L.fullName ? splitName(L.fullName) : { firstName: L.firstName, lastName: L.lastName }), title: L.title, email: L.email, phone: L.phone, mobile: L.mobile, phones: L.phones || [], leadSource: L.leadSource, accountId: accId, owner, description: L.description, ...addr }, true, { createdMsg: "Converted from lead" });
-    if ($("#cvDeal").checked) {
-      const name = $("#cvName").value.trim() || ((L.company || MODULES.leads.title(L)) + " – New Deal");
-      saveRecord("deals", { name, amount: Number($("#cvAmt").value) || 0, closingDate: $("#cvClose").value || addDays(todayStr(), 30), stage: $("#cvStage").value, accountId: accId, contactId: c.id, leadSource: L.leadSource, campaignId: L.campaignId, type: "New Business", owner }, true, { createdMsg: "Created from lead conversion" });
+    const c = saveRecord("contacts", { nfd: L.nfd || "", ...(L.fullName ? splitName(L.fullName) : { firstName: L.firstName, lastName: L.lastName }), title: L.title, email: L.email, phone: L.phone, mobile: L.mobile, phones: L.phones || [], leadSource: L.leadSource, accountId: accId || "", owner, description: L.description, ...addr }, true, { createdMsg: "Converted from lead" });
+    if (deal) {
+      const name = deal.name || ((L.company || MODULES.leads.title(L)) + " – New Deal");
+      saveRecord("deals", { name, amount: deal.amount, closingDate: deal.closingDate || addDays(todayStr(), 30), stage: deal.stage, accountId: accId || undefined, contactId: c.id, leadSource: L.leadSource, campaignId: L.campaignId, type: "New Business", owner }, true, { createdMsg: "Created from lead conversion" });
     }
     S.data.notes.filter(n => n.module === "leads" && n.recordId === id).forEach(n => Store.put("notes", { ...n, module: "contacts", recordId: c.id }));
     S.data.proformas.filter(p => p.leadId === id).forEach(p => Store.put("proformas", { ...p, accountId: p.accountId || accId, contactId: p.contactId || c.id, leadId: "" }));
@@ -1866,8 +1879,7 @@ function convertLead(id) {
     // marked Converted first: the database lets a non-Admin remove a lead only once it is converted
     Store.put("leads", { ...L, leadStatus: "Converted" });
     Store.del("leads", id);
-    closeModal(); toast("Lead converted"); openRecord("contacts", c.id);
-  };
+    return c;
 }
 function quoteToInvoice(id) {
   const q = byId("quotes", id); if (!q || !guard()) return;
@@ -1944,7 +1956,7 @@ function assignInvalid(ids) {
 function massUpdate(m, ownerOnly) {
   if (!guard()) return;
   const st = lvState(m); const M = MODULES[m];
-  const fields = ownerOnly ? [M.fields.find(f => f.t === "owner")] : M.fields.filter(f => ["select", "stage", "owner", "lookup", "date", "text", "number", "currency", "bool"].includes(f.t) && !f.ro && f.t !== "auto");
+  const fields = ownerOnly ? [M.fields.find(f => f.t === "owner")] : M.fields.filter(f => ["select", "stage", "owner", "lookup", "date", "text", "number", "currency", "bool"].includes(f.t) && !f.ro && !f.once && f.t !== "auto");
   openModal(`<div class="mh"><h2>${ownerOnly ? "Change owner" : "Mass update"} · ${st.sel.size} ${esc(M.label.toLowerCase())}</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px"><div class="fg"><div class="fi"><label>Field</label><select id="muF">${fields.map(f => `<option value="${f.k}">${esc(f.l)}</option>`).join("")}</select></div><div class="fi" id="muV"></div></div></div>
     <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="muGo">Update</button></div>`, "sm");
@@ -2029,9 +2041,11 @@ const ACT = {
     else { pre[REL_KEY[pm]] = id; const p = byId(pm, id); if (pm === "deals") { pre.accountId = p.accountId; pre.contactId = p.contactId; } if (pm === "contacts") pre.accountId = p.accountId; if (child === "deals" && pm === "campaigns") pre.campaignId = id; }
     openForm(child, null, pre);
   },
-  addNote: el => { const t = $("#noteText").value.trim(); if (!t) { $("#noteText").focus(); return; } if (!guard()) return; $("#noteText").value = ""; Store.put("notes", { id: uid("not"), module: el.dataset.m, recordId: el.dataset.id, text: t, by: S.me, at: nowStr() }); toast("Note added"); },
+  addNote: el => { const t = $("#noteText").value.trim(); if (!t) { $("#noteText").focus(); return; } if (!guard()) return; $("#noteText").value = ""; setNoteDraft(el.dataset.m, el.dataset.id, ""); Store.put("notes", { id: uid("not"), module: el.dataset.m, recordId: el.dataset.id, text: t, by: S.me, at: nowStr() }); toast("Note added"); },
   delNote: el => { if (!guard() || !isAdmin()) { toast("Only an Admin can delete notes.", true); return; } confirmBox("Delete note?", "This note will be permanently removed.", () => Store.del("notes", el.dataset.id)); },
   convertLead: el => convertLead(el.dataset.id),
+  saveLeadInfo: el => saveLeadInfo(el.dataset.id),
+  discardLeadInfo: el => { delete leadDrafts[el.dataset.id]; setNoteDraft("leads", el.dataset.id, ""); scheduleRender(); },
   quoteToInvoice: el => quoteToInvoice(el.dataset.id),
   markPaid: el => { const r = byId("invoices", el.dataset.id); if (!guard() || !(canEdit("invoices", r) || canEditSub("invoices.payments"))) { toast("You don't have permission to update invoices.", true); return; } saveRecord("invoices", { ...clone(r), status: "Paid" }, false); toast("Invoice marked as paid"); },
   completeTask: el => { const r = byId("tasks", el.dataset.id); if (!guard() || !canEdit("tasks", r)) { toast("You don't have permission to update tasks.", true); return; } saveRecord("tasks", { ...clone(r), status: "Completed" }, false); toast("Task completed"); },
@@ -2109,6 +2123,19 @@ function wire() {
 }
 function afterRender() {
   $$('.permChk[data-indet="1"]').forEach(el => { el.indeterminate = true; });
+  const showDirty = () => document.querySelector("#leadSaveBar .liDirty")?.removeAttribute("hidden");
+  for (const li of $$(".leadEdit")) {
+    const id = li.dataset.id;
+    const onEdit = e => {
+      const k = e.target.dataset.k; const f = k && fieldOf("leads", k); if (!f) return;
+      (leadDrafts[id] ??= {})[k] = readInput(f, e.target);
+      if (k === "leadStatus") { const box = document.querySelector('[data-lf="lostReason"]'); if (box) box.style.display = e.target.value === "Closed Lost" ? "" : "none"; }
+      showDirty();
+    };
+    li.addEventListener("input", onEdit); li.addEventListener("change", onEdit);
+  }
+  const nt = document.getElementById("noteText");
+  if (nt && nt.dataset.note) { const [nm, nid] = nt.dataset.note.split(":"); nt.addEventListener("input", () => { setNoteDraft(nm, nid, nt.value); if (nm === "leads") showDirty(); }); }
   const el = S.route === "home" && !S.detail ? document.getElementById("leadActivity") : null;
   mountLeadActivity(el, el ? leadActivityProps() : null);
 }
@@ -4843,6 +4870,70 @@ function askLostReason(rec) {
     saveRecord("leads", { ...rec, leadStatus: "Closed Lost", lostReason: why }, false);
     closeModal(); toast("Lead Status: Closed Lost");
   };
+}
+
+// ---------- lead page: Lead Information is edited in place and saved with one Save button.
+// What is typed is kept (also across live refreshes) until Save; only fields that were changed are saved.
+// A Next Follow-up date given here converts the lead into a Contact with a follow-up task.
+const leadDrafts = {}; // lead id → { field: value }
+const noteDrafts = {}; // "module:id" → unsaved note text
+const noteDraft = (m, id) => noteDrafts[m + ":" + id] || "";
+const setNoteDraft = (m, id, t) => { if (t) noteDrafts[m + ":" + id] = t; else delete noteDrafts[m + ":" + id]; };
+const LI_SKIP = new Set(["counter", "phones", "auto"]);
+const sameVal = (f, a, b) => f.t === "datetime" ? String(a || "").slice(0, 16) === String(b || "").slice(0, 16) : JSON.stringify(a ?? "") === JSON.stringify(b ?? "");
+function leadInfoCard(r, sec) {
+  const d = leadDrafts[r.id] || {}; const cur = { ...r, ...d };
+  const dirty = Object.keys(d).length > 0;
+  const cell = f => {
+    if (LI_SKIP.has(f.t) || f.ro || f.once) return fieldView("leads", r, f);
+    let html = inputFor(f, cur[f.k], `data-keep="lf_${f.k}"`, cur).replace(`id="f_${f.k}"`, `id="lf_${f.k}"`);
+    if (f.t === "select" && cur[f.k] && !(f.o || []).includes(cur[f.k])) html = html.replace("</option>", `</option><option selected>${esc(cur[f.k])}</option>`); // keep an older value
+    const hide = f.showIf && !f.showIf(cur);
+    return `<div class="fld ${f.w ? "w" : ""}" data-lf="${f.k}"${hide ? ' style="display:none"' : ""}><label class="k" for="lf_${f.k}">${esc(f.l)}${f.req || f.reqIf ? ' <span class="req">*</span>' : ""}</label><div class="v liIn">${html}</div></div>`;
+  };
+  return `<div class="card sec leadEdit" data-id="${r.id}"><div class="cardH"><h3>${esc(sec.name)}</h3></div><div class="fields">${sec.fields.map(cell).join("")}</div></div>`;
+}
+// one Save for the whole lead page (every section + the note being typed)
+const leadEditable = (m, r) => m === "leads" && !!r && canEdit(m, r) && !S.readOnly;
+function leadSaveBar(r) {
+  const dirty = Object.keys(leadDrafts[r.id] || {}).length > 0 || !!noteDraft("leads", r.id).trim();
+  return `<div class="card liBar" id="leadSaveBar"><span class="liDirty" ${dirty ? "" : "hidden"}>Unsaved changes</span><span class="sp"></span>
+    <button class="btn" data-act="discardLeadInfo" data-id="${r.id}">Discard</button><button class="btn pri" data-act="saveLeadInfo" data-id="${r.id}">${ic("check")}Save</button></div>`;
+}
+function saveLeadInfo(id) {
+  const r = byId("leads", id); if (!r || !guard()) return;
+  if (!canEdit("leads", r)) { toast("You don't have permission to edit this lead.", true); return; }
+  const d = { ...(leadDrafts[id] || {}) };
+  for (const k of Object.keys(d)) { const f = fieldOf("leads", k); if (!f || sameVal(f, d[k], r[k])) delete d[k]; }
+  const note = noteDraft("leads", id).trim();
+  const next = { ...clone(r), ...d };
+  if (next.leadStatus !== "Closed Lost") next.lostReason = "";
+  // checks, shown on the field
+  $$(".leadEdit .fld.err").forEach(x => { x.classList.remove("err"); x.querySelector(".em")?.remove(); });
+  const bad = [];
+  if (!String(next.fullName || "").trim()) bad.push(["fullName", "Full Name is required"]);
+  if (next.leadStatus === "Closed Lost" && !String(next.lostReason || "").trim()) bad.push(["lostReason", "Lost Reason is required"]);
+  if (next.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next.email)) bad.push(["email", "Enter a valid email address"]);
+  if (bad.length) { bad.forEach(([k, msg]) => { const box = document.querySelector(`.leadEdit [data-lf="${k}"]`); if (box) { box.style.display = ""; box.classList.add("err"); box.insertAdjacentHTML("beforeend", `<span class="em">${esc(msg)}</span>`); } }); document.querySelector(".leadEdit .fld.err :is(input, select, textarea)")?.focus(); return; }
+  if (!Object.keys(d).length && !note && next.lostReason === (r.lostReason || "")) { delete leadDrafts[id]; toast("Nothing changed"); scheduleRender(); return; }
+  if (note) { Store.put("notes", { id: uid("not"), module: "leads", recordId: id, text: note, by: S.me, at: nowStr() }); setNoteDraft("leads", id, ""); }
+  const saved = Object.keys(d).length || next.lostReason !== (r.lostReason || "") ? saveRecord("leads", next, false) : r;
+  delete leadDrafts[id];
+  if (!saved) return;
+  if (d.nfd) { if (convertLeadDirect(id, d.nfd)) return; toast("Lead saved. Your role can't convert leads, so it stays in Leads.", true); scheduleRender(); return; }
+  toast(note && !Object.keys(d).length ? "Note saved" : "Lead saved"); scheduleRender();
+}
+// convert without the dialog: account matched by company (or a new one), contact, follow-up task; no deal
+function convertLeadDirect(id, nfd) {
+  const L = byId("leads", id); if (!L) return false;
+  const match = S.data.accounts.find(a => a.name && L.company && a.name.trim().toLowerCase() === L.company.trim().toLowerCase());
+  const owner = L.owner || S.me;
+  // check every step first, so a refused save can't leave the conversion half done
+  if (!canEdit("leads", L) || !canCreate("contacts") || !canCreate("tasks") || (!match && L.company && !canCreate("accounts"))) return false;
+  const c = convertLeadCore(L, { owner, accId: match ? match.id : L.company ? "__new" : "", deal: null });
+  saveRecord("tasks", { subject: `Follow up: ${MODULES.contacts.title(c)}`, dueDate: String(nfd).slice(0, 10), reminder: String(nfd).slice(0, 16), priority: "High", status: "Not Started", relatedModule: "contacts", relatedId: c.id, owner }, true, { createdMsg: "Follow-up from the lead's Next Follow-up date" });
+  toast(`Converted to a contact · follow-up ${fmtDT(nfd)}`); openRecord("contacts", c.id);
+  return true;
 }
 
 // small action buttons at the end of each list row
