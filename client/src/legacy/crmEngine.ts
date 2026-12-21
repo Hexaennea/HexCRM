@@ -219,6 +219,7 @@ const MODULES = {
       F("description", "Description", "textarea", { sec: "Description Information", w: 1 }),
     ],
     cols: ["_title", "leadCreatedAt", "company", "phone", "state", "adName", "leadStatus", "nfd", "callAttempts", "owner"],
+    sort: ["nfd", -1],
     filters: ["leadStatus", "adName", "leadSource", "state", "rating", "owner"],
     views: [
       ["all", "All Leads", () => true],
@@ -245,6 +246,8 @@ const MODULES = {
       F("email", "Email", "email"), F("phone", "Phone", "phone"), F("mobile", "Mobile", "phone"),
       F("phones", "More Phone Numbers", "phones", { w: 1 }),
       F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("nfd", "Next Follow-up (NFD)", "datetime", { ro: 1 }),
+      F("leadStatus", "Lead Status", "select", { o: LEAD_STATUSES }),
+      F("lostReason", "Lost Reason", "textarea", { w: 1, showIf: r => r.leadStatus === "Closed Lost", reqIf: r => r.leadStatus === "Closed Lost" }),
       F("owner", "Contact Owner", "owner"),
       ...ADDR("Address Information"),
       F("description", "Description", "textarea", { sec: "Description Information", w: 1 }),
@@ -1156,10 +1159,12 @@ function listRows(m, ignoreView, noSort) {
   const qKeys = q ? M.fields.filter(f => ["text", "email", "phone", "lookup", "select", "auto"].includes(f.t)).map(f => f.k) : [];
   const flt = Object.entries(st.flt).filter(([, set]) => set.size);
   const dr = dateRange(st.date), dk = dateKeyOf(m);
+  const nr = hasNfdFilter(m) ? nfdRange(st.nfd) : null;
   let rows = vis(m).filter(r => {
     if (!ignoreView && !viewFn(r)) return false;
     for (const [k, set] of flt) if (!set.has(String(r[k] ?? ""))) return false;
     if (dr) { const d = String(r[dk] || r.createdAt || "").slice(0, 10); if (!d || (dr[0] && d < dr[0]) || (dr[1] && d > dr[1])) return false; }
+    if (nr) { const d = String(r.nfd || "").slice(0, 10); if (nr === "none") { if (d) return false; } else if (!d || (nr[0] && d < nr[0]) || (nr[1] && d > nr[1])) return false; }
     if (q) {
       const hay = [M.title(r), ...qKeys.map(k => plainVal(m, r, k))].join(" ").toLowerCase();
       if (!hay.includes(q)) return false;
@@ -1171,6 +1176,20 @@ function listRows(m, ignoreView, noSort) {
   const [sk, sd] = st.sort;
   const f = fieldOf(m, sk);
   const num = f && ["number", "currency", "percent", "score"].includes(f.t);
+  const isDate = (f && ["date", "datetime"].includes(f.t)) || ["createdAt", "updatedAt", "leadCreatedAt"].includes(sk);
+  // Next Follow-up (default): today first, then upcoming (nearest first), then overdue (most recent first), then no date
+  if (sk === "nfd" && sd < 0) {
+    const t = todayStr();
+    const grp = d => !d ? 3 : d.slice(0, 10) === t ? 0 : d.slice(0, 10) > t ? 1 : 2;
+    const keyed = rows.map(r => { const d = String(r.nfd || ""); return [grp(d), d, r]; });
+    keyed.sort((a, b) => a[0] - b[0] || (a[0] === 2 ? (a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : 0) : (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)));
+    return keyed.map(x => x[2]);
+  }
+  if (isDate) {
+    const keyed = rows.map(r => [String(getVal(m, r, sk) || r[sk] || ""), r]);
+    keyed.sort((a, b) => (!a[0] ? 1 : 0) - (!b[0] ? 1 : 0) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0) * sd);
+    return keyed.map(x => x[1]);
+  }
   const keyed = rows.map(r => { const v = plainVal(m, r, sk); return [num ? Number(v) || 0 : String(v ?? ""), r]; });
   keyed.sort(num ? (a, b) => (a[0] - b[0]) * sd : (a, b) => SORT_COLLATOR.compare(a[0], b[0]) * sd);
   return keyed.map(x => x[1]);
@@ -1231,6 +1250,29 @@ function dateRange(d) { // → [from, to] as YYYY-MM-DD ("" = open end), or null
   }
   return null;
 }
+// ---- Next Follow-up (NFD) filter on leads: looks forward from today as well as back
+const NFD_PRESETS = [["", "Any time"], ["overdue", "Overdue"], ["today", "Today"], ["tomorrow", "Tomorrow"], ["next7", "Next 7 days"], ["next30", "Next 30 days"], ["month", "This month"], ["none", "No follow-up"], ["custom", "Custom range"]];
+const hasNfdFilter = m => m === "leads";
+function nfdRange(d) { // → [from, to] as YYYY-MM-DD, "none", or null for any time
+  if (!d || !d.p) return null;
+  const t = todayStr(), first = t.slice(0, 8) + "01";
+  switch (d.p) {
+    case "overdue": return ["", addDays(t, -1)];
+    case "today": return [t, t];
+    case "tomorrow": { const n = addDays(t, 1); return [n, n]; }
+    case "next7": return [t, addDays(t, 6)];
+    case "next30": return [t, addDays(t, 29)];
+    case "month": { const nx = addDays(first, 32); return [first, addDays(nx.slice(0, 8) + "01", -1)]; }
+    case "none": return "none";
+    case "custom": return d.from || d.to ? [d.from || "", d.to || ""] : null;
+  }
+  return null;
+}
+function nfdText(d) {
+  const r = nfdRange(d); if (!r) return "";
+  if (d.p !== "custom") return NFD_PRESETS.find(x => x[0] === d.p)[1];
+  return r[0] && r[1] ? `${fmtDate(r[0])} – ${fmtDate(r[1])}` : r[0] ? `From ${fmtDate(r[0])}` : `Until ${fmtDate(r[1])}`;
+}
 function dateText(d) {
   const r = dateRange(d); if (!r) return "";
   if (d.p !== "custom") return DATE_PRESETS.find(x => x[0] === d.p)[1];
@@ -1251,8 +1293,15 @@ function renderFilters(m) {
     const set = st.flt[k] || new Set();
     return drop(k, esc(f.l), set.size, opts.map(v => `<label><input type="checkbox" data-change="flt" data-m="${m}" data-k="${k}" value="${esc(v)}" ${set.has(v) ? "checked" : ""}>${v === "" ? "<i class='muted'>None</i>" : esc(f.t === "lookup" ? lookupName(f.lk, v) || v : v)}<span class="n">${counts[v]}</span></label>`).join("") || `<div class="muted">Nothing to filter</div>`);
   }).join("");
-  const any = Object.values(st.flt).some(s => s.size) || !!dateRange(st.date);
-  return `<div class="fbar">${drop("_date", `${ic("cal")}${esc(dt ? `${dateLabelOf(m)}: ${dt}` : dateLabelOf(m))}`, 0, dateBody, !!dt)}${groups}${any ? `<button class="fbtn clr" data-act="clearFlt" data-m="${m}">Clear filters</button>` : ""}</div>${st.openFlt ? `<div class="fscrim" data-act="fltOpen" data-m="${m}" data-k=""></div>` : ""}`;
+  let nfdDrop = "";
+  if (hasNfdFilter(m)) {
+    const nt = nfdText(st.nfd);
+    const nfdBody = NFD_PRESETS.map(([v, l]) => `<button class="dopt ${(st.nfd?.p || "") === v ? "on" : ""}" data-act="fltNfd" data-m="${m}" data-v="${v}">${l}</button>`).join("")
+      + (st.nfd?.p === "custom" ? `<div class="drng"><label>From<input type="date" value="${esc(st.nfd.from || "")}" data-change="fltNfdFrom" data-m="${m}"></label><label>To<input type="date" value="${esc(st.nfd.to || "")}" data-change="fltNfdTo" data-m="${m}"></label></div>` : "");
+    nfdDrop = drop("_nfd", `${ic("cal")}${esc(nt ? `Next Follow-up: ${nt}` : "Next Follow-up")}`, 0, nfdBody, !!nt);
+  }
+  const any = Object.values(st.flt).some(s => s.size) || !!dateRange(st.date) || !!(hasNfdFilter(m) && nfdRange(st.nfd));
+  return `<div class="fbar">${drop("_date", `${ic("cal")}${esc(dt ? `${dateLabelOf(m)}: ${dt}` : dateLabelOf(m))}`, 0, dateBody, !!dt)}${nfdDrop}${groups}${any ? `<button class="fbtn clr" data-act="clearFlt" data-m="${m}">Clear filters</button>` : ""}</div>${st.openFlt ? `<div class="fscrim" data-act="fltOpen" data-m="${m}" data-k=""></div>` : ""}`;
 }
 function listRowsNoFilter(m) { const st = lvState(m); const save = st.flt; st.flt = {}; const q = st.q; st.q = ""; const r = listRows(m, false, true); st.flt = save; st.q = q; return r; }
 
@@ -1394,8 +1443,8 @@ function renderDetail(m, r) {
       <div class="fld"><div class="k">Last modified</div><div class="v">${esc(fmtDT(r.updatedAt))}</div></div></div></div>`;
   // notes sit right under the main information card for people records
   const notesUp = NOTES_UP.includes(m) && M.related.includes("notes");
-  const secHtml = sectionsOf(m).map((s, i) => (leadEditable(m, r) && s.fields[0].t !== "items" ? leadInfoCard(r, s) : s.fields[0].t === "items" ? renderItemsView(m, r) : `<div class="card sec"><div class="cardH"><h3>${esc(s.name)}</h3></div><div class="fields">${s.fields.map(f => fieldView(m, r, f)).join("")}</div></div>`) + (notesUp && i === 0 ? renderRelated(m, r, "notes") : "")).join("");
-  const overview = `${notesUp ? secHtml : secs}${sys}${M.related.filter(c => !(notesUp && c === "notes")).map(c => renderRelated(m, r, c)).join("")}${leadEditable(m, r) ? leadSaveBar(r) : ""}`;
+  const secHtml = sectionsOf(m).map((s, i) => (leadEditable(m, r) && s.fields[0].t !== "items" ? leadInfoCard(r, s, m) : s.fields[0].t === "items" ? renderItemsView(m, r) : `<div class="card sec"><div class="cardH"><h3>${esc(s.name)}</h3></div><div class="fields">${s.fields.map(f => fieldView(m, r, f)).join("")}</div></div>`) + (notesUp && i === 0 ? renderRelated(m, r, "notes") : "")).join("");
+  const overview = `${notesUp ? secHtml : secs}${sys}${M.related.filter(c => !(notesUp && c === "notes")).map(c => renderRelated(m, r, c)).join("")}${leadEditable(m, r) ? leadSaveBar(r, m) : ""}`;
   const timeline = renderTimeline(m, r);
   return `<div class="crumb"><a data-go="${M.activity ? "activities" : m}">${esc(M.label)}</a> › ${esc(M.title(r))}</div>
     <div class="card"><div class="dh">${avatar(M.title(r), "big")}<div><h1>${esc(M.title(r))}</h1><div class="sub">${esc(M.sub(r))}</div><div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${ownerChip(r.owner)}${SCORE_MODULES.includes(m) && (S.settings.scoring || []).some(x => x.module === m) ? scoreChip(scoreOf(m, r)) : ""}${m === "invoices" ? pill(invStatus(r)) : ""}</div></div><div class="acts">${acts}</div></div>
@@ -1868,7 +1917,7 @@ function convertLeadCore(L, { owner, accId, deal }) {
       const a = saveRecord("accounts", { name: L.company || MODULES.leads.title(L), phone: L.phone, website: L.website, annualRevenue: L.annualRevenue, rating: L.rating, type: "Prospect", description: [byId("products", L.productId) ? `Product: ${byId("products", L.productId).name}` : "", L.trucks ? `Trucks: ${L.trucks}` : "", L.devices ? `Devices needed: ${L.devices}` : ""].filter(Boolean).join(" · "), owner, ...addr }, true, { createdMsg: `Created from lead conversion (${MODULES.leads.title(L)})` });
       accId = a.id;
     }
-    const c = saveRecord("contacts", { nfd: L.nfd || "", ...(L.fullName ? splitName(L.fullName) : { firstName: L.firstName, lastName: L.lastName }), title: L.title, email: L.email, phone: L.phone, mobile: L.mobile, phones: L.phones || [], leadSource: L.leadSource, accountId: accId || "", owner, description: L.description, ...addr }, true, { createdMsg: "Converted from lead" });
+    const c = saveRecord("contacts", { nfd: L.nfd || "", leadStatus: L.leadStatus && L.leadStatus !== "Converted" ? L.leadStatus : "", lostReason: L.lostReason || "", ...(L.fullName ? splitName(L.fullName) : { firstName: L.firstName, lastName: L.lastName }), title: L.title, email: L.email, phone: L.phone, mobile: L.mobile, phones: L.phones || [], leadSource: L.leadSource, accountId: accId || "", owner, description: L.description, ...addr }, true, { createdMsg: "Converted from lead" });
     if (deal) {
       const name = deal.name || ((L.company || MODULES.leads.title(L)) + " – New Deal");
       saveRecord("deals", { name, amount: deal.amount, closingDate: deal.closingDate || addDays(todayStr(), 30), stage: deal.stage, accountId: accId || undefined, contactId: c.id, leadSource: L.leadSource, campaignId: L.campaignId, type: "New Business", owner }, true, { createdMsg: "Created from lead conversion" });
@@ -2007,12 +2056,13 @@ const ACT = {
   actTab: el => { S.actTab = el.dataset.v; S.detail = null; scheduleRender(); },
   calendar: () => { S.actTab = "calendar"; go("activities"); },
   calNav: el => { const d = +el.dataset.d; if (!d) S.calMonth = null; else { const [y, mo] = (S.calMonth || todayStr().slice(0, 7)).split("-").map(Number); const n = new Date(y, mo - 1 + d, 1); S.calMonth = `${n.getFullYear()}-${pad(n.getMonth() + 1)}`; } scheduleRender(); },
-  sort: el => { const st = lvState(el.dataset.m); st.sort = st.sort[0] === el.dataset.k ? [el.dataset.k, -st.sort[1]] : [el.dataset.k, 1]; scheduleRender(); },
+  sort: el => { const st = lvState(el.dataset.m); st.sort = st.sort[0] === el.dataset.k ? [el.dataset.k, -st.sort[1]] : [el.dataset.k, ["date", "datetime"].includes(fieldOf(el.dataset.m, el.dataset.k)?.t) ? -1 : 1]; scheduleRender(); },
   page: el => { const st = lvState(el.dataset.m); st.page = Math.max(0, st.page + +el.dataset.d); scheduleRender(); },
-  clearFlt: el => { const st = lvState(el.dataset.m); st.flt = {}; st.date = null; st.openFlt = null; st.page = 0; scheduleRender(); },
+  clearFlt: el => { const st = lvState(el.dataset.m); st.flt = {}; st.date = null; st.nfd = null; st.openFlt = null; st.page = 0; scheduleRender(); },
   viewOpen: el => { const m = el.dataset.m || null; S.viewOpen = S.viewOpen === m ? null : m; scheduleRender(); },
   pickView: el => { const st = lvState(el.dataset.m); st.view = el.dataset.v; st.page = 0; st.sel.clear(); S.viewOpen = null; scheduleRender(); },
   fltOpen: el => { const st = lvState(el.dataset.m); const k = el.dataset.k || null; st.openFlt = st.openFlt === k ? null : k; scheduleRender(); },
+  fltNfd: el => { const st = lvState(el.dataset.m); const v = el.dataset.v; st.nfd = v ? { ...(st.nfd || {}), p: v } : null; if (v) st.sort = ["nfd", -1]; if (v !== "custom") st.openFlt = null; st.page = 0; st.sel.clear(); scheduleRender(); },
   fltDate: el => { const st = lvState(el.dataset.m); const v = el.dataset.v; st.date = v ? { ...(st.date || {}), p: v } : null; if (v !== "custom") st.openFlt = null; st.page = 0; st.sel.clear(); scheduleRender(); },
   clearSel: el => { lvState(el.dataset.m).sel.clear(); scheduleRender(); },
   massDelete: el => { const m = el.dataset.m; const st = lvState(m); if (!guard()) return; if (!canDelete(m)) { toast("You don't have permission to delete records.", true); return; } confirmBox(`Delete ${st.sel.size} ${MODULES[m].label.toLowerCase()}?`, "This permanently removes the selected records and their notes.", () => { [...st.sel].forEach(id => deleteRecord(m, id)); toast(`Deleted ${st.sel.size} records`); st.sel.clear(); }); },
@@ -2044,8 +2094,8 @@ const ACT = {
   addNote: el => { const t = $("#noteText").value.trim(); if (!t) { $("#noteText").focus(); return; } if (!guard()) return; $("#noteText").value = ""; setNoteDraft(el.dataset.m, el.dataset.id, ""); Store.put("notes", { id: uid("not"), module: el.dataset.m, recordId: el.dataset.id, text: t, by: S.me, at: nowStr() }); toast("Note added"); },
   delNote: el => { if (!guard() || !isAdmin()) { toast("Only an Admin can delete notes.", true); return; } confirmBox("Delete note?", "This note will be permanently removed.", () => Store.del("notes", el.dataset.id)); },
   convertLead: el => convertLead(el.dataset.id),
-  saveLeadInfo: el => saveLeadInfo(el.dataset.id),
-  discardLeadInfo: el => { delete leadDrafts[el.dataset.id]; setNoteDraft("leads", el.dataset.id, ""); scheduleRender(); },
+  saveLeadInfo: el => saveLeadInfo(el.dataset.id, el.dataset.m || "leads"),
+  discardLeadInfo: el => { delete leadDrafts[el.dataset.id]; setNoteDraft(el.dataset.m || "leads", el.dataset.id, ""); scheduleRender(); },
   quoteToInvoice: el => quoteToInvoice(el.dataset.id),
   markPaid: el => { const r = byId("invoices", el.dataset.id); if (!guard() || !(canEdit("invoices", r) || canEditSub("invoices.payments"))) { toast("You don't have permission to update invoices.", true); return; } saveRecord("invoices", { ...clone(r), status: "Paid" }, false); toast("Invoice marked as paid"); },
   completeTask: el => { const r = byId("tasks", el.dataset.id); if (!guard() || !canEdit("tasks", r)) { toast("You don't have permission to update tasks.", true); return; } saveRecord("tasks", { ...clone(r), status: "Completed" }, false); toast("Task completed"); },
@@ -2067,6 +2117,8 @@ const ACT = {
   menu: () => $("#app").classList.toggle("open"),
 };
 const CHANGE = {
+  fltNfdFrom: el => { const st = lvState(el.dataset.m); st.nfd = { ...(st.nfd || {}), p: "custom", from: el.value }; st.page = 0; scheduleRender(); },
+  fltNfdTo: el => { const st = lvState(el.dataset.m); st.nfd = { ...(st.nfd || {}), p: "custom", to: el.value }; st.page = 0; scheduleRender(); },
   fltDateFrom: el => { const st = lvState(el.dataset.m); st.date = { ...(st.date || {}), p: "custom", from: el.value }; st.page = 0; scheduleRender(); },
   fltDateTo: el => { const st = lvState(el.dataset.m); st.date = { ...(st.date || {}), p: "custom", to: el.value }; st.page = 0; scheduleRender(); },
   setView: el => { const st = lvState(el.dataset.m); st.view = el.value; st.page = 0; st.sel.clear(); scheduleRender(); },
@@ -2127,7 +2179,7 @@ function afterRender() {
   for (const li of $$(".leadEdit")) {
     const id = li.dataset.id;
     const onEdit = e => {
-      const k = e.target.dataset.k; const f = k && fieldOf("leads", k); if (!f) return;
+      const k = e.target.dataset.k; const f = k && fieldOf(li.dataset.m || "leads", k); if (!f) return;
       (leadDrafts[id] ??= {})[k] = readInput(f, e.target);
       if (k === "leadStatus") { const box = document.querySelector('[data-lf="lostReason"]'); if (box) box.style.display = e.target.value === "Closed Lost" ? "" : "none"; }
       showDirty();
@@ -2135,7 +2187,7 @@ function afterRender() {
     li.addEventListener("input", onEdit); li.addEventListener("change", onEdit);
   }
   const nt = document.getElementById("noteText");
-  if (nt && nt.dataset.note) { const [nm, nid] = nt.dataset.note.split(":"); nt.addEventListener("input", () => { setNoteDraft(nm, nid, nt.value); if (nm === "leads") showDirty(); }); }
+  if (nt && nt.dataset.note) { const [nm, nid] = nt.dataset.note.split(":"); nt.addEventListener("input", () => { setNoteDraft(nm, nid, nt.value); if (["leads", "contacts"].includes(nm)) showDirty(); }); }
   const el = S.route === "home" && !S.detail ? document.getElementById("leadActivity") : null;
   mountLeadActivity(el, el ? leadActivityProps() : null);
 }
@@ -4881,47 +4933,49 @@ const noteDraft = (m, id) => noteDrafts[m + ":" + id] || "";
 const setNoteDraft = (m, id, t) => { if (t) noteDrafts[m + ":" + id] = t; else delete noteDrafts[m + ":" + id]; };
 const LI_SKIP = new Set(["counter", "phones", "auto"]);
 const sameVal = (f, a, b) => f.t === "datetime" ? String(a || "").slice(0, 16) === String(b || "").slice(0, 16) : JSON.stringify(a ?? "") === JSON.stringify(b ?? "");
-function leadInfoCard(r, sec) {
+function leadInfoCard(r, sec, m = "leads") {
   const d = leadDrafts[r.id] || {}; const cur = { ...r, ...d };
   const dirty = Object.keys(d).length > 0;
   const cell = f => {
-    if (LI_SKIP.has(f.t) || f.ro || f.once) return fieldView("leads", r, f);
+    if (LI_SKIP.has(f.t) || f.ro || f.once) return fieldView(m, r, f);
     let html = inputFor(f, cur[f.k], `data-keep="lf_${f.k}"`, cur).replace(`id="f_${f.k}"`, `id="lf_${f.k}"`);
     if (f.t === "select" && cur[f.k] && !(f.o || []).includes(cur[f.k])) html = html.replace("</option>", `</option><option selected>${esc(cur[f.k])}</option>`); // keep an older value
     const hide = f.showIf && !f.showIf(cur);
     return `<div class="fld ${f.w ? "w" : ""}" data-lf="${f.k}"${hide ? ' style="display:none"' : ""}><label class="k" for="lf_${f.k}">${esc(f.l)}${f.req || f.reqIf ? ' <span class="req">*</span>' : ""}</label><div class="v liIn">${html}</div></div>`;
   };
-  return `<div class="card sec leadEdit" data-id="${r.id}"><div class="cardH"><h3>${esc(sec.name)}</h3></div><div class="fields">${sec.fields.map(cell).join("")}</div></div>`;
+  return `<div class="card sec leadEdit" data-m="${m}" data-id="${r.id}"><div class="cardH"><h3>${esc(sec.name)}</h3></div><div class="fields">${sec.fields.map(cell).join("")}</div></div>`;
 }
 // one Save for the whole lead page (every section + the note being typed)
-const leadEditable = (m, r) => m === "leads" && !!r && canEdit(m, r) && !S.readOnly;
-function leadSaveBar(r) {
-  const dirty = Object.keys(leadDrafts[r.id] || {}).length > 0 || !!noteDraft("leads", r.id).trim();
+const leadEditable = (m, r) => ["leads", "contacts"].includes(m) && !!r && canEdit(m, r) && !S.readOnly;
+function leadSaveBar(r, m = "leads") {
+  const dirty = Object.keys(leadDrafts[r.id] || {}).length > 0 || !!noteDraft(m, r.id).trim();
   return `<div class="card liBar" id="leadSaveBar"><span class="liDirty" ${dirty ? "" : "hidden"}>Unsaved changes</span><span class="sp"></span>
-    <button class="btn" data-act="discardLeadInfo" data-id="${r.id}">Discard</button><button class="btn pri" data-act="saveLeadInfo" data-id="${r.id}">${ic("check")}Save</button></div>`;
+    <button class="btn" data-act="discardLeadInfo" data-m="${m}" data-id="${r.id}">Discard</button><button class="btn pri" data-act="saveLeadInfo" data-m="${m}" data-id="${r.id}">${ic("check")}Save</button></div>`;
 }
-function saveLeadInfo(id) {
-  const r = byId("leads", id); if (!r || !guard()) return;
-  if (!canEdit("leads", r)) { toast("You don't have permission to edit this lead.", true); return; }
+function saveLeadInfo(id, m = "leads") {
+  const r = byId(m, id); if (!r || !guard()) return;
+  const word = m === "contacts" ? "Contact" : "Lead";
+  if (!canEdit(m, r)) { toast(`You don't have permission to edit this ${word.toLowerCase()}.`, true); return; }
   const d = { ...(leadDrafts[id] || {}) };
-  for (const k of Object.keys(d)) { const f = fieldOf("leads", k); if (!f || sameVal(f, d[k], r[k])) delete d[k]; }
-  const note = noteDraft("leads", id).trim();
+  for (const k of Object.keys(d)) { const f = fieldOf(m, k); if (!f || sameVal(f, d[k], r[k])) delete d[k]; }
+  const note = noteDraft(m, id).trim();
   const next = { ...clone(r), ...d };
   if (next.leadStatus !== "Closed Lost") next.lostReason = "";
   // checks, shown on the field
   $$(".leadEdit .fld.err").forEach(x => { x.classList.remove("err"); x.querySelector(".em")?.remove(); });
   const bad = [];
-  if (!String(next.fullName || "").trim()) bad.push(["fullName", "Full Name is required"]);
+  if (m === "leads" && !String(next.fullName || "").trim()) bad.push(["fullName", "Full Name is required"]);
+  if (m === "contacts" && !String(next.lastName || "").trim()) bad.push(["lastName", "Last Name is required"]);
   if (next.leadStatus === "Closed Lost" && !String(next.lostReason || "").trim()) bad.push(["lostReason", "Lost Reason is required"]);
   if (next.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next.email)) bad.push(["email", "Enter a valid email address"]);
   if (bad.length) { bad.forEach(([k, msg]) => { const box = document.querySelector(`.leadEdit [data-lf="${k}"]`); if (box) { box.style.display = ""; box.classList.add("err"); box.insertAdjacentHTML("beforeend", `<span class="em">${esc(msg)}</span>`); } }); document.querySelector(".leadEdit .fld.err :is(input, select, textarea)")?.focus(); return; }
   if (!Object.keys(d).length && !note && next.lostReason === (r.lostReason || "")) { delete leadDrafts[id]; toast("Nothing changed"); scheduleRender(); return; }
-  if (note) { Store.put("notes", { id: uid("not"), module: "leads", recordId: id, text: note, by: S.me, at: nowStr() }); setNoteDraft("leads", id, ""); }
-  const saved = Object.keys(d).length || next.lostReason !== (r.lostReason || "") ? saveRecord("leads", next, false) : r;
+  if (note) { Store.put("notes", { id: uid("not"), module: m, recordId: id, text: note, by: S.me, at: nowStr() }); setNoteDraft(m, id, ""); }
+  const saved = Object.keys(d).length || next.lostReason !== (r.lostReason || "") ? saveRecord(m, next, false) : r;
   delete leadDrafts[id];
   if (!saved) return;
-  if (d.nfd) { if (convertLeadDirect(id, d.nfd)) return; toast("Lead saved. Your role can't convert leads, so it stays in Leads.", true); scheduleRender(); return; }
-  toast(note && !Object.keys(d).length ? "Note saved" : "Lead saved"); scheduleRender();
+  if (m === "leads" && d.nfd) { if (convertLeadDirect(id, d.nfd)) return; toast("Lead saved. Your role can't convert leads, so it stays in Leads.", true); scheduleRender(); return; }
+  toast(note && !Object.keys(d).length ? "Note saved" : `${word} saved`); scheduleRender();
 }
 // convert without the dialog: account matched by company (or a new one), contact, follow-up task; no deal
 function convertLeadDirect(id, nfd) {
