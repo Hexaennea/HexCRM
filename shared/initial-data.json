@@ -14,12 +14,28 @@
         "name": "Standard Sales",
         "stages": [
           {
-            "name": "Qualified",
-            "prob": 30
+            "name": "Qualification",
+            "prob": 10
           },
           {
-            "name": "Negotiation/Proposal",
-            "prob": 80
+            "name": "Needs Analysis",
+            "prob": 20
+          },
+          {
+            "name": "Value Proposition",
+            "prob": 40
+          },
+          {
+            "name": "Identify Decision Makers",
+            "prob": 60
+          },
+          {
+            "name": "Proposal/Price Quote",
+            "prob": 75
+          },
+          {
+            "name": "Negotiation/Review",
+            "prob": 90
           }
         ]
       },

@@ -133,30 +133,10 @@ const ic = (n, cls = "") => `<svg class="${cls}" viewBox="0 0 24 24" fill="none"
 const INDUSTRIES = ["Agriculture", "Automotive", "Chemicals", "Construction", "Education", "Energy", "Financial Services", "Food & Beverage", "Government", "Healthcare", "Hospitality", "Jewellery", "Manufacturing", "Media", "Real Estate", "Retail", "Technology", "Telecom", "Transportation", "Other"];
 const LEAD_SOURCES = ["Advertisement", "Chat", "Cold Call", "Employee Referral", "External Referral", "Online Store", "Partner", "Public Relations", "Social Media", "Trade Show", "Web Form"];
 const STAGE_PALETTE = ["#8aa4d6", "#6f8fd8", "#4f7be0", "#7b4dd6", "#c77700", "#e08a1e", "#0f8b8d", "#b2457f", "#4a5ea8"];
-const DEFAULT_STAGES = [["Qualified", 30], ["Negotiation/Proposal", 80]];
+const DEFAULT_STAGES = [["Qualification", 10], ["Needs Analysis", 20], ["Value Proposition", 40], ["Identify Decision Makers", 60], ["Proposal/Price Quote", 75], ["Negotiation/Review", 90]];
 const CLOSED_STAGES = [["Closed Won", 100, "#1f9d61"], ["Closed Lost", 0, "#d23f3f"], ["Closed Lost to Competition", 0, "#a33333"]];
 const DEFAULT_PIPELINES = [{ id: "standard", name: "Standard Sales", stages: DEFAULT_STAGES.map(([name, prob]) => ({ name, prob })) }];
-const LEGACY_STD_STAGES = [
-  "Qualification|Needs Analysis|Value Proposition|Identify Decision Makers|Proposal/Price Quote|Negotiation/Review",
-  "Qualified|Negotiation",
-];
-function pipelines() {
-  const p = S.settings && S.settings.pipelines;
-  if (!Array.isArray(p) || !p.length) return DEFAULT_PIPELINES;
-  return p.map(pl => {
-    if (!pl || !Array.isArray(pl.stages)) return pl;
-    const isStd = pl.id === "standard" || String(pl.name || "").trim() === "Standard Sales";
-    if (!isStd) return pl;
-    if (LEGACY_STD_STAGES.includes(pl.stages.map(s => String(s.name || "").trim()).join("|"))) {
-      return { ...pl, stages: DEFAULT_PIPELINES[0].stages };
-    }
-    return {
-      ...pl,
-      stages: pl.stages.map(s => String(s.name || "").trim() === "Negotiation" ? { ...s, name: "Negotiation/Proposal" } : s),
-    };
-  });
-}
-const normDealStage = (pid, st) => ((pid === "standard" || String(pipeById(pid)?.name || "").trim() === "Standard Sales") && st === "Negotiation" ? "Negotiation/Proposal" : st);
+function pipelines() { const p = S.settings && S.settings.pipelines; return Array.isArray(p) && p.length ? p : DEFAULT_PIPELINES; }
 function pipeById(id) { const ps = pipelines(); return ps.find(p => p.id === id) || ps[0]; }
 const pipeIdOf = d => pipeById(d && d.pipelineId).id;
 function stagesFor(pid) { const p = pipeById(pid); return [...p.stages.map((x, i) => [x.name, Number(x.prob) || 0, STAGE_PALETTE[i % STAGE_PALETTE.length]]), ...CLOSED_STAGES]; }
@@ -172,7 +152,7 @@ function stageColor(st, pid) {
 const isOpenDeal = d => !String(d.stage || "").startsWith("Closed");
 
 // lead status picklist; "Closed Lost" asks for a reason (lostReason)
-const LEAD_STATUSES = ["Not Contacted", "Prospecting", "Engaged", "Qualified", "Negotiation", "Closed Won", "Closed Lost", "Junk"];
+const LEAD_STATUSES = ["Not Contacted", "Prospecting", "Engaged", "Qualified", "Negotiation/Proposal Sent", "Closed Won", "Closed Lost", "Junk"];
 // statuses that end the follow-up cycle (older names kept so earlier records still count)
 const LEAD_DONE = ["Closed Won", "Closed Lost", "Junk", "Converted", "Junk Lead", "Lost Lead", "Not Qualified"];
 const needsLostReason = (m, r) => m === "leads" && r && r.leadStatus === "Closed Lost" && !String(r.lostReason || "").trim();
@@ -182,13 +162,13 @@ const PILL = {
   // lead status
   "Not Contacted": "", "Attempted to Contact": "amber", "Contact in Future": "violet", "Contacted": "blue", "Pre-Qualified": "green",
   "Not Qualified": "red", "Junk Lead": "red", "Lost Lead": "red",
-  Prospecting: "amber", Engaged: "blue", Qualified: "green", Negotiation: "violet", "Negotiation/Proposal": "violet", "Negotiation/Proposal Sent": "violet", Junk: "red",
+  Prospecting: "amber", Engaged: "blue", Qualified: "green", "Negotiation/Proposal Sent": "violet", Junk: "red",
   Hot: "red", Warm: "amber", Cold: "blue",
   // task
   "Not Started": "", "In Progress": "blue", Completed: "green", Deferred: "violet", "Waiting for input": "amber",
   Highest: "red", High: "red", Normal: "", Medium: "amber", Low: "blue", Lowest: "blue",
   // quotes/invoices
-  Draft: "", Delivered: "blue", "On Hold": "violet", Confirmed: "teal", "Closed Won": "green", "Closed Lost": "red",
+  Draft: "", Negotiation: "amber", Delivered: "blue", "On Hold": "violet", Confirmed: "teal", "Closed Won": "green", "Closed Lost": "red",
   Created: "", Approved: "teal", Sent: "blue", Paid: "green", Cancelled: "red", Overdue: "red", "Partially Paid": "amber",
   Accepted: "teal", Converted: "green", Expired: "red",
   // campaign
@@ -224,16 +204,16 @@ const MODULES = {
     fields: [
       F("fullName", "Full Name", "text", { sec: "Lead Information", req: 1 }),
       F("company", "Company"), F("title", "Title"),
-      F("phone", "Phone", "phone", { req: 1 }), F("mobile", "Mobile", "phone"),
+      F("phone", "Phone", "phone", { reqNew: 1 }), F("mobile", "Mobile", "phone"),
       F("phones", "More Phone Numbers", "phones", { w: 1 }),
       F("email", "Email", "email"), F("website", "Website", "url"),
       F("productId", "Product Interested", "lookup", { lk: "products" }),
-      F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("adName", "Ad Name"), F("leadCreatedAt", "Lead Created Time", "datetime"),
+      F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("adName", "Ad Name"), F("leadCreatedAt", "Lead Created Time", "datetime", { once: 1 }),
       F("leadStatus", "Lead Status", "select", { o: LEAD_STATUSES, def: "Not Contacted" }),
       F("lostReason", "Lost Reason", "textarea", { w: 1, showIf: r => r.leadStatus === "Closed Lost", reqIf: r => r.leadStatus === "Closed Lost" }),
       F("nfd", "Next Follow-up (NFD)", "datetime"), F("callAttempts", "Call Attempts", "counter"),
       F("trucks", "No. of Trucks", "number"), F("devices", "Devices Needed", "number"),
-      F("rating", "Rating", "select", { o: ["Hot", "Warm", "Cold"] }),
+      F("rating", "Rating", "select", { o: ["Hot", "Warm", "Cold"] }), F("annualRevenue", "Annual Revenue", "currency"),
       F("campaignId", "Campaign Source", "lookup", { lk: "campaigns" }), F("owner", "Lead Owner", "owner"),
       ...ADDR("Address Information"),
       F("description", "Description", "textarea", { sec: "Description Information", w: 1 }),
@@ -262,16 +242,17 @@ const MODULES = {
     fields: [
       F("firstName", "First Name", "text", { sec: "Contact Information" }), F("lastName", "Last Name", "text", { req: 1 }),
       F("accountId", "Account Name", "lookup", { lk: "accounts" }), F("title", "Title"), F("department", "Department"),
-      F("email", "Email", "email"), F("phone", "Phone", "phone", { req: 1 }), F("mobile", "Mobile", "phone"),
+      F("email", "Email", "email"), F("phone", "Phone", "phone", { reqNew: 1 }), F("mobile", "Mobile", "phone"),
       F("phones", "More Phone Numbers", "phones", { w: 1 }),
-      F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("owner", "Contact Owner", "owner"),
+      F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("nfd", "Next Follow-up (NFD)", "datetime", { ro: 1 }),
+      F("owner", "Contact Owner", "owner"),
       ...ADDR("Address Information"),
       F("description", "Description", "textarea", { sec: "Description Information", w: 1 }),
     ],
     cols: ["_title", "accountId", "email", "phone", "title", "owner"],
     filters: ["accountId", "leadSource", "owner"],
     views: [["all", "All Contacts", () => true], ["mine", "My Contacts", r => r.owner === S.me],
-    ["week", "Created This Week", r => dayDiff(todayStr(), String(r.createdAt).slice(0, 10)) <= 7]],
+      ["week", "Created This Week", r => dayDiff(todayStr(), String(r.createdAt).slice(0, 10)) <= 7]],
     related: ["deals", "quotes", "proformas", "invoices", "cases", "activities", "attachments", "notes"],
   },
   accounts: {
@@ -280,7 +261,7 @@ const MODULES = {
     sub: r => [r.industry, r.city].filter(Boolean).join(" · "),
     fields: [
       F("name", "Account Name", "text", { req: 1, sec: "Account Information" }), F("website", "Website", "url"),
-      F("phone", "Phone", "phone", { req: 1 }), F("industry", "Industry", "select", { o: INDUSTRIES }),
+      F("phone", "Phone", "phone", { reqNew: 1 }), F("industry", "Industry", "select", { o: INDUSTRIES }),
       F("type", "Account Type", "select", { o: ["Analyst", "Competitor", "Customer", "Distributor", "Integrator", "Investor", "Partner", "Press", "Prospect", "Reseller", "Other"] }),
       F("rating", "Rating", "select", { o: ["Hot", "Warm", "Cold"] }),
       F("employees", "Employees", "number"), F("annualRevenue", "Annual Revenue", "currency"),
@@ -292,7 +273,7 @@ const MODULES = {
     cols: ["_title", "industry", "type", "phone", "city", "owner"],
     filters: ["type", "industry", "rating", "owner"],
     views: [["all", "All Accounts", () => true], ["mine", "My Accounts", r => r.owner === S.me],
-    ["cust", "Customers", r => r.type === "Customer"], ["pros", "Prospects", r => r.type === "Prospect"]],
+      ["cust", "Customers", r => r.type === "Customer"], ["pros", "Prospects", r => r.type === "Prospect"]],
     related: ["contacts", "deals", "quotes", "proformas", "invoices", "cases", "activities", "attachments", "notes"],
   },
   deals: {
@@ -306,7 +287,6 @@ const MODULES = {
       F("pipelineId", "Pipeline", "pipeline"), F("probability", "Probability (%)", "percent"),
       F("type", "Type", "select", { o: ["New Business", "Existing Business"] }),
       F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("expectedRevenue", "Expected Revenue", "currency", { ro: 1 }),
-      F("annualRevenue", "Annual Revenue", "currency"),
       F("campaignId", "Campaign Source", "lookup", { lk: "campaigns" }), F("owner", "Deal Owner", "owner"),
       F("nextStep", "Next Step", "text", { w: 1 }),
       F("description", "Description", "textarea", { sec: "Description Information", w: 1 }),
@@ -356,7 +336,7 @@ const MODULES = {
     cols: ["_title", "start", "end", "location", "related", "owner"],
     filters: ["owner"],
     views: [["up", "Upcoming Meetings", r => String(r.start).slice(0, 10) >= todayStr()], ["all", "All Meetings", () => true],
-    ["mine", "My Meetings", r => r.owner === S.me], ["past", "Past Meetings", r => String(r.start).slice(0, 10) < todayStr()]],
+      ["mine", "My Meetings", r => r.owner === S.me], ["past", "Past Meetings", r => String(r.start).slice(0, 10) < todayStr()]],
     sort: ["start", 1],
     related: ["notes"],
   },
@@ -375,7 +355,7 @@ const MODULES = {
     cols: ["_title", "callType", "callStart", "duration", "result", "related", "owner"],
     filters: ["callType", "purpose", "result", "owner"],
     views: [["all", "All Calls", () => true], ["mine", "My Calls", r => r.owner === S.me],
-    ["sched", "Scheduled Calls", r => String(r.callStart).slice(0, 10) >= todayStr()], ["missed", "Missed Calls", r => r.callType === "Missed"]],
+      ["sched", "Scheduled Calls", r => String(r.callStart).slice(0, 10) >= todayStr()], ["missed", "Missed Calls", r => r.callType === "Missed"]],
     sort: ["callStart", -1],
     related: ["notes"],
   },
@@ -410,7 +390,7 @@ const MODULES = {
     cols: ["number", "_title", "stage", "accountId", "grandTotal", "validUntil", "owner"],
     filters: ["stage", "owner"],
     views: [["all", "All Quotes", () => true], ["open", "Open Quotes", r => !["Closed Won", "Closed Lost"].includes(r.stage)],
-    ["mine", "My Quotes", r => r.owner === S.me]],
+      ["mine", "My Quotes", r => r.owner === S.me]],
     related: ["invoices", "attachments", "notes"],
   },
   proformas: {
@@ -429,7 +409,7 @@ const MODULES = {
     cols: ["number", "_title", "status", "accountId", "grandTotal", "validUntil", "owner"],
     filters: ["status", "owner"],
     views: [["all", "All Proformas", () => true], ["open", "Open Proformas", r => ["Draft", "Sent", "Accepted"].includes(r.status)],
-    ["mine", "My Proformas", r => r.owner === S.me]],
+      ["mine", "My Proformas", r => r.owner === S.me]],
     related: ["invoices", "attachments", "notes"],
   },
   invoices: {
@@ -448,8 +428,8 @@ const MODULES = {
     cols: ["number", "_title", "status", "accountId", "grandTotal", "balanceDue", "dueDate", "owner"],
     filters: ["status", "owner"],
     views: [["all", "All Invoices", () => true], ["unpaid", "Unpaid", r => !["Paid", "Cancelled"].includes(invStatus(r))],
-    ["partial", "Partially Paid", r => invStatus(r) === "Partially Paid"],
-    ["overdue", "Overdue", r => invOverdue(r)], ["paid", "Paid", r => invStatus(r) === "Paid"]],
+      ["partial", "Partially Paid", r => invStatus(r) === "Partially Paid"],
+      ["overdue", "Overdue", r => invOverdue(r)], ["paid", "Paid", r => invStatus(r) === "Paid"]],
     related: ["payments", "attachments", "notes"],
   },
   campaigns: {
@@ -487,7 +467,7 @@ const MODULES = {
     cols: ["number", "_title", "status", "priority", "accountId", "owner"],
     filters: ["status", "priority", "origin", "type", "owner"],
     views: [["open", "Open Cases", r => r.status !== "Closed"], ["all", "All Cases", () => true],
-    ["mine", "My Cases", r => r.owner === S.me], ["esc", "Escalated", r => r.status === "Escalated"]],
+      ["mine", "My Cases", r => r.owner === S.me], ["esc", "Escalated", r => r.status === "Escalated"]],
     related: ["activities", "attachments", "notes"],
   },
   invalidleads: {
@@ -511,7 +491,7 @@ const MODULES = {
     filters: ["status", "owner", "state"],
     // assigning moves a lead to Leads (migration 0022); the record stays here, linked, under "Moved to Leads"
     views: [["unassigned", "Unassigned", r => !r.leadId && r.status !== "Assigned"], ["moved", "Moved to Leads", r => !!r.leadId],
-    ["all", "All Invalid Leads", () => true]],
+      ["all", "All Invalid Leads", () => true]],
     related: [],
   },
 };
@@ -520,7 +500,7 @@ const COLLECTIONS = [...MOD_KEYS, "notes", "workflows", "reports", "templates", 
 const fieldOf = (m, k) => MODULES[m].fields.find(f => f.k === k) ||
   (k === "grandTotal" ? F("grandTotal", "Grand Total", "currency", { ro: 1 }) : k === "balanceDue" ? F("balanceDue", "Balance Due", "currency", { ro: 1 }) :
     k === "score" ? F("score", "Score", "score", { ro: 1 }) : k === "related" ? F("related", "Related To", "related") :
-      k === "createdAt" ? F("createdAt", "Created Time", "datetime") : k === "updatedAt" ? F("updatedAt", "Modified Time", "datetime") : null);
+    k === "createdAt" ? F("createdAt", "Created Time", "datetime") : k === "updatedAt" ? F("updatedAt", "Modified Time", "datetime") : null);
 
 // ---------- global state
 const S = {
@@ -582,7 +562,8 @@ function getVal(m, r, k) {
   if (k === "expectedRevenue" && m === "deals") return Math.round((Number(r.amount) || 0) * (Number(r.probability) || 0) / 100);
   if (k === "related") return relatedLabel(r);
   if (k === "pipelineId" && m === "deals") return pipeIdOf(r);
-  if (k === "stage" && m === "deals") return normDealStage(pipeIdOf(r), r.stage);
+  // a contact converted before NFD was copied over: take it from the follow-up task made at conversion
+  if (k === "nfd" && m === "contacts" && !r.nfd) { const t = (S.data.tasks || []).find(t => t.relatedModule === "contacts" && t.relatedId === r.id && /^Follow up: /.test(t.subject || "") && t.reminder); return t ? t.reminder : r.nfd; }
   return r[k];
 }
 // display text (plain) of a value — used for sort, search, csv, reports
@@ -763,8 +744,10 @@ function deleteRecord(m, id) {
   const rec = byId(m, id);
   if (!guard() || !canDelete(m, rec)) { toast("You don't have permission to delete this record.", true); return; }
   Store.del(m, id);
-  // clean up notes attached to the record
-  S.data.notes.filter(n => n.module === m && n.recordId === id).forEach(n => Store.del("notes", n.id));
+  // clean up notes attached to the record. The database removes them with the record (on delete
+  // cascade), and only an Admin may delete notes directly, so other roles just drop them locally.
+  if (isAdmin()) S.data.notes.filter(n => n.module === m && n.recordId === id).forEach(n => Store.del("notes", n.id));
+  else S.data.notes = S.data.notes.filter(n => !(n.module === m && n.recordId === id));
 }
 
 // workflow engine — returns follow-up actions (run after the record is saved)
@@ -829,7 +812,9 @@ const canAutoAssign = () => isAdmin() || isMarketing() || (isManagerUp() && (can
 const canSeeInvalid = () => isAdmin() || isMarketing() || (isManagerUp() && canViewSub("leads.invalid")); // reps work the moved lead in Leads
 const MARKETING_ROUTES = ["leads", "invalidleads"];
 // Role-Based Tab & Submodule Access Management (UI in Settings -> Users & roles).
-// Only an Admin can grant or remove permissions via checking/unchecking the UI checkboxes.
+// Only an Admin can give or remove permissions via checking and unchecking the UI checkboxes.
+// Stored in S.settings.roleAccess = { role: { key: { v, c, e, d } } } and mirrored to
+// S.settings.rolePerms for compatibility. Main tab labels are read dynamically from MODULES.
 const PERM_OPS = [["v", "View"], ["c", "Create"], ["e", "Edit"], ["d", "Delete"]];
 const PERM_ROLES = ["Manager", "Sales Rep"];
 const modLabel = (k, fallback) => MODULES[k]?.label || fallback;
@@ -869,7 +854,30 @@ function defaultCrud(role, key) {
   if (["settings.company", "settings.users", "settings.fields", "settings.data"].includes(key)) return { v: true, c: false, e: false, d: false };
   return { v: true, c: true, e: true, d: false };
 }
+// Ticks the database would refuse anyway, so the grid greys them out and they never save as on:
+// - Sales Reps: Products, Campaigns, Automation (workflows, web forms) and Settings are written only
+//   by Managers and Admins (migration 0005), templates only by Admins (0016), lead assignment and
+//   invalid-lead assignment by Admin / Manager / Marketing (0021, 0014), and imports are for Admins
+//   and Managers only (export stays under View)
+// - Managers: templates (Admin-only, 0016) and the Admin-only settings (company, users, custom fields, data)
+const WRITE_OPS = ["c", "e", "d"];
+function lockedOps(role, key) {
+  if (role === "Admin" || role === "Marketing" || ACCESS_MAP[key]) return [];
+  const parent = key.split(".")[0];
+  if (role === "Manager") {
+    if (parent === "templates" || ["settings.company", "settings.users", "settings.fields", "settings.data"].includes(key)) return WRITE_OPS;
+    return [];
+  }
+  if (["products", "campaigns", "automation", "settings", "templates"].includes(parent)) return WRITE_OPS;
+  if (key.endsWith(".import") || ["leads.assign", "leads.invalid", "forecasts.targets"].includes(key)) return WRITE_OPS;
+  return [];
+}
 function permCrud(role, key, source = S.settings) {
+  const p = permCrudBase(role, key, source);
+  for (const op of lockedOps(PERM_ROLES.includes(role) || role === "Admin" || role === "Marketing" ? role : "Sales Rep", key)) p[op] = false;
+  return p;
+}
+function permCrudBase(role, key, source = S.settings) {
   if (role === "Admin") return { ...FULL_CRUD };
   if (role === "Marketing") {
     if (key === "leads" || key === "leads.records") return { v: true, c: false, e: false, d: false };
@@ -934,7 +942,7 @@ function canDelete(m, r = null) {
   return !OWNED_MODULES.has(m) || !r || r.owner === S.me;
 }
 const hasImportSub = m => !!(ACCESS_MAP[m]?.subs || []).some(s => s.k === m + ".import");
-const canImportMod = m => !DOC_MODS.includes(m) && !noCreate(m) && !isMarketing() && (hasImportSub(m) ? canCreateSub(m + ".import") : canCreate(m));
+const canImportMod = m => !DOC_MODS.includes(m) && !noCreate(m) && isManagerUp() && (hasImportSub(m) ? canCreateSub(m + ".import") : canCreate(m));
 const canExportMod = m => !isMarketing() && (isAdmin() || (hasImportSub(m) ? canViewSub(m + ".import") : isManagerUp()));
 // Sales reps only see records they own in these modules
 const OWNED_MODULES = new Set(["leads", "contacts", "accounts", "deals", "quotes", "proformas", "invoices", "cases", "tasks", "meetings", "calls", "invalidleads"]);
@@ -1284,12 +1292,8 @@ function renderDealsKanban() {
   const st = lvState("deals");
   const pid = pipeById(S.pipe).id;
   const rows = listRows("deals").filter(r => pipeIdOf(r) === pid);
-  const pl = pipeById(pid);
-  const boardStages = pid === "standard"
-    ? pl.stages.map((x, i) => [x.name, Number(x.prob) || 0, STAGE_PALETTE[i % STAGE_PALETTE.length]])
-    : stagesFor(pid);
-  const cols = boardStages.map(([name, prob, color]) => {
-    const ds = rows.filter(r => normDealStage(pid, r.stage) === name);
+  const cols = stagesFor(pid).map(([name, prob, color]) => {
+    const ds = rows.filter(r => r.stage === name);
     const sum = ds.reduce((s, r) => s + (Number(r.amount) || 0), 0);
     return `<div class="kcol" data-drop="${esc(name)}"><div class="kh" style="--c:${color}"><b>${esc(name)}</b><small>${money(sum, 1)} · ${ds.length} deal${ds.length === 1 ? "" : "s"} · ${prob}%</small></div>
       <div class="kbody">${ds.map(r => `<div class="kc" draggable="true" data-drag="${r.id}" data-open="deals:${r.id}">
@@ -1329,12 +1333,8 @@ function renderRelated(pm, rec, child) {
   if (child === "notes") {
     const notes = relRows("notes", pm, id);
     return `<div class="card sec" id="rel-notes"><div class="cardH"><h3>Notes</h3><span class="pill">${notes.length}</span></div><div class="cardB">
-      <div class="noteBox"><textarea id="noteText" placeholder="Add a note…" data-keep="note"></textarea><button class="btn pri" data-act="addNote" data-m="${pm}" data-id="${id}">Save</button></div>
-      ${notes.map(n => {
-      const canEd = canEditCallNote(pm, rec, n);
-      const disTitle = canEd ? "Edit note (available for 24h after call)" : noteEditDisabledReason(pm, rec, n);
-      return `<div class="note"><div class="h">${avatar(n.by)}<b style="color:var(--ink)">${esc(n.by)}</b><span>${esc(fmtDT(n.at))} · ${esc(fmtAgo(n.at))}</span>${n.editedAt ? `<span class="noteEdited">(edited ${esc(fmtAgo(n.editedAt))})</span>` : ""}<span class="sp"></span><button class="iconBtn" data-act="editNote" data-id="${n.id}" ${canEd ? "" : "disabled"} title="${esc(disTitle)}" aria-label="Edit note">${ic("edit")}</button>${canDelete(pm, rec) ? `<button class="iconBtn" data-act="delNote" data-id="${n.id}" aria-label="Delete note">${ic("trash")}</button>` : ""}</div><div style="margin:6px 0 0 36px;white-space:pre-wrap">${esc(n.text)}</div></div>`;
-    }).join("") || `<div class="muted" style="padding:6px 0">No notes yet.</div>`}
+      <div class="noteBox"><textarea id="noteText" placeholder="Add a note…" data-keep="note" data-note="${pm}:${id}">${esc(noteDraft(pm, id))}</textarea>${leadEditable(pm, rec) ? "" : `<button class="btn pri" data-act="addNote" data-m="${pm}" data-id="${id}">Save</button>`}</div>
+      ${notes.map(n => `<div class="note"><div class="h">${avatar(n.by)}<b style="color:var(--ink)">${esc(n.by || "—")}</b><span title="${esc(fmtAgo(n.at))}">${esc(fmtDT(n.at))}</span><span class="sp"></span>${(() => { const ok = canEditCallNote(pm, rec, n); return `<button class="iconBtn" data-act="editNote" data-id="${n.id}" ${ok ? "" : "disabled"} title="${esc(ok ? "Edit note (available for 24h after a call)" : noteEditDisabledReason(pm, rec, n))}" aria-label="Edit note">${ic("edit")}</button>`; })()}${n.editedAt ? `<span class="noteEdited">(edited ${esc(fmtAgo(n.editedAt))})</span>` : ""}${isAdmin() ? `<button class="iconBtn" data-act="delNote" data-id="${n.id}" aria-label="Delete note">${ic("trash")}</button>` : ""}</div><div style="margin:6px 0 0 36px;white-space:pre-wrap">${esc(n.text)}</div></div>`).join("") || `<div class="muted" style="padding:6px 0">No notes yet.</div>`}
     </div></div>`;
   }
   if (child === "activities") {
@@ -1380,12 +1380,11 @@ function renderDetail(m, r) {
   let stageBar = "";
   if (m === "deals") {
     const OS = openStagesFor(r.pipelineId);
-    const curStage = normDealStage(pipeIdOf(r), r.stage);
-    const idx = OS.indexOf(curStage);
-    const won = curStage === "Closed Won", lost = String(curStage).startsWith("Closed Lost");
+    const idx = OS.indexOf(r.stage);
+    const won = r.stage === "Closed Won", lost = String(r.stage).startsWith("Closed Lost");
     const dis = canEdit("deals", r) ? "" : "disabled";
     stageBar = `<div class="stages">${OS.map((s, i) => `<button ${dis} data-act="setStage" data-id="${r.id}" data-v="${esc(s)}" class="${won ? "done" : lost ? "" : i < idx ? "done" : i === idx ? "cur" : ""}" title="${esc(s)}">${esc(s)}</button>`).join("")}
-      <button ${dis} data-act="setStage" data-id="${r.id}" data-v="Closed Won" class="${won ? "won" : ""}">Closed Won</button><button ${dis} data-act="dealOutcome" data-id="${r.id}" class="${lost ? "lost" : ""}">${lost ? esc(curStage) : "Closed Lost"}</button></div>`;
+      <button ${dis} data-act="setStage" data-id="${r.id}" data-v="Closed Won" class="${won ? "won" : ""}">Closed Won</button><button ${dis} data-act="dealOutcome" data-id="${r.id}" class="${lost ? "lost" : ""}">${lost ? esc(r.stage) : "Closed Lost"}</button></div>`;
   }
   if (PATHS[m]) stageBar = pathBar(m, r);
   const secs = sectionsOf(m).map(s => {
@@ -1397,8 +1396,8 @@ function renderDetail(m, r) {
       <div class="fld"><div class="k">Last modified</div><div class="v">${esc(fmtDT(r.updatedAt))}</div></div></div></div>`;
   // notes sit right under the main information card for people records
   const notesUp = NOTES_UP.includes(m) && M.related.includes("notes");
-  const secHtml = sectionsOf(m).map((s, i) => (s.fields[0].t === "items" ? renderItemsView(m, r) : `<div class="card sec"><div class="cardH"><h3>${esc(s.name)}</h3></div><div class="fields">${s.fields.map(f => fieldView(m, r, f)).join("")}</div></div>`) + (notesUp && i === 0 ? renderRelated(m, r, "notes") : "")).join("");
-  const overview = `${notesUp ? secHtml : secs}${sys}${M.related.filter(c => !(notesUp && c === "notes")).map(c => renderRelated(m, r, c)).join("")}`;
+  const secHtml = sectionsOf(m).map((s, i) => (leadEditable(m, r) && s.fields[0].t !== "items" ? leadInfoCard(r, s) : s.fields[0].t === "items" ? renderItemsView(m, r) : `<div class="card sec"><div class="cardH"><h3>${esc(s.name)}</h3></div><div class="fields">${s.fields.map(f => fieldView(m, r, f)).join("")}</div></div>`) + (notesUp && i === 0 ? renderRelated(m, r, "notes") : "")).join("");
+  const overview = `${notesUp ? secHtml : secs}${sys}${M.related.filter(c => !(notesUp && c === "notes")).map(c => renderRelated(m, r, c)).join("")}${leadEditable(m, r) ? leadSaveBar(r) : ""}`;
   const timeline = renderTimeline(m, r);
   return `<div class="crumb"><a data-go="${M.activity ? "activities" : m}">${esc(M.label)}</a> › ${esc(M.title(r))}</div>
     <div class="card"><div class="dh">${avatar(M.title(r), "big")}<div><h1>${esc(M.title(r))}</h1><div class="sub">${esc(M.sub(r))}</div><div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${ownerChip(r.owner)}${SCORE_MODULES.includes(m) && (S.settings.scoring || []).some(x => x.module === m) ? scoreChip(scoreOf(m, r)) : ""}${m === "invoices" ? pill(invStatus(r)) : ""}</div></div><div class="acts">${acts}</div></div>
@@ -1409,11 +1408,11 @@ function renderDetail(m, r) {
 }
 function fieldView(m, r, f) {
   if (f.showIf && !f.showIf(r)) return "";
-  const editable = !f.ro && f.t !== "auto" && !S.readOnly && !(m === "leads" && f.k === "leadCreatedAt") && canEdit(m, r);
+  const editable = !f.ro && !f.once && f.t !== "auto" && !S.readOnly && canEdit(m, r);
   let v;
   if (f.t === "textarea") v = r[f.k] ? esc(r[f.k]) : `<span class="muted">—</span>`;
   else v = showVal(m, r, f.k);
-  if (f.t === "counter") v = `<span class="ctr">${showVal(m, r, f.k).replace('<span class="muted">—</span>', "<b>0</b>")}${canEdit(m, r) ? `<button class="btn sm" data-act="bump" data-m="${m}" data-id="${r.id}" data-k="${f.k}" title="Add one call attempt">${ic("phonePlus")}+1 attempt</button>` : ""}</span>`;
+  if (f.t === "counter") v = `<span class="ctr">${showVal(m, r, f.k) .replace('<span class="muted">—</span>', "<b>0</b>")}${canEdit(m, r) ? `<button class="btn sm" data-act="bump" data-m="${m}" data-id="${r.id}" data-k="${f.k}" title="Add one call attempt">${ic("phonePlus")}+1 attempt</button>` : ""}</span>`;
   if (f.t === "counter") return `<div class="fld"><div class="k">${esc(f.l)}</div><div class="v">${v}</div></div>`;
   return `<div class="fld ${f.w ? "w" : ""}"><div class="k">${esc(f.l)}</div><div class="v ${editable ? "ed" : ""}" ${editable ? `data-ie="${f.k}" data-m="${m}" data-id="${r.id}"` : ""}>${v}</div></div>`;
 }
@@ -1433,7 +1432,7 @@ function optionsFor(lk, cur) {
 function inputFor(f, v, extra = "", rec = {}) {
   const a = `data-k="${f.k}" id="f_${f.k}" ${extra}`;
   switch (f.t) {
-    case "stage": return `<select ${a}>${stagesFor(pipeIdOf(rec)).map(([o]) => `<option ${o === normDealStage(pipeIdOf(rec), v) ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+    case "stage": return `<select ${a}>${stagesFor(pipeIdOf(rec)).map(([o]) => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
     case "pipeline": return `<select ${a}>${pipelines().map(p => `<option value="${esc(p.id)}" ${p.id === pipeIdOf(rec) ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>`;
     case "textarea": return `<textarea ${a}>${esc(v)}</textarea>`;
     case "select": return `<select ${a}><option value="">— None —</option>${f.o.map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
@@ -1477,17 +1476,17 @@ function openForm(m, rec, prefill = {}) {
     if (m === "invoices") { data.taxPct = 18; data.items = []; }
     if (m === "proformas") { data.validUntil = addDays(todayStr(), 15); data.taxPct = 18; data.items = []; data.discType = "%"; data.terms = S.settings.proformaTerms || "1. Prices are valid until the date shown above.\n2. 100% advance payment along with the purchase order.\n3. Goods once sold will not be taken back."; }
     Object.assign(data, prefill);
+    if (m === "leads" && !data.leadCreatedAt) data.leadCreatedAt = nowStr().slice(0, 16); // defaults to now; editable only here
   }
   if (DOC_MODS.includes(m)) data.items = data.items || [];
   if (ASSIGN_MODULES.includes(m) && assignCfg(m).mode !== "off" && isNew && isManagerUp()) data.__autoOk = m;
   const quick = isNew && QUICK[m] ? QUICK[m] : null;
   const fieldHtml = f => {
-    if (m === "leads" && f.k === "leadCreatedAt" && !isNew) return "";
     if (f.t === "items") return `<div class="fi w" id="itemsBox"></div>`;
     if (f.t === "related") {
       return `<div class="fi w"><label>Related To</label><div class="rel2"><select id="relM">${ACT_MODS.map(x => `<option value="${x}" ${x === (data.relatedModule || "deals") ? "selected" : ""}>${MODULES[x].one}</option>`).join("")}</select><select id="relId"></select></div></div>`;
     }
-    return `<div class="fi ${f.w ? "w" : ""}" data-fi="${f.k}"${f.showIf && !f.showIf(data) ? ' style="display:none"' : ""}><label for="f_${f.k}">${esc(f.l)}${f.req || f.reqIf ? ' <span class="req">*</span>' : ""}</label>${f.ro ? `<input readonly style="background:#f5f7fb" value="${esc(showValPlain(m, data, f.k))}">` : inputFor(f, data[f.k], "", data)}</div>`;
+    return `<div class="fi ${f.w ? "w" : ""}" data-fi="${f.k}"${f.showIf && !f.showIf(data) ? ' style="display:none"' : ""}><label for="f_${f.k}">${esc(f.l)}${f.req || f.reqIf || (f.reqNew && isNew) ? ' <span class="req">*</span>' : ""}</label>${f.ro || (f.once && !isNew) ? `<input readonly style="background:#f5f7fb" value="${esc(showValPlain(m, data, f.k))}">` : inputFor(f, data[f.k], "", data)}</div>`;
   };
   let secs;
   if (quick) {
@@ -1524,11 +1523,11 @@ function openForm(m, rec, prefill = {}) {
     let bad = false;
     $$(".fi.err", form).forEach(x => { x.classList.remove("err"); x.querySelector(".em")?.remove(); });
     for (const f of M.fields) {
-      if (f.t === "items" || f.t === "auto" || f.ro || (m === "leads" && f.k === "leadCreatedAt" && !isNew)) continue;
+      if (f.t === "items" || f.t === "auto" || f.ro || (f.once && !isNew)) continue;
       if (f.t === "related") { out.relatedModule = relM.value; out.relatedId = relId.value; if (!relId.value) out.relatedModule = ""; continue; }
       const val = readInput(f, $("#f_" + f.k, form)); out[f.k] = val;
       let msg = "";
-      if ((f.req || (f.reqIf && f.reqIf(out))) && (val === "" || val == null)) msg = `${f.l} is required`;
+      if ((f.req || (f.reqIf && f.reqIf(out)) || (f.reqNew && isNew)) && (val === "" || val == null)) msg = `${f.l} is required`;
       else if (f.t === "email" && val && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) msg = "Enter a valid email address";
       if (msg) { bad = true; const box = form.querySelector(`[data-fi="${f.k}"]`); box?.classList.add("err"); box?.insertAdjacentHTML("beforeend", `<span class="em">${esc(msg)}</span>`); }
     }
@@ -1567,10 +1566,11 @@ function startInlineEdit(el) {
   if (f.t === "related" || f.t === "phones") { openForm(m, rec); return; }
   el.innerHTML = inputFor(f, rec[k], "", rec);
   const inp = el.querySelector("input,select,textarea"); inp.removeAttribute("id"); inp.focus();
-  let done = false;
+  let done = false, touched = false; // clicking a field and leaving it must not save (or mark the record modified)
+  inp.addEventListener("input", () => { touched = true; }); inp.addEventListener("change", () => { touched = true; });
   const commit = save => {
     if (done) return; done = true;
-    if (save) {
+    if (save && touched) {
       const val = readInput(f, inp);
       if (f.req && (val === "" || val == null)) { toast(`${f.l} is required`, true); scheduleRender(); return; }
       if (f.t === "email" && val && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) { toast("Enter a valid email address", true); scheduleRender(); return; }
@@ -1626,7 +1626,9 @@ function renderHome() {
   const months = []; const d0 = new Date(t + "T00:00:00");
   for (let i = 5; i >= 0; i--) { const d = new Date(d0.getFullYear(), d0.getMonth() - i, 1); months.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`); }
   const wonByMonth = months.map(mo => [MONTHS[+mo.slice(5) - 1], won.filter(d => String(d.closingDate).slice(0, 7) === mo).reduce((s, d) => s + (Number(d.amount) || 0), 0)]);
-  const recent = MOD_KEYS.filter(canOpen).flatMap(m => vis(m).map(r => [m, r])).sort((a, b) => String(b[1].updatedAt).localeCompare(String(a[1].updatedAt))).slice(0, 8);
+  // only records someone edited after creating them: a new or imported record isn't "modified"
+  const edited = r => r.updatedAt && String(r.updatedAt).slice(0, 16) !== String(r.createdAt || "").slice(0, 16);
+  const recent = MOD_KEYS.filter(canOpen).flatMap(m => vis(m).filter(edited).map(r => [m, r])).sort((a, b) => String(b[1].updatedAt).localeCompare(String(a[1].updatedAt))).slice(0, 8);
   const hr = new Date().getHours(); const greet = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
   const dashHtml = showDash ? `<div class="kpis">
       <div class="card kpi"><div class="l">Open pipeline</div><div class="v">${money(pipe, 1)}</div><div class="s">${open.length} open deals · weighted ${money(weighted, 1)}</div></div>
@@ -1787,12 +1789,12 @@ function renderWorkflows() {
   const canDl = canDeleteSub("automation.workflows");
   return `<div class="ph"><div class="muted">When a record matches a rule, the CRM creates follow-up tasks or updates fields for you.</div><span class="sp"></span>${canCr ? `<button class="btn pri" data-act="newWf">${ic("plus")}Create Rule</button>` : ""}</div>
     <div class="card">${wfs.map(w => {
-    const c = w.condition?.field ? `<code>${esc(fieldOf(w.module, w.condition.field)?.l || w.condition.field)}</code> ${esc(w.condition.op)} ${["is empty", "is not empty"].includes(w.condition.op) ? "" : `<code>${esc(w.condition.value)}</code>`}` : "<i>any record</i>";
-    const acts = (w.actions || []).map(a => a.type === "task" ? `create task <code>${esc(a.subject)}</code> due in ${a.dueDays || 0} day(s), priority ${esc(a.priority || "Normal")}` : `set <code>${esc(fieldOf(w.module, a.field)?.l || a.field)}</code> to <code>${esc(a.value)}</code>`).join("; then ");
-    return `<div class="wf"><label class="sw" title="${w.active ? "Active" : "Inactive"}"><input type="checkbox" data-change="wfToggle" data-id="${w.id}" ${w.active ? "checked" : ""} ${canEd ? "" : "disabled"}><span></span></label>
+      const c = w.condition?.field ? `<code>${esc(fieldOf(w.module, w.condition.field)?.l || w.condition.field)}</code> ${esc(w.condition.op)} ${["is empty", "is not empty"].includes(w.condition.op) ? "" : `<code>${esc(w.condition.value)}</code>`}` : "<i>any record</i>";
+      const acts = (w.actions || []).map(a => a.type === "task" ? `create task <code>${esc(a.subject)}</code> due in ${a.dueDays || 0} day(s), priority ${esc(a.priority || "Normal")}` : `set <code>${esc(fieldOf(w.module, a.field)?.l || a.field)}</code> to <code>${esc(a.value)}</code>`).join("; then ");
+      return `<div class="wf"><label class="sw" title="${w.active ? "Active" : "Inactive"}"><input type="checkbox" data-change="wfToggle" data-id="${w.id}" ${w.active ? "checked" : ""} ${canEd ? "" : "disabled"}><span></span></label>
         <div class="body"><div class="t">${esc(w.name)}</div><div class="rule">When a <b>${esc(MODULES[w.module]?.one || w.module)}</b> ${esc(TRIG[w.trigger] || w.trigger)} and ${c} → ${acts || "<i>no actions</i>"}</div></div>
         ${canEd ? `<button class="btn sm" data-act="editWf" data-id="${w.id}">${ic("edit")}Edit</button>` : ""}${canDl ? `<button class="iconBtn" data-act="delWf" data-id="${w.id}" aria-label="Delete rule">${ic("trash")}</button>` : ""}</div>`;
-  }).join("") || `<div class="empty"><b>No workflow rules yet</b>Create one to automate follow-ups.</div>`}</div>
+    }).join("") || `<div class="empty"><b>No workflow rules yet</b>Create one to automate follow-ups.</div>`}</div>
     <p class="hint" style="margin-top:12px">Rules run in the browser when a record is saved. On edits, a rule fires only when its condition newly becomes true, so it won't repeat on every save.</p>`;
 }
 function wfForm(existing) {
@@ -1856,16 +1858,22 @@ function convertLead(id) {
     <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="cvGo">Convert</button></div>`);
   $("#cvDeal").onchange = e => ["cvName", "cvAmt", "cvClose", "cvStage"].forEach(i => $("#" + i).disabled = !e.target.checked);
   $("#cvGo").onclick = () => {
-    const owner = $("#cvOwner").value; let accId = $("#cvAcc").value;
+    const deal = $("#cvDeal").checked ? { name: $("#cvName").value.trim(), amount: Number($("#cvAmt").value) || 0, closingDate: $("#cvClose").value, stage: $("#cvStage").value } : null;
+    const c = convertLeadCore(L, { owner: $("#cvOwner").value, accId: $("#cvAcc").value, deal });
+    closeModal(); toast("Lead converted"); openRecord("contacts", c.id);
+  };
+}
+function convertLeadCore(L, { owner, accId, deal }) {
+    const id = L.id;
     const addr = { street: L.street, city: L.city, state: L.state, zip: L.zip, country: L.country };
     if (accId === "__new") {
       const a = saveRecord("accounts", { name: L.company || MODULES.leads.title(L), phone: L.phone, website: L.website, annualRevenue: L.annualRevenue, rating: L.rating, type: "Prospect", description: [byId("products", L.productId) ? `Product: ${byId("products", L.productId).name}` : "", L.trucks ? `Trucks: ${L.trucks}` : "", L.devices ? `Devices needed: ${L.devices}` : ""].filter(Boolean).join(" · "), owner, ...addr }, true, { createdMsg: `Created from lead conversion (${MODULES.leads.title(L)})` });
       accId = a.id;
     }
-    const c = saveRecord("contacts", { ...(L.fullName ? splitName(L.fullName) : { firstName: L.firstName, lastName: L.lastName }), title: L.title, email: L.email, phone: L.phone, mobile: L.mobile, phones: L.phones || [], leadSource: L.leadSource, accountId: accId, owner, description: L.description, ...addr }, true, { createdMsg: "Converted from lead" });
-    if ($("#cvDeal").checked) {
-      const name = $("#cvName").value.trim() || ((L.company || MODULES.leads.title(L)) + " – New Deal");
-      saveRecord("deals", { name, amount: Number($("#cvAmt").value) || 0, closingDate: $("#cvClose").value || addDays(todayStr(), 30), stage: $("#cvStage").value, accountId: accId, contactId: c.id, leadSource: L.leadSource, campaignId: L.campaignId, type: "New Business", owner }, true, { createdMsg: "Created from lead conversion" });
+    const c = saveRecord("contacts", { nfd: L.nfd || "", ...(L.fullName ? splitName(L.fullName) : { firstName: L.firstName, lastName: L.lastName }), title: L.title, email: L.email, phone: L.phone, mobile: L.mobile, phones: L.phones || [], leadSource: L.leadSource, accountId: accId || "", owner, description: L.description, ...addr }, true, { createdMsg: "Converted from lead" });
+    if (deal) {
+      const name = deal.name || ((L.company || MODULES.leads.title(L)) + " – New Deal");
+      saveRecord("deals", { name, amount: deal.amount, closingDate: deal.closingDate || addDays(todayStr(), 30), stage: deal.stage, accountId: accId || undefined, contactId: c.id, leadSource: L.leadSource, campaignId: L.campaignId, type: "New Business", owner }, true, { createdMsg: "Created from lead conversion" });
     }
     S.data.notes.filter(n => n.module === "leads" && n.recordId === id).forEach(n => Store.put("notes", { ...n, module: "contacts", recordId: c.id }));
     S.data.proformas.filter(p => p.leadId === id).forEach(p => Store.put("proformas", { ...p, accountId: p.accountId || accId, contactId: p.contactId || c.id, leadId: "" }));
@@ -1873,8 +1881,7 @@ function convertLead(id) {
     // marked Converted first: the database lets a non-Admin remove a lead only once it is converted
     Store.put("leads", { ...L, leadStatus: "Converted" });
     Store.del("leads", id);
-    closeModal(); toast("Lead converted"); openRecord("contacts", c.id);
-  };
+    return c;
 }
 function quoteToInvoice(id) {
   const q = byId("quotes", id); if (!q || !guard()) return;
@@ -1942,7 +1949,8 @@ function assignInvalid(ids) {
     const owner = v;
     // force: "Assigned To" is read-only on the form, so saveRecord's change check doesn't see it
     // (the database writes the "Assigned to …" history entry itself)
-    recs.forEach(r => { if ((r.owner || "") !== owner) saveRecord("invalidleads", { ...clone(r), owner }, false, { force: true }); });
+    // skipPerm: Marketing assigns without edit rights; assignInvalid checked canAssignInvalid above
+    recs.forEach(r => { if ((r.owner || "") !== owner) saveRecord("invalidleads", { ...clone(r), owner }, false, { force: true, skipPerm: true }); });
     const st = lvState("invalidleads"); st.sel.clear();
     closeModal(); toast(`Moved ${recs.length} to Leads, assigned to ${owner}`); scheduleRender();
   };
@@ -1950,7 +1958,7 @@ function assignInvalid(ids) {
 function massUpdate(m, ownerOnly) {
   if (!guard()) return;
   const st = lvState(m); const M = MODULES[m];
-  const fields = ownerOnly ? [M.fields.find(f => f.t === "owner")] : M.fields.filter(f => ["select", "stage", "owner", "lookup", "date", "text", "number", "currency", "bool"].includes(f.t) && !f.ro && f.t !== "auto");
+  const fields = ownerOnly ? [M.fields.find(f => f.t === "owner")] : M.fields.filter(f => ["select", "stage", "owner", "lookup", "date", "text", "number", "currency", "bool"].includes(f.t) && !f.ro && !f.once && f.t !== "auto");
   openModal(`<div class="mh"><h2>${ownerOnly ? "Change owner" : "Mass update"} · ${st.sel.size} ${esc(M.label.toLowerCase())}</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px"><div class="fg"><div class="fi"><label>Field</label><select id="muF">${fields.map(f => `<option value="${f.k}">${esc(f.l)}</option>`).join("")}</select></div><div class="fi" id="muV"></div></div></div>
     <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="muGo">Update</button></div>`, "sm");
@@ -2035,10 +2043,12 @@ const ACT = {
     else { pre[REL_KEY[pm]] = id; const p = byId(pm, id); if (pm === "deals") { pre.accountId = p.accountId; pre.contactId = p.contactId; } if (pm === "contacts") pre.accountId = p.accountId; if (child === "deals" && pm === "campaigns") pre.campaignId = id; }
     openForm(child, null, pre);
   },
-  addNote: el => { const t = $("#noteText").value.trim(); if (!t) { $("#noteText").focus(); return; } if (!guard()) return; $("#noteText").value = ""; Store.put("notes", { id: uid("not"), module: el.dataset.m, recordId: el.dataset.id, text: t, by: S.me, at: nowStr() }); toast("Note added"); },
+  addNote: el => { const t = $("#noteText").value.trim(); if (!t) { $("#noteText").focus(); return; } if (!guard()) return; $("#noteText").value = ""; setNoteDraft(el.dataset.m, el.dataset.id, ""); Store.put("notes", { id: uid("not"), module: el.dataset.m, recordId: el.dataset.id, text: t, by: S.me, at: nowStr() }); toast("Note added"); },
   editNote: el => openEditNoteModal(el.dataset.id),
-  delNote: el => { const n = byId("notes", el.dataset.id); const pm = n?.module, rec = pm ? byId(pm, n.recordId) : null; if (!guard() || !(pm ? canDelete(pm, rec) : isAdmin())) { toast("You don't have permission to delete notes.", true); return; } confirmBox("Delete note?", "This note will be permanently removed.", () => Store.del("notes", el.dataset.id)); },
+  delNote: el => { if (!guard() || !isAdmin()) { toast("Only an Admin can delete notes.", true); return; } confirmBox("Delete note?", "This note will be permanently removed.", () => Store.del("notes", el.dataset.id)); },
   convertLead: el => convertLead(el.dataset.id),
+  saveLeadInfo: el => saveLeadInfo(el.dataset.id),
+  discardLeadInfo: el => { delete leadDrafts[el.dataset.id]; setNoteDraft("leads", el.dataset.id, ""); scheduleRender(); },
   quoteToInvoice: el => quoteToInvoice(el.dataset.id),
   markPaid: el => { const r = byId("invoices", el.dataset.id); if (!guard() || !(canEdit("invoices", r) || canEditSub("invoices.payments"))) { toast("You don't have permission to update invoices.", true); return; } saveRecord("invoices", { ...clone(r), status: "Paid" }, false); toast("Invoice marked as paid"); },
   completeTask: el => { const r = byId("tasks", el.dataset.id); if (!guard() || !canEdit("tasks", r)) { toast("You don't have permission to update tasks.", true); return; } saveRecord("tasks", { ...clone(r), status: "Completed" }, false); toast("Task completed"); },
@@ -2047,7 +2057,7 @@ const ACT = {
   pickReport: el => { S.report = el.dataset.v; scheduleRender(); },
   newReport: () => reportForm(),
   editReport: el => reportForm(byId("reports", el.dataset.v)),
-  delReport: el => { if (!guard() || !canDeleteSub("reports.custom")) { toast("You don't have permission to delete reports.", true); return; } confirmBox("Delete report?", "This saved report will be removed.", () => { Store.del("reports", el.dataset.v); S.report = "b_pipeline"; }); },
+  delReport: el => { const rp = byId("reports", el.dataset.v); if (!guard() || !canDeleteSub("reports.custom") || (!isManagerUp() && rp && rp.owner !== S.me)) { toast("You don't have permission to delete reports.", true); return; } confirmBox("Delete report?", "This saved report will be removed.", () => { Store.del("reports", el.dataset.v); S.report = "b_pipeline"; }); },
   exportReport: el => { const rp = [...BUILTIN_REPORTS, ...S.data.reports].find(r => r.id === el.dataset.v); const res = runReport(rp); offerDownload(`${rp.name.replace(/[^\w]+/g, "-")}.csv`, [[groupLabel(rp), "Records", measureLabel(rp)].map(csvEsc).join(","), ...res.rows.map(([k, v, n]) => [monthLabel(k), n, v].map(csvEsc).join(","))].join("\r\n"), "text/csv"); },
   newWf: () => wfForm(),
   editWf: el => wfForm(byId("workflows", el.dataset.id)),
@@ -2072,7 +2082,7 @@ const CHANGE = {
 
 function wire() {
   document.addEventListener("click", e => {
-    const tel = e.target.closest?.('a[href^="tel:"]');
+    const tel = e.target.closest?.('a[href^="tel:"]'); // dialling a number opens the 24h note-edit window for that record
     if (tel) {
       const row = tel.closest("tr[data-row]");
       if (row) { const [m, id] = row.dataset.row.split(":"); if (m && id) { markCallDial(m, id); scheduleRender(); } }
@@ -2122,6 +2132,19 @@ function wire() {
 }
 function afterRender() {
   $$('.permChk[data-indet="1"]').forEach(el => { el.indeterminate = true; });
+  const showDirty = () => document.querySelector("#leadSaveBar .liDirty")?.removeAttribute("hidden");
+  for (const li of $$(".leadEdit")) {
+    const id = li.dataset.id;
+    const onEdit = e => {
+      const k = e.target.dataset.k; const f = k && fieldOf("leads", k); if (!f) return;
+      (leadDrafts[id] ??= {})[k] = readInput(f, e.target);
+      if (k === "leadStatus") { const box = document.querySelector('[data-lf="lostReason"]'); if (box) box.style.display = e.target.value === "Closed Lost" ? "" : "none"; }
+      showDirty();
+    };
+    li.addEventListener("input", onEdit); li.addEventListener("change", onEdit);
+  }
+  const nt = document.getElementById("noteText");
+  if (nt && nt.dataset.note) { const [nm, nid] = nt.dataset.note.split(":"); nt.addEventListener("input", () => { setNoteDraft(nm, nid, nt.value); if (nm === "leads") showDirty(); }); }
   const el = S.route === "home" && !S.detail ? document.getElementById("leadActivity") : null;
   mountLeadActivity(el, el ? leadActivityProps() : null);
 }
@@ -2131,7 +2154,7 @@ function afterRender() {
 // timeline, a call attempt, a note or an email (notes). Creating/importing a lead and handing it
 // to someone (owner change) don't count. A lead counts once per date; on different dates, once each.
 const LA_SKIP = /^(Record created|Lead Owner changed)/;
-const LA_COLORS = { "Not Contacted": "#8aa4d6", Prospecting: "#c77700", Engaged: "#4f7be0", Qualified: "#1f9d61", Negotiation: "#7b4dd6", "Negotiation/Proposal Sent": "#7b4dd6", "Closed Won": "#0f7b4a", "Closed Lost": "#d23f3f", Junk: "#8a8f99", Converted: "#0e8f8f" };
+const LA_COLORS = { "Not Contacted": "#8aa4d6", Prospecting: "#c77700", Engaged: "#4f7be0", Qualified: "#1f9d61", "Negotiation/Proposal Sent": "#7b4dd6", "Closed Won": "#0f7b4a", "Closed Lost": "#d23f3f", Junk: "#8a8f99", Converted: "#0e8f8f" };
 const LA_SPARE = ["#a3134f", "#e08a00", "#2f6fb0", "#5aa36a", "#b05a9e", "#6d7a8c", "#c0563a", "#3a9aa0"];
 const LA_ALL_USERS = "__all";
 function leadActivityData(user, days, fromDate = "", toDate = "") {
@@ -2235,529 +2258,529 @@ const QRLib = (function () {
   const __defs = {}, __cache = {};
   function __req(n) { n = n.replace('./', ''); if (__cache[n]) return __cache[n].exports; const module = { exports: {} }; __cache[n] = module; __defs[n](module, module.exports, __req); return module.exports; }
   __defs['QRMode'] = function (module, exports, require) {
-    module.exports = {
-      MODE_NUMBER: 1 << 0,
-      MODE_ALPHA_NUM: 1 << 1,
-      MODE_8BIT_BYTE: 1 << 2,
-      MODE_KANJI: 1 << 3
-    };
+module.exports = {
+    MODE_NUMBER :       1 << 0,
+    MODE_ALPHA_NUM :    1 << 1,
+    MODE_8BIT_BYTE :    1 << 2,
+    MODE_KANJI :        1 << 3
+};
 
   };
   __defs['QRErrorCorrectLevel'] = function (module, exports, require) {
-    module.exports = {
-      L: 1,
-      M: 0,
-      Q: 3,
-      H: 2
-    };
+module.exports = {
+	L : 1,
+	M : 0,
+	Q : 3,
+	H : 2
+};
 
 
   };
   __defs['QRMaskPattern'] = function (module, exports, require) {
-    module.exports = {
-      PATTERN000: 0,
-      PATTERN001: 1,
-      PATTERN010: 2,
-      PATTERN011: 3,
-      PATTERN100: 4,
-      PATTERN101: 5,
-      PATTERN110: 6,
-      PATTERN111: 7
-    };
+module.exports = {
+	PATTERN000 : 0,
+	PATTERN001 : 1,
+	PATTERN010 : 2,
+	PATTERN011 : 3,
+	PATTERN100 : 4,
+	PATTERN101 : 5,
+	PATTERN110 : 6,
+	PATTERN111 : 7
+};
 
   };
   __defs['QRMath'] = function (module, exports, require) {
-    var QRMath = {
+var QRMath = {
 
-      glog: function (n) {
+	glog : function(n) {
+	
+		if (n < 1) {
+			throw new Error("glog(" + n + ")");
+		}
+		
+		return QRMath.LOG_TABLE[n];
+	},
+	
+	gexp : function(n) {
+	
+		while (n < 0) {
+			n += 255;
+		}
+	
+		while (n >= 256) {
+			n -= 255;
+		}
+	
+		return QRMath.EXP_TABLE[n];
+	},
+	
+	EXP_TABLE : new Array(256),
+	
+	LOG_TABLE : new Array(256)
 
-        if (n < 1) {
-          throw new Error("glog(" + n + ")");
-        }
+};
+	
+for (var i = 0; i < 8; i++) {
+	QRMath.EXP_TABLE[i] = 1 << i;
+}
+for (var i = 8; i < 256; i++) {
+	QRMath.EXP_TABLE[i] = QRMath.EXP_TABLE[i - 4]
+		^ QRMath.EXP_TABLE[i - 5]
+		^ QRMath.EXP_TABLE[i - 6]
+		^ QRMath.EXP_TABLE[i - 8];
+}
+for (var i = 0; i < 255; i++) {
+	QRMath.LOG_TABLE[QRMath.EXP_TABLE[i] ] = i;
+}
 
-        return QRMath.LOG_TABLE[n];
-      },
-
-      gexp: function (n) {
-
-        while (n < 0) {
-          n += 255;
-        }
-
-        while (n >= 256) {
-          n -= 255;
-        }
-
-        return QRMath.EXP_TABLE[n];
-      },
-
-      EXP_TABLE: new Array(256),
-
-      LOG_TABLE: new Array(256)
-
-    };
-
-    for (var i = 0; i < 8; i++) {
-      QRMath.EXP_TABLE[i] = 1 << i;
-    }
-    for (var i = 8; i < 256; i++) {
-      QRMath.EXP_TABLE[i] = QRMath.EXP_TABLE[i - 4]
-        ^ QRMath.EXP_TABLE[i - 5]
-        ^ QRMath.EXP_TABLE[i - 6]
-        ^ QRMath.EXP_TABLE[i - 8];
-    }
-    for (var i = 0; i < 255; i++) {
-      QRMath.LOG_TABLE[QRMath.EXP_TABLE[i]] = i;
-    }
-
-    module.exports = QRMath;
+module.exports = QRMath;
 
   };
   __defs['QRPolynomial'] = function (module, exports, require) {
-    var QRMath = require('./QRMath');
+var QRMath = require('./QRMath');
 
-    function QRPolynomial(num, shift) {
-      if (num.length === undefined) {
-        throw new Error(num.length + "/" + shift);
-      }
+function QRPolynomial(num, shift) {
+	if (num.length === undefined) {
+		throw new Error(num.length + "/" + shift);
+	}
 
-      var offset = 0;
+	var offset = 0;
 
-      while (offset < num.length && num[offset] === 0) {
-        offset++;
-      }
+	while (offset < num.length && num[offset] === 0) {
+		offset++;
+	}
 
-      this.num = new Array(num.length - offset + shift);
-      for (var i = 0; i < num.length - offset; i++) {
-        this.num[i] = num[i + offset];
-      }
-    }
+	this.num = new Array(num.length - offset + shift);
+	for (var i = 0; i < num.length - offset; i++) {
+		this.num[i] = num[i + offset];
+	}
+}
 
-    QRPolynomial.prototype = {
+QRPolynomial.prototype = {
 
-      get: function (index) {
-        return this.num[index];
-      },
+	get : function(index) {
+		return this.num[index];
+	},
+	
+	getLength : function() {
+		return this.num.length;
+	},
+	
+	multiply : function(e) {
+	
+		var num = new Array(this.getLength() + e.getLength() - 1);
+	
+		for (var i = 0; i < this.getLength(); i++) {
+			for (var j = 0; j < e.getLength(); j++) {
+				num[i + j] ^= QRMath.gexp(QRMath.glog(this.get(i) ) + QRMath.glog(e.get(j) ) );
+			}
+		}
+	
+		return new QRPolynomial(num, 0);
+	},
+	
+	mod : function(e) {
+	
+		if (this.getLength() - e.getLength() < 0) {
+			return this;
+		}
+	
+		var ratio = QRMath.glog(this.get(0) ) - QRMath.glog(e.get(0) );
+	
+		var num = new Array(this.getLength() );
+		
+		for (var i = 0; i < this.getLength(); i++) {
+			num[i] = this.get(i);
+		}
+		
+		for (var x = 0; x < e.getLength(); x++) {
+			num[x] ^= QRMath.gexp(QRMath.glog(e.get(x) ) + ratio);
+		}
+	
+		// recursive call
+		return new QRPolynomial(num, 0).mod(e);
+	}
+};
 
-      getLength: function () {
-        return this.num.length;
-      },
-
-      multiply: function (e) {
-
-        var num = new Array(this.getLength() + e.getLength() - 1);
-
-        for (var i = 0; i < this.getLength(); i++) {
-          for (var j = 0; j < e.getLength(); j++) {
-            num[i + j] ^= QRMath.gexp(QRMath.glog(this.get(i)) + QRMath.glog(e.get(j)));
-          }
-        }
-
-        return new QRPolynomial(num, 0);
-      },
-
-      mod: function (e) {
-
-        if (this.getLength() - e.getLength() < 0) {
-          return this;
-        }
-
-        var ratio = QRMath.glog(this.get(0)) - QRMath.glog(e.get(0));
-
-        var num = new Array(this.getLength());
-
-        for (var i = 0; i < this.getLength(); i++) {
-          num[i] = this.get(i);
-        }
-
-        for (var x = 0; x < e.getLength(); x++) {
-          num[x] ^= QRMath.gexp(QRMath.glog(e.get(x)) + ratio);
-        }
-
-        // recursive call
-        return new QRPolynomial(num, 0).mod(e);
-      }
-    };
-
-    module.exports = QRPolynomial;
+module.exports = QRPolynomial;
 
   };
   __defs['QR8bitByte'] = function (module, exports, require) {
-    var QRMode = require('./QRMode');
+var QRMode = require('./QRMode');
 
-    function QR8bitByte(data) {
-      this.mode = QRMode.MODE_8BIT_BYTE;
-      this.data = data;
-    }
+function QR8bitByte(data) {
+	this.mode = QRMode.MODE_8BIT_BYTE;
+	this.data = data;
+}
 
-    QR8bitByte.prototype = {
+QR8bitByte.prototype = {
 
-      getLength: function () {
-        return this.data.length;
-      },
+	getLength : function() {
+		return this.data.length;
+	},
+	
+	write : function(buffer) {
+		for (var i = 0; i < this.data.length; i++) {
+			// not JIS ...
+			buffer.put(this.data.charCodeAt(i), 8);
+		}
+	}
+};
 
-      write: function (buffer) {
-        for (var i = 0; i < this.data.length; i++) {
-          // not JIS ...
-          buffer.put(this.data.charCodeAt(i), 8);
-        }
-      }
-    };
-
-    module.exports = QR8bitByte;
+module.exports = QR8bitByte;
 
   };
   __defs['QRBitBuffer'] = function (module, exports, require) {
-    function QRBitBuffer() {
-      this.buffer = [];
-      this.length = 0;
-    }
+function QRBitBuffer() {
+	this.buffer = [];
+	this.length = 0;
+}
 
-    QRBitBuffer.prototype = {
+QRBitBuffer.prototype = {
 
-      get: function (index) {
-        var bufIndex = Math.floor(index / 8);
-        return ((this.buffer[bufIndex] >>> (7 - index % 8)) & 1) == 1;
-      },
+	get : function(index) {
+		var bufIndex = Math.floor(index / 8);
+		return ( (this.buffer[bufIndex] >>> (7 - index % 8) ) & 1) == 1;
+	},
+	
+	put : function(num, length) {
+		for (var i = 0; i < length; i++) {
+			this.putBit( ( (num >>> (length - i - 1) ) & 1) == 1);
+		}
+	},
+	
+	getLengthInBits : function() {
+		return this.length;
+	},
+	
+	putBit : function(bit) {
+	
+		var bufIndex = Math.floor(this.length / 8);
+		if (this.buffer.length <= bufIndex) {
+			this.buffer.push(0);
+		}
+	
+		if (bit) {
+			this.buffer[bufIndex] |= (0x80 >>> (this.length % 8) );
+		}
+	
+		this.length++;
+	}
+};
 
-      put: function (num, length) {
-        for (var i = 0; i < length; i++) {
-          this.putBit(((num >>> (length - i - 1)) & 1) == 1);
-        }
-      },
-
-      getLengthInBits: function () {
-        return this.length;
-      },
-
-      putBit: function (bit) {
-
-        var bufIndex = Math.floor(this.length / 8);
-        if (this.buffer.length <= bufIndex) {
-          this.buffer.push(0);
-        }
-
-        if (bit) {
-          this.buffer[bufIndex] |= (0x80 >>> (this.length % 8));
-        }
-
-        this.length++;
-      }
-    };
-
-    module.exports = QRBitBuffer;
+module.exports = QRBitBuffer;
 
   };
   __defs['QRRSBlock'] = function (module, exports, require) {
-    var QRErrorCorrectLevel = require('./QRErrorCorrectLevel');
+var QRErrorCorrectLevel = require('./QRErrorCorrectLevel');
 
-    function QRRSBlock(totalCount, dataCount) {
-      this.totalCount = totalCount;
-      this.dataCount = dataCount;
-    }
+function QRRSBlock(totalCount, dataCount) {
+	this.totalCount = totalCount;
+	this.dataCount  = dataCount;
+}
 
-    QRRSBlock.RS_BLOCK_TABLE = [
+QRRSBlock.RS_BLOCK_TABLE = [
 
-      // L
-      // M
-      // Q
-      // H
+	// L
+	// M
+	// Q
+	// H
 
-      // 1
-      [1, 26, 19],
-      [1, 26, 16],
-      [1, 26, 13],
-      [1, 26, 9],
+	// 1
+	[1, 26, 19],
+	[1, 26, 16],
+	[1, 26, 13],
+	[1, 26, 9],
+	
+	// 2
+	[1, 44, 34],
+	[1, 44, 28],
+	[1, 44, 22],
+	[1, 44, 16],
 
-      // 2
-      [1, 44, 34],
-      [1, 44, 28],
-      [1, 44, 22],
-      [1, 44, 16],
+	// 3
+	[1, 70, 55],
+	[1, 70, 44],
+	[2, 35, 17],
+	[2, 35, 13],
 
-      // 3
-      [1, 70, 55],
-      [1, 70, 44],
-      [2, 35, 17],
-      [2, 35, 13],
+	// 4		
+	[1, 100, 80],
+	[2, 50, 32],
+	[2, 50, 24],
+	[4, 25, 9],
+	
+	// 5
+	[1, 134, 108],
+	[2, 67, 43],
+	[2, 33, 15, 2, 34, 16],
+	[2, 33, 11, 2, 34, 12],
+	
+	// 6
+	[2, 86, 68],
+	[4, 43, 27],
+	[4, 43, 19],
+	[4, 43, 15],
+	
+	// 7		
+	[2, 98, 78],
+	[4, 49, 31],
+	[2, 32, 14, 4, 33, 15],
+	[4, 39, 13, 1, 40, 14],
+	
+	// 8
+	[2, 121, 97],
+	[2, 60, 38, 2, 61, 39],
+	[4, 40, 18, 2, 41, 19],
+	[4, 40, 14, 2, 41, 15],
+	
+	// 9
+	[2, 146, 116],
+	[3, 58, 36, 2, 59, 37],
+	[4, 36, 16, 4, 37, 17],
+	[4, 36, 12, 4, 37, 13],
+	
+	// 10		
+	[2, 86, 68, 2, 87, 69],
+	[4, 69, 43, 1, 70, 44],
+	[6, 43, 19, 2, 44, 20],
+	[6, 43, 15, 2, 44, 16],
 
-      // 4		
-      [1, 100, 80],
-      [2, 50, 32],
-      [2, 50, 24],
-      [4, 25, 9],
+	// 11
+	[4, 101, 81],
+	[1, 80, 50, 4, 81, 51],
+	[4, 50, 22, 4, 51, 23],
+	[3, 36, 12, 8, 37, 13],
 
-      // 5
-      [1, 134, 108],
-      [2, 67, 43],
-      [2, 33, 15, 2, 34, 16],
-      [2, 33, 11, 2, 34, 12],
+	// 12
+	[2, 116, 92, 2, 117, 93],
+	[6, 58, 36, 2, 59, 37],
+	[4, 46, 20, 6, 47, 21],
+	[7, 42, 14, 4, 43, 15],
 
-      // 6
-      [2, 86, 68],
-      [4, 43, 27],
-      [4, 43, 19],
-      [4, 43, 15],
+	// 13
+	[4, 133, 107],
+	[8, 59, 37, 1, 60, 38],
+	[8, 44, 20, 4, 45, 21],
+	[12, 33, 11, 4, 34, 12],
 
-      // 7		
-      [2, 98, 78],
-      [4, 49, 31],
-      [2, 32, 14, 4, 33, 15],
-      [4, 39, 13, 1, 40, 14],
+	// 14
+	[3, 145, 115, 1, 146, 116],
+	[4, 64, 40, 5, 65, 41],
+	[11, 36, 16, 5, 37, 17],
+	[11, 36, 12, 5, 37, 13],
 
-      // 8
-      [2, 121, 97],
-      [2, 60, 38, 2, 61, 39],
-      [4, 40, 18, 2, 41, 19],
-      [4, 40, 14, 2, 41, 15],
+	// 15
+	[5, 109, 87, 1, 110, 88],
+	[5, 65, 41, 5, 66, 42],
+	[5, 54, 24, 7, 55, 25],
+	[11, 36, 12],
 
-      // 9
-      [2, 146, 116],
-      [3, 58, 36, 2, 59, 37],
-      [4, 36, 16, 4, 37, 17],
-      [4, 36, 12, 4, 37, 13],
+	// 16
+	[5, 122, 98, 1, 123, 99],
+	[7, 73, 45, 3, 74, 46],
+	[15, 43, 19, 2, 44, 20],
+	[3, 45, 15, 13, 46, 16],
 
-      // 10		
-      [2, 86, 68, 2, 87, 69],
-      [4, 69, 43, 1, 70, 44],
-      [6, 43, 19, 2, 44, 20],
-      [6, 43, 15, 2, 44, 16],
+	// 17
+	[1, 135, 107, 5, 136, 108],
+	[10, 74, 46, 1, 75, 47],
+	[1, 50, 22, 15, 51, 23],
+	[2, 42, 14, 17, 43, 15],
 
-      // 11
-      [4, 101, 81],
-      [1, 80, 50, 4, 81, 51],
-      [4, 50, 22, 4, 51, 23],
-      [3, 36, 12, 8, 37, 13],
+	// 18
+	[5, 150, 120, 1, 151, 121],
+	[9, 69, 43, 4, 70, 44],
+	[17, 50, 22, 1, 51, 23],
+	[2, 42, 14, 19, 43, 15],
 
-      // 12
-      [2, 116, 92, 2, 117, 93],
-      [6, 58, 36, 2, 59, 37],
-      [4, 46, 20, 6, 47, 21],
-      [7, 42, 14, 4, 43, 15],
+	// 19
+	[3, 141, 113, 4, 142, 114],
+	[3, 70, 44, 11, 71, 45],
+	[17, 47, 21, 4, 48, 22],
+	[9, 39, 13, 16, 40, 14],
 
-      // 13
-      [4, 133, 107],
-      [8, 59, 37, 1, 60, 38],
-      [8, 44, 20, 4, 45, 21],
-      [12, 33, 11, 4, 34, 12],
+	// 20
+	[3, 135, 107, 5, 136, 108],
+	[3, 67, 41, 13, 68, 42],
+	[15, 54, 24, 5, 55, 25],
+	[15, 43, 15, 10, 44, 16],
 
-      // 14
-      [3, 145, 115, 1, 146, 116],
-      [4, 64, 40, 5, 65, 41],
-      [11, 36, 16, 5, 37, 17],
-      [11, 36, 12, 5, 37, 13],
+	// 21
+	[4, 144, 116, 4, 145, 117],
+	[17, 68, 42],
+	[17, 50, 22, 6, 51, 23],
+	[19, 46, 16, 6, 47, 17],
 
-      // 15
-      [5, 109, 87, 1, 110, 88],
-      [5, 65, 41, 5, 66, 42],
-      [5, 54, 24, 7, 55, 25],
-      [11, 36, 12],
+	// 22
+	[2, 139, 111, 7, 140, 112],
+	[17, 74, 46],
+	[7, 54, 24, 16, 55, 25],
+	[34, 37, 13],
 
-      // 16
-      [5, 122, 98, 1, 123, 99],
-      [7, 73, 45, 3, 74, 46],
-      [15, 43, 19, 2, 44, 20],
-      [3, 45, 15, 13, 46, 16],
+	// 23
+	[4, 151, 121, 5, 152, 122],
+	[4, 75, 47, 14, 76, 48],
+	[11, 54, 24, 14, 55, 25],
+	[16, 45, 15, 14, 46, 16],
 
-      // 17
-      [1, 135, 107, 5, 136, 108],
-      [10, 74, 46, 1, 75, 47],
-      [1, 50, 22, 15, 51, 23],
-      [2, 42, 14, 17, 43, 15],
+	// 24
+	[6, 147, 117, 4, 148, 118],
+	[6, 73, 45, 14, 74, 46],
+	[11, 54, 24, 16, 55, 25],
+	[30, 46, 16, 2, 47, 17],
 
-      // 18
-      [5, 150, 120, 1, 151, 121],
-      [9, 69, 43, 4, 70, 44],
-      [17, 50, 22, 1, 51, 23],
-      [2, 42, 14, 19, 43, 15],
+	// 25
+	[8, 132, 106, 4, 133, 107],
+	[8, 75, 47, 13, 76, 48],
+	[7, 54, 24, 22, 55, 25],
+	[22, 45, 15, 13, 46, 16],
 
-      // 19
-      [3, 141, 113, 4, 142, 114],
-      [3, 70, 44, 11, 71, 45],
-      [17, 47, 21, 4, 48, 22],
-      [9, 39, 13, 16, 40, 14],
+	// 26
+	[10, 142, 114, 2, 143, 115],
+	[19, 74, 46, 4, 75, 47],
+	[28, 50, 22, 6, 51, 23],
+	[33, 46, 16, 4, 47, 17],
 
-      // 20
-      [3, 135, 107, 5, 136, 108],
-      [3, 67, 41, 13, 68, 42],
-      [15, 54, 24, 5, 55, 25],
-      [15, 43, 15, 10, 44, 16],
+	// 27
+	[8, 152, 122, 4, 153, 123],
+	[22, 73, 45, 3, 74, 46],
+	[8, 53, 23, 26, 54, 24],
+	[12, 45, 15, 28, 46, 16],
 
-      // 21
-      [4, 144, 116, 4, 145, 117],
-      [17, 68, 42],
-      [17, 50, 22, 6, 51, 23],
-      [19, 46, 16, 6, 47, 17],
+	// 28
+	[3, 147, 117, 10, 148, 118],
+	[3, 73, 45, 23, 74, 46],
+	[4, 54, 24, 31, 55, 25],
+	[11, 45, 15, 31, 46, 16],
 
-      // 22
-      [2, 139, 111, 7, 140, 112],
-      [17, 74, 46],
-      [7, 54, 24, 16, 55, 25],
-      [34, 37, 13],
+	// 29
+	[7, 146, 116, 7, 147, 117],
+	[21, 73, 45, 7, 74, 46],
+	[1, 53, 23, 37, 54, 24],
+	[19, 45, 15, 26, 46, 16],
 
-      // 23
-      [4, 151, 121, 5, 152, 122],
-      [4, 75, 47, 14, 76, 48],
-      [11, 54, 24, 14, 55, 25],
-      [16, 45, 15, 14, 46, 16],
+	// 30
+	[5, 145, 115, 10, 146, 116],
+	[19, 75, 47, 10, 76, 48],
+	[15, 54, 24, 25, 55, 25],
+	[23, 45, 15, 25, 46, 16],
 
-      // 24
-      [6, 147, 117, 4, 148, 118],
-      [6, 73, 45, 14, 74, 46],
-      [11, 54, 24, 16, 55, 25],
-      [30, 46, 16, 2, 47, 17],
+	// 31
+	[13, 145, 115, 3, 146, 116],
+	[2, 74, 46, 29, 75, 47],
+	[42, 54, 24, 1, 55, 25],
+	[23, 45, 15, 28, 46, 16],
 
-      // 25
-      [8, 132, 106, 4, 133, 107],
-      [8, 75, 47, 13, 76, 48],
-      [7, 54, 24, 22, 55, 25],
-      [22, 45, 15, 13, 46, 16],
+	// 32
+	[17, 145, 115],
+	[10, 74, 46, 23, 75, 47],
+	[10, 54, 24, 35, 55, 25],
+	[19, 45, 15, 35, 46, 16],
 
-      // 26
-      [10, 142, 114, 2, 143, 115],
-      [19, 74, 46, 4, 75, 47],
-      [28, 50, 22, 6, 51, 23],
-      [33, 46, 16, 4, 47, 17],
+	// 33
+	[17, 145, 115, 1, 146, 116],
+	[14, 74, 46, 21, 75, 47],
+	[29, 54, 24, 19, 55, 25],
+	[11, 45, 15, 46, 46, 16],
 
-      // 27
-      [8, 152, 122, 4, 153, 123],
-      [22, 73, 45, 3, 74, 46],
-      [8, 53, 23, 26, 54, 24],
-      [12, 45, 15, 28, 46, 16],
+	// 34
+	[13, 145, 115, 6, 146, 116],
+	[14, 74, 46, 23, 75, 47],
+	[44, 54, 24, 7, 55, 25],
+	[59, 46, 16, 1, 47, 17],
 
-      // 28
-      [3, 147, 117, 10, 148, 118],
-      [3, 73, 45, 23, 74, 46],
-      [4, 54, 24, 31, 55, 25],
-      [11, 45, 15, 31, 46, 16],
+	// 35
+	[12, 151, 121, 7, 152, 122],
+	[12, 75, 47, 26, 76, 48],
+	[39, 54, 24, 14, 55, 25],
+	[22, 45, 15, 41, 46, 16],
 
-      // 29
-      [7, 146, 116, 7, 147, 117],
-      [21, 73, 45, 7, 74, 46],
-      [1, 53, 23, 37, 54, 24],
-      [19, 45, 15, 26, 46, 16],
+	// 36
+	[6, 151, 121, 14, 152, 122],
+	[6, 75, 47, 34, 76, 48],
+	[46, 54, 24, 10, 55, 25],
+	[2, 45, 15, 64, 46, 16],
 
-      // 30
-      [5, 145, 115, 10, 146, 116],
-      [19, 75, 47, 10, 76, 48],
-      [15, 54, 24, 25, 55, 25],
-      [23, 45, 15, 25, 46, 16],
+	// 37
+	[17, 152, 122, 4, 153, 123],
+	[29, 74, 46, 14, 75, 47],
+	[49, 54, 24, 10, 55, 25],
+	[24, 45, 15, 46, 46, 16],
 
-      // 31
-      [13, 145, 115, 3, 146, 116],
-      [2, 74, 46, 29, 75, 47],
-      [42, 54, 24, 1, 55, 25],
-      [23, 45, 15, 28, 46, 16],
+	// 38
+	[4, 152, 122, 18, 153, 123],
+	[13, 74, 46, 32, 75, 47],
+	[48, 54, 24, 14, 55, 25],
+	[42, 45, 15, 32, 46, 16],
 
-      // 32
-      [17, 145, 115],
-      [10, 74, 46, 23, 75, 47],
-      [10, 54, 24, 35, 55, 25],
-      [19, 45, 15, 35, 46, 16],
+	// 39
+	[20, 147, 117, 4, 148, 118],
+	[40, 75, 47, 7, 76, 48],
+	[43, 54, 24, 22, 55, 25],
+	[10, 45, 15, 67, 46, 16],
 
-      // 33
-      [17, 145, 115, 1, 146, 116],
-      [14, 74, 46, 21, 75, 47],
-      [29, 54, 24, 19, 55, 25],
-      [11, 45, 15, 46, 46, 16],
+	// 40
+	[19, 148, 118, 6, 149, 119],
+	[18, 75, 47, 31, 76, 48],
+	[34, 54, 24, 34, 55, 25],
+	[20, 45, 15, 61, 46, 16]
+];
 
-      // 34
-      [13, 145, 115, 6, 146, 116],
-      [14, 74, 46, 23, 75, 47],
-      [44, 54, 24, 7, 55, 25],
-      [59, 46, 16, 1, 47, 17],
+QRRSBlock.getRSBlocks = function(typeNumber, errorCorrectLevel) {
+	
+	var rsBlock = QRRSBlock.getRsBlockTable(typeNumber, errorCorrectLevel);
+	
+	if (rsBlock === undefined) {
+		throw new Error("bad rs block @ typeNumber:" + typeNumber + "/errorCorrectLevel:" + errorCorrectLevel);
+	}
 
-      // 35
-      [12, 151, 121, 7, 152, 122],
-      [12, 75, 47, 26, 76, 48],
-      [39, 54, 24, 14, 55, 25],
-      [22, 45, 15, 41, 46, 16],
+	var length = rsBlock.length / 3;
+	
+	var list = [];
+	
+	for (var i = 0; i < length; i++) {
 
-      // 36
-      [6, 151, 121, 14, 152, 122],
-      [6, 75, 47, 34, 76, 48],
-      [46, 54, 24, 10, 55, 25],
-      [2, 45, 15, 64, 46, 16],
+		var count = rsBlock[i * 3 + 0];
+		var totalCount = rsBlock[i * 3 + 1];
+		var dataCount  = rsBlock[i * 3 + 2];
 
-      // 37
-      [17, 152, 122, 4, 153, 123],
-      [29, 74, 46, 14, 75, 47],
-      [49, 54, 24, 10, 55, 25],
-      [24, 45, 15, 46, 46, 16],
+		for (var j = 0; j < count; j++) {
+			list.push(new QRRSBlock(totalCount, dataCount) );	
+		}
+	}
+	
+	return list;
+};
 
-      // 38
-      [4, 152, 122, 18, 153, 123],
-      [13, 74, 46, 32, 75, 47],
-      [48, 54, 24, 14, 55, 25],
-      [42, 45, 15, 32, 46, 16],
+QRRSBlock.getRsBlockTable = function(typeNumber, errorCorrectLevel) {
 
-      // 39
-      [20, 147, 117, 4, 148, 118],
-      [40, 75, 47, 7, 76, 48],
-      [43, 54, 24, 22, 55, 25],
-      [10, 45, 15, 67, 46, 16],
+	switch(errorCorrectLevel) {
+	case QRErrorCorrectLevel.L :
+		return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 0];
+	case QRErrorCorrectLevel.M :
+		return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 1];
+	case QRErrorCorrectLevel.Q :
+		return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 2];
+	case QRErrorCorrectLevel.H :
+		return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 3];
+	default :
+		return undefined;
+	}
+};
 
-      // 40
-      [19, 148, 118, 6, 149, 119],
-      [18, 75, 47, 31, 76, 48],
-      [34, 54, 24, 34, 55, 25],
-      [20, 45, 15, 61, 46, 16]
-    ];
-
-    QRRSBlock.getRSBlocks = function (typeNumber, errorCorrectLevel) {
-
-      var rsBlock = QRRSBlock.getRsBlockTable(typeNumber, errorCorrectLevel);
-
-      if (rsBlock === undefined) {
-        throw new Error("bad rs block @ typeNumber:" + typeNumber + "/errorCorrectLevel:" + errorCorrectLevel);
-      }
-
-      var length = rsBlock.length / 3;
-
-      var list = [];
-
-      for (var i = 0; i < length; i++) {
-
-        var count = rsBlock[i * 3 + 0];
-        var totalCount = rsBlock[i * 3 + 1];
-        var dataCount = rsBlock[i * 3 + 2];
-
-        for (var j = 0; j < count; j++) {
-          list.push(new QRRSBlock(totalCount, dataCount));
-        }
-      }
-
-      return list;
-    };
-
-    QRRSBlock.getRsBlockTable = function (typeNumber, errorCorrectLevel) {
-
-      switch (errorCorrectLevel) {
-        case QRErrorCorrectLevel.L:
-          return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 0];
-        case QRErrorCorrectLevel.M:
-          return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 1];
-        case QRErrorCorrectLevel.Q:
-          return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 2];
-        case QRErrorCorrectLevel.H:
-          return QRRSBlock.RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 3];
-        default:
-          return undefined;
-      }
-    };
-
-    module.exports = QRRSBlock;
+module.exports = QRRSBlock;
 
   };
   __defs['QRUtil'] = function (module, exports, require) {
-    var QRMode = require('./QRMode');
-    var QRPolynomial = require('./QRPolynomial');
-    var QRMath = require('./QRMath');
-    var QRMaskPattern = require('./QRMaskPattern');
+var QRMode = require('./QRMode');
+var QRPolynomial = require('./QRPolynomial');
+var QRMath = require('./QRMath');
+var QRMaskPattern = require('./QRMaskPattern');
 
-    var QRUtil = {
+var QRUtil = {
 
-      PATTERN_POSITION_TABLE: [
+    PATTERN_POSITION_TABLE : [
         [],
         [6, 18],
         [6, 22],
@@ -2768,7 +2791,7 @@ const QRLib = (function () {
         [6, 24, 42],
         [6, 26, 46],
         [6, 28, 50],
-        [6, 30, 54],
+        [6, 30, 54],        
         [6, 32, 58],
         [6, 34, 62],
         [6, 26, 46, 66],
@@ -2798,695 +2821,695 @@ const QRLib = (function () {
         [6, 32, 58, 84, 110, 136, 162],
         [6, 26, 54, 82, 110, 138, 166],
         [6, 30, 58, 86, 114, 142, 170]
-      ],
+    ],
 
-      G15: (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | (1 << 0),
-      G18: (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | (1 << 0),
-      G15_MASK: (1 << 14) | (1 << 12) | (1 << 10) | (1 << 4) | (1 << 1),
+    G15 : (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | (1 << 0),
+    G18 : (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | (1 << 0),
+    G15_MASK : (1 << 14) | (1 << 12) | (1 << 10)    | (1 << 4) | (1 << 1),
 
-      getBCHTypeInfo: function (data) {
+    getBCHTypeInfo : function(data) {
         var d = data << 10;
         while (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G15) >= 0) {
-          d ^= (QRUtil.G15 << (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G15)));
+            d ^= (QRUtil.G15 << (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G15) ) );    
         }
-        return ((data << 10) | d) ^ QRUtil.G15_MASK;
-      },
+        return ( (data << 10) | d) ^ QRUtil.G15_MASK;
+    },
 
-      getBCHTypeNumber: function (data) {
+    getBCHTypeNumber : function(data) {
         var d = data << 12;
         while (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G18) >= 0) {
-          d ^= (QRUtil.G18 << (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G18)));
+            d ^= (QRUtil.G18 << (QRUtil.getBCHDigit(d) - QRUtil.getBCHDigit(QRUtil.G18) ) );    
         }
         return (data << 12) | d;
-      },
+    },
 
-      getBCHDigit: function (data) {
+    getBCHDigit : function(data) {
 
         var digit = 0;
 
         while (data !== 0) {
-          digit++;
-          data >>>= 1;
+            digit++;
+            data >>>= 1;
         }
 
         return digit;
-      },
+    },
 
-      getPatternPosition: function (typeNumber) {
+    getPatternPosition : function(typeNumber) {
         return QRUtil.PATTERN_POSITION_TABLE[typeNumber - 1];
-      },
+    },
 
-      getMask: function (maskPattern, i, j) {
-
+    getMask : function(maskPattern, i, j) {
+        
         switch (maskPattern) {
+            
+        case QRMaskPattern.PATTERN000 : return (i + j) % 2 === 0;
+        case QRMaskPattern.PATTERN001 : return i % 2 === 0;
+        case QRMaskPattern.PATTERN010 : return j % 3 === 0;
+        case QRMaskPattern.PATTERN011 : return (i + j) % 3 === 0;
+        case QRMaskPattern.PATTERN100 : return (Math.floor(i / 2) + Math.floor(j / 3) ) % 2 === 0;
+        case QRMaskPattern.PATTERN101 : return (i * j) % 2 + (i * j) % 3 === 0;
+        case QRMaskPattern.PATTERN110 : return ( (i * j) % 2 + (i * j) % 3) % 2 === 0;
+        case QRMaskPattern.PATTERN111 : return ( (i * j) % 3 + (i + j) % 2) % 2 === 0;
 
-          case QRMaskPattern.PATTERN000: return (i + j) % 2 === 0;
-          case QRMaskPattern.PATTERN001: return i % 2 === 0;
-          case QRMaskPattern.PATTERN010: return j % 3 === 0;
-          case QRMaskPattern.PATTERN011: return (i + j) % 3 === 0;
-          case QRMaskPattern.PATTERN100: return (Math.floor(i / 2) + Math.floor(j / 3)) % 2 === 0;
-          case QRMaskPattern.PATTERN101: return (i * j) % 2 + (i * j) % 3 === 0;
-          case QRMaskPattern.PATTERN110: return ((i * j) % 2 + (i * j) % 3) % 2 === 0;
-          case QRMaskPattern.PATTERN111: return ((i * j) % 3 + (i + j) % 2) % 2 === 0;
-
-          default:
+        default :
             throw new Error("bad maskPattern:" + maskPattern);
         }
-      },
+    },
 
-      getErrorCorrectPolynomial: function (errorCorrectLength) {
+    getErrorCorrectPolynomial : function(errorCorrectLength) {
 
         var a = new QRPolynomial([1], 0);
 
         for (var i = 0; i < errorCorrectLength; i++) {
-          a = a.multiply(new QRPolynomial([1, QRMath.gexp(i)], 0));
+            a = a.multiply(new QRPolynomial([1, QRMath.gexp(i)], 0) );
         }
 
         return a;
-      },
+    },
 
-      getLengthInBits: function (mode, type) {
+    getLengthInBits : function(mode, type) {
 
         if (1 <= type && type < 10) {
 
-          // 1 - 9
+            // 1 - 9
 
-          switch (mode) {
-            case QRMode.MODE_NUMBER: return 10;
-            case QRMode.MODE_ALPHA_NUM: return 9;
-            case QRMode.MODE_8BIT_BYTE: return 8;
-            case QRMode.MODE_KANJI: return 8;
-            default:
-              throw new Error("mode:" + mode);
-          }
+            switch(mode) {
+            case QRMode.MODE_NUMBER     : return 10;
+            case QRMode.MODE_ALPHA_NUM  : return 9;
+            case QRMode.MODE_8BIT_BYTE  : return 8;
+            case QRMode.MODE_KANJI      : return 8;
+            default :
+                throw new Error("mode:" + mode);
+            }
 
         } else if (type < 27) {
 
-          // 10 - 26
+            // 10 - 26
 
-          switch (mode) {
-            case QRMode.MODE_NUMBER: return 12;
-            case QRMode.MODE_ALPHA_NUM: return 11;
-            case QRMode.MODE_8BIT_BYTE: return 16;
-            case QRMode.MODE_KANJI: return 10;
-            default:
-              throw new Error("mode:" + mode);
-          }
+            switch(mode) {
+            case QRMode.MODE_NUMBER     : return 12;
+            case QRMode.MODE_ALPHA_NUM  : return 11;
+            case QRMode.MODE_8BIT_BYTE  : return 16;
+            case QRMode.MODE_KANJI      : return 10;
+            default :
+                throw new Error("mode:" + mode);
+            }
 
         } else if (type < 41) {
 
-          // 27 - 40
+            // 27 - 40
 
-          switch (mode) {
-            case QRMode.MODE_NUMBER: return 14;
-            case QRMode.MODE_ALPHA_NUM: return 13;
-            case QRMode.MODE_8BIT_BYTE: return 16;
-            case QRMode.MODE_KANJI: return 12;
-            default:
-              throw new Error("mode:" + mode);
-          }
+            switch(mode) {
+            case QRMode.MODE_NUMBER     : return 14;
+            case QRMode.MODE_ALPHA_NUM  : return 13;
+            case QRMode.MODE_8BIT_BYTE  : return 16;
+            case QRMode.MODE_KANJI      : return 12;
+            default :
+                throw new Error("mode:" + mode);
+            }
 
         } else {
-          throw new Error("type:" + type);
+            throw new Error("type:" + type);
         }
-      },
+    },
 
-      getLostPoint: function (qrCode) {
-
+    getLostPoint : function(qrCode) {
+        
         var moduleCount = qrCode.getModuleCount();
         var lostPoint = 0;
-        var row = 0;
+        var row = 0; 
         var col = 0;
 
-
+        
         // LEVEL1
-
+        
         for (row = 0; row < moduleCount; row++) {
 
-          for (col = 0; col < moduleCount; col++) {
+            for (col = 0; col < moduleCount; col++) {
 
-            var sameCount = 0;
-            var dark = qrCode.isDark(row, col);
+                var sameCount = 0;
+                var dark = qrCode.isDark(row, col);
 
-            for (var r = -1; r <= 1; r++) {
+                for (var r = -1; r <= 1; r++) {
 
-              if (row + r < 0 || moduleCount <= row + r) {
-                continue;
-              }
+                    if (row + r < 0 || moduleCount <= row + r) {
+                        continue;
+                    }
 
-              for (var c = -1; c <= 1; c++) {
+                    for (var c = -1; c <= 1; c++) {
 
-                if (col + c < 0 || moduleCount <= col + c) {
-                  continue;
+                        if (col + c < 0 || moduleCount <= col + c) {
+                            continue;
+                        }
+
+                        if (r === 0 && c === 0) {
+                            continue;
+                        }
+
+                        if (dark === qrCode.isDark(row + r, col + c) ) {
+                            sameCount++;
+                        }
+                    }
                 }
 
-                if (r === 0 && c === 0) {
-                  continue;
+                if (sameCount > 5) {
+                    lostPoint += (3 + sameCount - 5);
                 }
-
-                if (dark === qrCode.isDark(row + r, col + c)) {
-                  sameCount++;
-                }
-              }
             }
-
-            if (sameCount > 5) {
-              lostPoint += (3 + sameCount - 5);
-            }
-          }
         }
 
         // LEVEL2
 
         for (row = 0; row < moduleCount - 1; row++) {
-          for (col = 0; col < moduleCount - 1; col++) {
-            var count = 0;
-            if (qrCode.isDark(row, col)) count++;
-            if (qrCode.isDark(row + 1, col)) count++;
-            if (qrCode.isDark(row, col + 1)) count++;
-            if (qrCode.isDark(row + 1, col + 1)) count++;
-            if (count === 0 || count === 4) {
-              lostPoint += 3;
+            for (col = 0; col < moduleCount - 1; col++) {
+                var count = 0;
+                if (qrCode.isDark(row,     col    ) ) count++;
+                if (qrCode.isDark(row + 1, col    ) ) count++;
+                if (qrCode.isDark(row,     col + 1) ) count++;
+                if (qrCode.isDark(row + 1, col + 1) ) count++;
+                if (count === 0 || count === 4) {
+                    lostPoint += 3;
+                }
             }
-          }
         }
 
         // LEVEL3
 
         for (row = 0; row < moduleCount; row++) {
-          for (col = 0; col < moduleCount - 6; col++) {
-            if (qrCode.isDark(row, col) &&
-              !qrCode.isDark(row, col + 1) &&
-              qrCode.isDark(row, col + 2) &&
-              qrCode.isDark(row, col + 3) &&
-              qrCode.isDark(row, col + 4) &&
-              !qrCode.isDark(row, col + 5) &&
-              qrCode.isDark(row, col + 6)) {
-              lostPoint += 40;
+            for (col = 0; col < moduleCount - 6; col++) {
+                if (qrCode.isDark(row, col) && 
+                        !qrCode.isDark(row, col + 1) && 
+                         qrCode.isDark(row, col + 2) && 
+                         qrCode.isDark(row, col + 3) && 
+                         qrCode.isDark(row, col + 4) && 
+                        !qrCode.isDark(row, col + 5) && 
+                         qrCode.isDark(row, col + 6) ) {
+                    lostPoint += 40;
+                }
             }
-          }
         }
 
         for (col = 0; col < moduleCount; col++) {
-          for (row = 0; row < moduleCount - 6; row++) {
-            if (qrCode.isDark(row, col) &&
-              !qrCode.isDark(row + 1, col) &&
-              qrCode.isDark(row + 2, col) &&
-              qrCode.isDark(row + 3, col) &&
-              qrCode.isDark(row + 4, col) &&
-              !qrCode.isDark(row + 5, col) &&
-              qrCode.isDark(row + 6, col)) {
-              lostPoint += 40;
+            for (row = 0; row < moduleCount - 6; row++) {
+                if (qrCode.isDark(row, col) &&
+                        !qrCode.isDark(row + 1, col) &&
+                         qrCode.isDark(row + 2, col) &&
+                         qrCode.isDark(row + 3, col) &&
+                         qrCode.isDark(row + 4, col) &&
+                        !qrCode.isDark(row + 5, col) &&
+                         qrCode.isDark(row + 6, col) ) {
+                    lostPoint += 40;
+                }
             }
-          }
         }
 
         // LEVEL4
-
+        
         var darkCount = 0;
 
         for (col = 0; col < moduleCount; col++) {
-          for (row = 0; row < moduleCount; row++) {
-            if (qrCode.isDark(row, col)) {
-              darkCount++;
+            for (row = 0; row < moduleCount; row++) {
+                if (qrCode.isDark(row, col) ) {
+                    darkCount++;
+                }
             }
-          }
         }
-
+        
         var ratio = Math.abs(100 * darkCount / moduleCount / moduleCount - 50) / 5;
         lostPoint += ratio * 10;
 
-        return lostPoint;
-      }
+        return lostPoint;       
+    }
 
-    };
+};
 
-    module.exports = QRUtil;
+module.exports = QRUtil;
 
   };
   __defs['index'] = function (module, exports, require) {
-    //---------------------------------------------------------------------
-    // QRCode for JavaScript
-    //
-    // Copyright (c) 2009 Kazuhiko Arase
-    //
-    // URL: http://www.d-project.com/
-    //
-    // Licensed under the MIT license:
-    //   http://www.opensource.org/licenses/mit-license.php
-    //
-    // The word "QR Code" is registered trademark of 
-    // DENSO WAVE INCORPORATED
-    //   http://www.denso-wave.com/qrcode/faqpatent-e.html
-    //
-    //---------------------------------------------------------------------
-    // Modified to work in node for this project (and some refactoring)
-    //---------------------------------------------------------------------
+//---------------------------------------------------------------------
+// QRCode for JavaScript
+//
+// Copyright (c) 2009 Kazuhiko Arase
+//
+// URL: http://www.d-project.com/
+//
+// Licensed under the MIT license:
+//   http://www.opensource.org/licenses/mit-license.php
+//
+// The word "QR Code" is registered trademark of 
+// DENSO WAVE INCORPORATED
+//   http://www.denso-wave.com/qrcode/faqpatent-e.html
+//
+//---------------------------------------------------------------------
+// Modified to work in node for this project (and some refactoring)
+//---------------------------------------------------------------------
 
-    var QR8bitByte = require('./QR8bitByte');
-    var QRUtil = require('./QRUtil');
-    var QRPolynomial = require('./QRPolynomial');
-    var QRRSBlock = require('./QRRSBlock');
-    var QRBitBuffer = require('./QRBitBuffer');
+var QR8bitByte = require('./QR8bitByte');
+var QRUtil = require('./QRUtil');
+var QRPolynomial = require('./QRPolynomial');
+var QRRSBlock = require('./QRRSBlock');
+var QRBitBuffer = require('./QRBitBuffer');
 
-    function QRCode(typeNumber, errorCorrectLevel) {
-      this.typeNumber = typeNumber;
-      this.errorCorrectLevel = errorCorrectLevel;
-      this.modules = null;
-      this.moduleCount = 0;
-      this.dataCache = null;
-      this.dataList = [];
-    }
+function QRCode(typeNumber, errorCorrectLevel) {
+	this.typeNumber = typeNumber;
+	this.errorCorrectLevel = errorCorrectLevel;
+	this.modules = null;
+	this.moduleCount = 0;
+	this.dataCache = null;
+	this.dataList = [];
+}
 
-    QRCode.prototype = {
+QRCode.prototype = {
+	
+	addData : function(data) {
+		var newData = new QR8bitByte(data);
+		this.dataList.push(newData);
+		this.dataCache = null;
+	},
+	
+	isDark : function(row, col) {
+		if (row < 0 || this.moduleCount <= row || col < 0 || this.moduleCount <= col) {
+			throw new Error(row + "," + col);
+		}
+		return this.modules[row][col];
+	},
 
-      addData: function (data) {
-        var newData = new QR8bitByte(data);
-        this.dataList.push(newData);
-        this.dataCache = null;
-      },
+	getModuleCount : function() {
+		return this.moduleCount;
+	},
+	
+	make : function() {
+		// Calculate automatically typeNumber if provided is < 1
+		if (this.typeNumber < 1 ){
+			var typeNumber = 1;
+			for (typeNumber = 1; typeNumber < 40; typeNumber++) {
+				var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, this.errorCorrectLevel);
 
-      isDark: function (row, col) {
-        if (row < 0 || this.moduleCount <= row || col < 0 || this.moduleCount <= col) {
-          throw new Error(row + "," + col);
-        }
-        return this.modules[row][col];
-      },
+				var buffer = new QRBitBuffer();
+				var totalDataCount = 0;
+				for (var i = 0; i < rsBlocks.length; i++) {
+					totalDataCount += rsBlocks[i].dataCount;
+				}
 
-      getModuleCount: function () {
-        return this.moduleCount;
-      },
+				for (var x = 0; x < this.dataList.length; x++) {
+					var data = this.dataList[x];
+					buffer.put(data.mode, 4);
+					buffer.put(data.getLength(), QRUtil.getLengthInBits(data.mode, typeNumber) );
+					data.write(buffer);
+				}
+				if (buffer.getLengthInBits() <= totalDataCount * 8)
+					break;
+			}
+			this.typeNumber = typeNumber;
+		}
+		this.makeImpl(false, this.getBestMaskPattern() );
+	},
+	
+	makeImpl : function(test, maskPattern) {
+		
+		this.moduleCount = this.typeNumber * 4 + 17;
+		this.modules = new Array(this.moduleCount);
+		
+		for (var row = 0; row < this.moduleCount; row++) {
+			
+			this.modules[row] = new Array(this.moduleCount);
+			
+			for (var col = 0; col < this.moduleCount; col++) {
+				this.modules[row][col] = null;//(col + row) % 3;
+			}
+		}
+	
+		this.setupPositionProbePattern(0, 0);
+		this.setupPositionProbePattern(this.moduleCount - 7, 0);
+		this.setupPositionProbePattern(0, this.moduleCount - 7);
+		this.setupPositionAdjustPattern();
+		this.setupTimingPattern();
+		this.setupTypeInfo(test, maskPattern);
+		
+		if (this.typeNumber >= 7) {
+			this.setupTypeNumber(test);
+		}
+	
+		if (this.dataCache === null) {
+			this.dataCache = QRCode.createData(this.typeNumber, this.errorCorrectLevel, this.dataList);
+		}
+	
+		this.mapData(this.dataCache, maskPattern);
+	},
 
-      make: function () {
-        // Calculate automatically typeNumber if provided is < 1
-        if (this.typeNumber < 1) {
-          var typeNumber = 1;
-          for (typeNumber = 1; typeNumber < 40; typeNumber++) {
-            var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, this.errorCorrectLevel);
+	setupPositionProbePattern : function(row, col)  {
+		
+		for (var r = -1; r <= 7; r++) {
+			
+			if (row + r <= -1 || this.moduleCount <= row + r) continue;
+			
+			for (var c = -1; c <= 7; c++) {
+				
+				if (col + c <= -1 || this.moduleCount <= col + c) continue;
+				
+				if ( (0 <= r && r <= 6 && (c === 0 || c === 6) ) || 
+                     (0 <= c && c <= 6 && (r === 0 || r === 6) ) || 
+                     (2 <= r && r <= 4 && 2 <= c && c <= 4) ) {
+					this.modules[row + r][col + c] = true;
+				} else {
+					this.modules[row + r][col + c] = false;
+				}
+			}		
+		}		
+	},
+	
+	getBestMaskPattern : function() {
+	
+		var minLostPoint = 0;
+		var pattern = 0;
+	
+		for (var i = 0; i < 8; i++) {
+			
+			this.makeImpl(true, i);
+	
+			var lostPoint = QRUtil.getLostPoint(this);
+	
+			if (i === 0 || minLostPoint >  lostPoint) {
+				minLostPoint = lostPoint;
+				pattern = i;
+			}
+		}
+	
+		return pattern;
+	},
+	
+	createMovieClip : function(target_mc, instance_name, depth) {
+	
+		var qr_mc = target_mc.createEmptyMovieClip(instance_name, depth);
+		var cs = 1;
+	
+		this.make();
 
-            var buffer = new QRBitBuffer();
-            var totalDataCount = 0;
-            for (var i = 0; i < rsBlocks.length; i++) {
-              totalDataCount += rsBlocks[i].dataCount;
-            }
+		for (var row = 0; row < this.modules.length; row++) {
+			
+			var y = row * cs;
+			
+			for (var col = 0; col < this.modules[row].length; col++) {
+	
+				var x = col * cs;
+				var dark = this.modules[row][col];
+			
+				if (dark) {
+					qr_mc.beginFill(0, 100);
+					qr_mc.moveTo(x, y);
+					qr_mc.lineTo(x + cs, y);
+					qr_mc.lineTo(x + cs, y + cs);
+					qr_mc.lineTo(x, y + cs);
+					qr_mc.endFill();
+				}
+			}
+		}
+		
+		return qr_mc;
+	},
 
-            for (var x = 0; x < this.dataList.length; x++) {
-              var data = this.dataList[x];
-              buffer.put(data.mode, 4);
-              buffer.put(data.getLength(), QRUtil.getLengthInBits(data.mode, typeNumber));
-              data.write(buffer);
-            }
-            if (buffer.getLengthInBits() <= totalDataCount * 8)
-              break;
-          }
-          this.typeNumber = typeNumber;
-        }
-        this.makeImpl(false, this.getBestMaskPattern());
-      },
-
-      makeImpl: function (test, maskPattern) {
-
-        this.moduleCount = this.typeNumber * 4 + 17;
-        this.modules = new Array(this.moduleCount);
-
-        for (var row = 0; row < this.moduleCount; row++) {
-
-          this.modules[row] = new Array(this.moduleCount);
-
-          for (var col = 0; col < this.moduleCount; col++) {
-            this.modules[row][col] = null;//(col + row) % 3;
-          }
-        }
-
-        this.setupPositionProbePattern(0, 0);
-        this.setupPositionProbePattern(this.moduleCount - 7, 0);
-        this.setupPositionProbePattern(0, this.moduleCount - 7);
-        this.setupPositionAdjustPattern();
-        this.setupTimingPattern();
-        this.setupTypeInfo(test, maskPattern);
-
-        if (this.typeNumber >= 7) {
-          this.setupTypeNumber(test);
-        }
-
-        if (this.dataCache === null) {
-          this.dataCache = QRCode.createData(this.typeNumber, this.errorCorrectLevel, this.dataList);
-        }
-
-        this.mapData(this.dataCache, maskPattern);
-      },
-
-      setupPositionProbePattern: function (row, col) {
-
-        for (var r = -1; r <= 7; r++) {
-
-          if (row + r <= -1 || this.moduleCount <= row + r) continue;
-
-          for (var c = -1; c <= 7; c++) {
-
-            if (col + c <= -1 || this.moduleCount <= col + c) continue;
-
-            if ((0 <= r && r <= 6 && (c === 0 || c === 6)) ||
-              (0 <= c && c <= 6 && (r === 0 || r === 6)) ||
-              (2 <= r && r <= 4 && 2 <= c && c <= 4)) {
-              this.modules[row + r][col + c] = true;
-            } else {
-              this.modules[row + r][col + c] = false;
-            }
-          }
-        }
-      },
-
-      getBestMaskPattern: function () {
-
-        var minLostPoint = 0;
-        var pattern = 0;
-
-        for (var i = 0; i < 8; i++) {
-
-          this.makeImpl(true, i);
-
-          var lostPoint = QRUtil.getLostPoint(this);
-
-          if (i === 0 || minLostPoint > lostPoint) {
-            minLostPoint = lostPoint;
-            pattern = i;
-          }
-        }
-
-        return pattern;
-      },
-
-      createMovieClip: function (target_mc, instance_name, depth) {
-
-        var qr_mc = target_mc.createEmptyMovieClip(instance_name, depth);
-        var cs = 1;
-
-        this.make();
-
-        for (var row = 0; row < this.modules.length; row++) {
-
-          var y = row * cs;
-
-          for (var col = 0; col < this.modules[row].length; col++) {
-
-            var x = col * cs;
-            var dark = this.modules[row][col];
-
-            if (dark) {
-              qr_mc.beginFill(0, 100);
-              qr_mc.moveTo(x, y);
-              qr_mc.lineTo(x + cs, y);
-              qr_mc.lineTo(x + cs, y + cs);
-              qr_mc.lineTo(x, y + cs);
-              qr_mc.endFill();
-            }
-          }
-        }
-
-        return qr_mc;
-      },
-
-      setupTimingPattern: function () {
-
-        for (var r = 8; r < this.moduleCount - 8; r++) {
-          if (this.modules[r][6] !== null) {
-            continue;
-          }
-          this.modules[r][6] = (r % 2 === 0);
-        }
-
-        for (var c = 8; c < this.moduleCount - 8; c++) {
-          if (this.modules[6][c] !== null) {
-            continue;
-          }
-          this.modules[6][c] = (c % 2 === 0);
-        }
-      },
-
-      setupPositionAdjustPattern: function () {
-
-        var pos = QRUtil.getPatternPosition(this.typeNumber);
-
-        for (var i = 0; i < pos.length; i++) {
-
-          for (var j = 0; j < pos.length; j++) {
-
-            var row = pos[i];
-            var col = pos[j];
-
-            if (this.modules[row][col] !== null) {
-              continue;
-            }
-
-            for (var r = -2; r <= 2; r++) {
-
-              for (var c = -2; c <= 2; c++) {
-
-                if (Math.abs(r) === 2 ||
-                  Math.abs(c) === 2 ||
-                  (r === 0 && c === 0)) {
-                  this.modules[row + r][col + c] = true;
-                } else {
-                  this.modules[row + r][col + c] = false;
-                }
-              }
-            }
-          }
-        }
-      },
-
-      setupTypeNumber: function (test) {
-
-        var bits = QRUtil.getBCHTypeNumber(this.typeNumber);
+	setupTimingPattern : function() {
+		
+		for (var r = 8; r < this.moduleCount - 8; r++) {
+			if (this.modules[r][6] !== null) {
+				continue;
+			}
+			this.modules[r][6] = (r % 2 === 0);
+		}
+	
+		for (var c = 8; c < this.moduleCount - 8; c++) {
+			if (this.modules[6][c] !== null) {
+				continue;
+			}
+			this.modules[6][c] = (c % 2 === 0);
+		}
+	},
+	
+	setupPositionAdjustPattern : function() {
+	
+		var pos = QRUtil.getPatternPosition(this.typeNumber);
+		
+		for (var i = 0; i < pos.length; i++) {
+		
+			for (var j = 0; j < pos.length; j++) {
+			
+				var row = pos[i];
+				var col = pos[j];
+				
+				if (this.modules[row][col] !== null) {
+					continue;
+				}
+				
+				for (var r = -2; r <= 2; r++) {
+				
+					for (var c = -2; c <= 2; c++) {
+					
+						if (Math.abs(r) === 2 || 
+                            Math.abs(c) === 2 ||
+                            (r === 0 && c === 0) ) {
+							this.modules[row + r][col + c] = true;
+						} else {
+							this.modules[row + r][col + c] = false;
+						}
+					}
+				}
+			}
+		}
+	},
+	
+	setupTypeNumber : function(test) {
+	
+		var bits = QRUtil.getBCHTypeNumber(this.typeNumber);
         var mod;
-
-        for (var i = 0; i < 18; i++) {
-          mod = (!test && ((bits >> i) & 1) === 1);
-          this.modules[Math.floor(i / 3)][i % 3 + this.moduleCount - 8 - 3] = mod;
-        }
-
-        for (var x = 0; x < 18; x++) {
-          mod = (!test && ((bits >> x) & 1) === 1);
-          this.modules[x % 3 + this.moduleCount - 8 - 3][Math.floor(x / 3)] = mod;
-        }
-      },
-
-      setupTypeInfo: function (test, maskPattern) {
-
-        var data = (this.errorCorrectLevel << 3) | maskPattern;
-        var bits = QRUtil.getBCHTypeInfo(data);
+	
+		for (var i = 0; i < 18; i++) {
+			mod = (!test && ( (bits >> i) & 1) === 1);
+			this.modules[Math.floor(i / 3)][i % 3 + this.moduleCount - 8 - 3] = mod;
+		}
+	
+		for (var x = 0; x < 18; x++) {
+			mod = (!test && ( (bits >> x) & 1) === 1);
+			this.modules[x % 3 + this.moduleCount - 8 - 3][Math.floor(x / 3)] = mod;
+		}
+	},
+	
+	setupTypeInfo : function(test, maskPattern) {
+	
+		var data = (this.errorCorrectLevel << 3) | maskPattern;
+		var bits = QRUtil.getBCHTypeInfo(data);
         var mod;
+	
+		// vertical		
+		for (var v = 0; v < 15; v++) {
+	
+			mod = (!test && ( (bits >> v) & 1) === 1);
+	
+			if (v < 6) {
+				this.modules[v][8] = mod;
+			} else if (v < 8) {
+				this.modules[v + 1][8] = mod;
+			} else {
+				this.modules[this.moduleCount - 15 + v][8] = mod;
+			}
+		}
+	
+		// horizontal
+		for (var h = 0; h < 15; h++) {
+	
+			mod = (!test && ( (bits >> h) & 1) === 1);
+			
+			if (h < 8) {
+				this.modules[8][this.moduleCount - h - 1] = mod;
+			} else if (h < 9) {
+				this.modules[8][15 - h - 1 + 1] = mod;
+			} else {
+				this.modules[8][15 - h - 1] = mod;
+			}
+		}
+	
+		// fixed module
+		this.modules[this.moduleCount - 8][8] = (!test);
+	
+	},
+	
+	mapData : function(data, maskPattern) {
+		
+		var inc = -1;
+		var row = this.moduleCount - 1;
+		var bitIndex = 7;
+		var byteIndex = 0;
+		
+		for (var col = this.moduleCount - 1; col > 0; col -= 2) {
+	
+			if (col === 6) col--;
+	
+			while (true) {
+	
+				for (var c = 0; c < 2; c++) {
+					
+					if (this.modules[row][col - c] === null) {
+						
+						var dark = false;
+	
+						if (byteIndex < data.length) {
+							dark = ( ( (data[byteIndex] >>> bitIndex) & 1) === 1);
+						}
+	
+						var mask = QRUtil.getMask(maskPattern, row, col - c);
+	
+						if (mask) {
+							dark = !dark;
+						}
+						
+						this.modules[row][col - c] = dark;
+						bitIndex--;
+	
+						if (bitIndex === -1) {
+							byteIndex++;
+							bitIndex = 7;
+						}
+					}
+				}
+								
+				row += inc;
+	
+				if (row < 0 || this.moduleCount <= row) {
+					row -= inc;
+					inc = -inc;
+					break;
+				}
+			}
+		}
+		
+	}
 
-        // vertical		
-        for (var v = 0; v < 15; v++) {
+};
 
-          mod = (!test && ((bits >> v) & 1) === 1);
+QRCode.PAD0 = 0xEC;
+QRCode.PAD1 = 0x11;
 
-          if (v < 6) {
-            this.modules[v][8] = mod;
-          } else if (v < 8) {
-            this.modules[v + 1][8] = mod;
-          } else {
-            this.modules[this.moduleCount - 15 + v][8] = mod;
-          }
-        }
+QRCode.createData = function(typeNumber, errorCorrectLevel, dataList) {
+	
+	var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, errorCorrectLevel);
+	
+	var buffer = new QRBitBuffer();
+	
+	for (var i = 0; i < dataList.length; i++) {
+		var data = dataList[i];
+		buffer.put(data.mode, 4);
+		buffer.put(data.getLength(), QRUtil.getLengthInBits(data.mode, typeNumber) );
+		data.write(buffer);
+	}
 
-        // horizontal
-        for (var h = 0; h < 15; h++) {
+	// calc num max data.
+	var totalDataCount = 0;
+	for (var x = 0; x < rsBlocks.length; x++) {
+		totalDataCount += rsBlocks[x].dataCount;
+	}
 
-          mod = (!test && ((bits >> h) & 1) === 1);
+	if (buffer.getLengthInBits() > totalDataCount * 8) {
+		throw new Error("code length overflow. (" + 
+            buffer.getLengthInBits() + 
+            ">" +  
+            totalDataCount * 8 + 
+            ")");
+	}
 
-          if (h < 8) {
-            this.modules[8][this.moduleCount - h - 1] = mod;
-          } else if (h < 9) {
-            this.modules[8][15 - h - 1 + 1] = mod;
-          } else {
-            this.modules[8][15 - h - 1] = mod;
-          }
-        }
+	// end code
+	if (buffer.getLengthInBits() + 4 <= totalDataCount * 8) {
+		buffer.put(0, 4);
+	}
 
-        // fixed module
-        this.modules[this.moduleCount - 8][8] = (!test);
+	// padding
+	while (buffer.getLengthInBits() % 8 !== 0) {
+		buffer.putBit(false);
+	}
 
-      },
+	// padding
+	while (true) {
+		
+		if (buffer.getLengthInBits() >= totalDataCount * 8) {
+			break;
+		}
+		buffer.put(QRCode.PAD0, 8);
+		
+		if (buffer.getLengthInBits() >= totalDataCount * 8) {
+			break;
+		}
+		buffer.put(QRCode.PAD1, 8);
+	}
 
-      mapData: function (data, maskPattern) {
+	return QRCode.createBytes(buffer, rsBlocks);
+};
 
-        var inc = -1;
-        var row = this.moduleCount - 1;
-        var bitIndex = 7;
-        var byteIndex = 0;
+QRCode.createBytes = function(buffer, rsBlocks) {
 
-        for (var col = this.moduleCount - 1; col > 0; col -= 2) {
+	var offset = 0;
+	
+	var maxDcCount = 0;
+	var maxEcCount = 0;
+	
+	var dcdata = new Array(rsBlocks.length);
+	var ecdata = new Array(rsBlocks.length);
+	
+	for (var r = 0; r < rsBlocks.length; r++) {
 
-          if (col === 6) col--;
+		var dcCount = rsBlocks[r].dataCount;
+		var ecCount = rsBlocks[r].totalCount - dcCount;
 
-          while (true) {
+		maxDcCount = Math.max(maxDcCount, dcCount);
+		maxEcCount = Math.max(maxEcCount, ecCount);
+		
+		dcdata[r] = new Array(dcCount);
+		
+		for (var i = 0; i < dcdata[r].length; i++) {
+			dcdata[r][i] = 0xff & buffer.buffer[i + offset];
+		}
+		offset += dcCount;
+		
+		var rsPoly = QRUtil.getErrorCorrectPolynomial(ecCount);
+		var rawPoly = new QRPolynomial(dcdata[r], rsPoly.getLength() - 1);
 
-            for (var c = 0; c < 2; c++) {
+		var modPoly = rawPoly.mod(rsPoly);
+		ecdata[r] = new Array(rsPoly.getLength() - 1);
+		for (var x = 0; x < ecdata[r].length; x++) {
+            var modIndex = x + modPoly.getLength() - ecdata[r].length;
+			ecdata[r][x] = (modIndex >= 0)? modPoly.get(modIndex) : 0;
+		}
 
-              if (this.modules[row][col - c] === null) {
+	}
+	
+	var totalCodeCount = 0;
+	for (var y = 0; y < rsBlocks.length; y++) {
+		totalCodeCount += rsBlocks[y].totalCount;
+	}
 
-                var dark = false;
+	var data = new Array(totalCodeCount);
+	var index = 0;
 
-                if (byteIndex < data.length) {
-                  dark = (((data[byteIndex] >>> bitIndex) & 1) === 1);
-                }
+	for (var z = 0; z < maxDcCount; z++) {
+		for (var s = 0; s < rsBlocks.length; s++) {
+			if (z < dcdata[s].length) {
+				data[index++] = dcdata[s][z];
+			}
+		}
+	}
 
-                var mask = QRUtil.getMask(maskPattern, row, col - c);
+	for (var xx = 0; xx < maxEcCount; xx++) {
+		for (var t = 0; t < rsBlocks.length; t++) {
+			if (xx < ecdata[t].length) {
+				data[index++] = ecdata[t][xx];
+			}
+		}
+	}
 
-                if (mask) {
-                  dark = !dark;
-                }
+	return data;
 
-                this.modules[row][col - c] = dark;
-                bitIndex--;
+};
 
-                if (bitIndex === -1) {
-                  byteIndex++;
-                  bitIndex = 7;
-                }
-              }
-            }
-
-            row += inc;
-
-            if (row < 0 || this.moduleCount <= row) {
-              row -= inc;
-              inc = -inc;
-              break;
-            }
-          }
-        }
-
-      }
-
-    };
-
-    QRCode.PAD0 = 0xEC;
-    QRCode.PAD1 = 0x11;
-
-    QRCode.createData = function (typeNumber, errorCorrectLevel, dataList) {
-
-      var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, errorCorrectLevel);
-
-      var buffer = new QRBitBuffer();
-
-      for (var i = 0; i < dataList.length; i++) {
-        var data = dataList[i];
-        buffer.put(data.mode, 4);
-        buffer.put(data.getLength(), QRUtil.getLengthInBits(data.mode, typeNumber));
-        data.write(buffer);
-      }
-
-      // calc num max data.
-      var totalDataCount = 0;
-      for (var x = 0; x < rsBlocks.length; x++) {
-        totalDataCount += rsBlocks[x].dataCount;
-      }
-
-      if (buffer.getLengthInBits() > totalDataCount * 8) {
-        throw new Error("code length overflow. (" +
-          buffer.getLengthInBits() +
-          ">" +
-          totalDataCount * 8 +
-          ")");
-      }
-
-      // end code
-      if (buffer.getLengthInBits() + 4 <= totalDataCount * 8) {
-        buffer.put(0, 4);
-      }
-
-      // padding
-      while (buffer.getLengthInBits() % 8 !== 0) {
-        buffer.putBit(false);
-      }
-
-      // padding
-      while (true) {
-
-        if (buffer.getLengthInBits() >= totalDataCount * 8) {
-          break;
-        }
-        buffer.put(QRCode.PAD0, 8);
-
-        if (buffer.getLengthInBits() >= totalDataCount * 8) {
-          break;
-        }
-        buffer.put(QRCode.PAD1, 8);
-      }
-
-      return QRCode.createBytes(buffer, rsBlocks);
-    };
-
-    QRCode.createBytes = function (buffer, rsBlocks) {
-
-      var offset = 0;
-
-      var maxDcCount = 0;
-      var maxEcCount = 0;
-
-      var dcdata = new Array(rsBlocks.length);
-      var ecdata = new Array(rsBlocks.length);
-
-      for (var r = 0; r < rsBlocks.length; r++) {
-
-        var dcCount = rsBlocks[r].dataCount;
-        var ecCount = rsBlocks[r].totalCount - dcCount;
-
-        maxDcCount = Math.max(maxDcCount, dcCount);
-        maxEcCount = Math.max(maxEcCount, ecCount);
-
-        dcdata[r] = new Array(dcCount);
-
-        for (var i = 0; i < dcdata[r].length; i++) {
-          dcdata[r][i] = 0xff & buffer.buffer[i + offset];
-        }
-        offset += dcCount;
-
-        var rsPoly = QRUtil.getErrorCorrectPolynomial(ecCount);
-        var rawPoly = new QRPolynomial(dcdata[r], rsPoly.getLength() - 1);
-
-        var modPoly = rawPoly.mod(rsPoly);
-        ecdata[r] = new Array(rsPoly.getLength() - 1);
-        for (var x = 0; x < ecdata[r].length; x++) {
-          var modIndex = x + modPoly.getLength() - ecdata[r].length;
-          ecdata[r][x] = (modIndex >= 0) ? modPoly.get(modIndex) : 0;
-        }
-
-      }
-
-      var totalCodeCount = 0;
-      for (var y = 0; y < rsBlocks.length; y++) {
-        totalCodeCount += rsBlocks[y].totalCount;
-      }
-
-      var data = new Array(totalCodeCount);
-      var index = 0;
-
-      for (var z = 0; z < maxDcCount; z++) {
-        for (var s = 0; s < rsBlocks.length; s++) {
-          if (z < dcdata[s].length) {
-            data[index++] = dcdata[s][z];
-          }
-        }
-      }
-
-      for (var xx = 0; xx < maxEcCount; xx++) {
-        for (var t = 0; t < rsBlocks.length; t++) {
-          if (xx < ecdata[t].length) {
-            data[index++] = ecdata[t][xx];
-          }
-        }
-      }
-
-      return data;
-
-    };
-
-    module.exports = QRCode;
+module.exports = QRCode;
 
   };
   return { QRCode: __req('index'), ECL: __req('QRErrorCorrectLevel') };
@@ -3555,7 +3578,7 @@ function invoiceData(m, r) {
   if (isInv) { const paid = paidOf(r); if (paid) after.push({ label: "Amount Paid", value: invMoney(paid) }, { label: "Balance Due", value: invMoney(Math.max(0, balanceOf(r))) }); }
   const meta = isInv ? [["Invoice #", r.number, true], ["Invoice Date", ddmmyyyy(r.invoiceDate), true], ["Due Date", ddmmyyyy(r.dueDate), false]]
     : isPro ? [["Proforma #", r.number, true], ["Date", ddmmyyyy(r.piDate || String(r.createdAt || "").slice(0, 10)), true], ["Valid Until", ddmmyyyy(r.validUntil), false]]
-      : [["Quote #", r.number, true], ["Date", ddmmyyyy(String(r.createdAt || "").slice(0, 10)), true], ["Valid Until", ddmmyyyy(r.validUntil), false]];
+    : [["Quote #", r.number, true], ["Date", ddmmyyyy(String(r.createdAt || "").slice(0, 10)), true], ["Valid Until", ddmmyyyy(r.validUntil), false]];
   const bank = (isInv || isPro) ? [["Account Name", st.accountName || st.legalName || st.company], ["Bank Name", st.bankName], ["Account Number", st.accountNo], ["IFSC Code", st.ifsc], ["Branch", st.branch], ["UPI ID", st.upiId]].filter(x => x[1] && (x[0] !== "Account Name" || st.bankName || st.accountNo)).map(([label, value]) => ({ label, value })) : [];
   return {
     title: isInv ? (r.noGst ? "INVOICE" : "TAX INVOICE") : isPro ? "PROFORMA INVOICE" : "QUOTATION",
@@ -3834,7 +3857,7 @@ function openEmail(m, id, opt = {}) {
     <div class="mf"><a class="btn" id="emMailto" target="_blank" rel="noopener">${ic("mail")}Open in mail app</a>${doc ? `<button class="btn" id="emDl">${ic("download")}PDF</button>` : ""}<span style="flex:1"></span>
       ${window.HEX_CONFIG ? "" : `<button class="btn" id="emDraft">Save as Gmail draft</button>`}<button class="btn pri" id="emSend">${ic("send")}${window.HEX_CONFIG ? "Send email" : "Send via Gmail"}</button></div>`);
   const updMailto = () => { $("#emMailto").href = `mailto:${encodeURIComponent($("#emTo").value)}?cc=${encodeURIComponent($("#emCc").value)}&subject=${encodeURIComponent($("#emSub").value)}&body=${encodeURIComponent($("#emBody").value)}`; };
-  updMailto();["#emTo", "#emCc", "#emSub", "#emBody"].forEach(s => $(s).addEventListener("input", updMailto));
+  updMailto(); ["#emTo", "#emCc", "#emSub", "#emBody"].forEach(s => $(s).addEventListener("input", updMailto));
   $("#emTpl").onchange = e => { const t = byId("templates", e.target.value); $("#emSub").value = t ? fillTemplate(t.subject, vals) : ""; $("#emBody").value = t ? fillTemplate(t.body, vals) : ""; updMailto(); };
   $("#emDl") && ($("#emDl").onclick = () => downloadDocPdf(m, id));
   $("#emMailto").onclick = () => { logMessage(m, id, `✉ Email opened in mail app to ${$("#emTo").value}\nSubject: ${$("#emSub").value}\n\n${$("#emBody").value}`); };
@@ -3928,13 +3951,13 @@ const safeLink = u => (typeof u === "string" && /^(https?:|blob:)/i.test(u.trim(
 async function attUrl(a) { return safeLink(a.url) || (window.HEX_SIGN ? await window.HEX_SIGN(a.assetId) : "/_blob/" + a.assetId); }
 const fmtSize = b => !b ? "" : b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(0) + " KB" : (b / 1048576).toFixed(1) + " MB";
 const ASSET_TYPES = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", csv: "text/csv", txt: "text/plain", md: "text/markdown", json: "application/json", mp4: "video/mp4", webm: "video/webm" };
-const canDeleteAttachment = (pm, rec, a) => !S.readOnly && (pm ? (canDelete(pm, rec) || canEdit(pm, rec) || (a && a.by === S.me && canViewSub(modSubKey(pm)))) : isAdmin());
 function renderAttachments(pm, rec) {
   const list = relRows("attachments", pm, rec.id);
   const can = (S.mode === "demo" || S.assetsOk) && (canCreate(pm) || canEdit(pm, rec));
+  const canDel = !S.readOnly && isAdmin(); // only an Admin deletes files (migration 0013)
   return `<div class="card sec" id="rel-attachments"><div class="cardH"><h3>Attachments</h3><span class="pill">${list.length}</span><span class="sp"></span>
     ${can ? `<label class="btn sm">${ic("upload")}Attach file<input type="file" hidden multiple data-change="attUpload" data-m="${pm}" data-id="${rec.id}"></label>` : `<span class="muted" style="font-size:12px">Only permitted editors can attach files</span>`}</div>
-    ${list.length ? `<div class="mini cardB">${list.map(a => `<div class="row">${ic(/^image\//.test(a.type) ? "eye" : "file")}<span class="sp">${window.HEX_SIGN ? `<a data-act="openAtt" data-id="${a.id}">${esc(a.name)}</a>` : `<a href="${esc(safeLink(a.url) || "/_blob/" + encodeURIComponent(a.assetId || ""))}" target="_blank" rel="noopener">${esc(a.name)}</a>`}<br><small class="muted">${fmtSize(a.size)} · ${esc(a.by)} · ${esc(fmtAgo(a.at))}</small></span>${canDeleteAttachment(pm, rec, a) ? `<button class="btn sm danger" data-act="delAtt" data-id="${a.id}" title="Delete attachment" aria-label="Delete file">${ic("trash")}Delete</button>` : ""}</div>`).join("")}</div>`
+    ${list.length ? `<div class="mini cardB">${list.map(a => `<div class="row">${ic(/^image\//.test(a.type) ? "eye" : "file")}<span class="sp">${window.HEX_SIGN ? `<a data-act="openAtt" data-id="${a.id}">${esc(a.name)}</a>` : `<a href="${esc(safeLink(a.url) || "/_blob/" + encodeURIComponent(a.assetId || ""))}" target="_blank" rel="noopener">${esc(a.name)}</a>`}<br><small class="muted">${fmtSize(a.size)} · ${esc(a.by)} · ${esc(fmtAgo(a.at))}</small></span>${canDel ? `<button class="iconBtn" data-act="delAtt" data-id="${a.id}" aria-label="Delete file">${ic("trash")}</button>` : ""}</div>`).join("")}</div>`
       : `<div class="cardB muted">No files yet. Attach PDFs, images, CSV or text files (up to 20 MB each) — signed POs, KYC documents, proposals.</div>`}</div>`;
 }
 async function uploadAttachments(el) {
@@ -3949,17 +3972,7 @@ async function uploadAttachments(el) {
       if (S.mode === "demo") rec.url = URL.createObjectURL(f);
       else { if (!assets) { toast("Uploading isn't available for you here", true); return; } toast(`Uploading ${f.name}…`); const res = await assets.upload(f, { type }); rec.assetId = res.id; rec.size = res.sizeBytes; }
       Store.put("attachments", rec);
-      if (type === "application/pdf" || /\.pdf$/i.test(f.name)) {
-        Store.put("notes", {
-          id: uid("not"),
-          module: m,
-          recordId: id,
-          kind: "attachment",
-          text: `📄 PDF attached: ${f.name}\nAttached by: ${S.me}\nDate & Time: ${fmtDT(rec.at)}`,
-          by: S.me,
-          at: rec.at,
-        });
-      }
+      if (type === "application/pdf" || /\.pdf$/i.test(f.name)) Store.put("notes", { id: uid("not"), module: m, recordId: id, kind: "attachment", text: `📄 PDF attached: ${f.name}\nAttached by: ${S.me}\nDate & Time: ${fmtDT(rec.at)}`, by: S.me, at: rec.at });
       toast(`Attached ${f.name}`);
     } catch (e) {
       console.warn(e);
@@ -4078,10 +4091,10 @@ function renderWebForms() {
   return `<div class="ph"><div class="muted">Put a form on your website; every submission becomes a new lead, auto-assigned and scored.</div><span class="sp"></span>${canCr ? `<button class="btn pri" data-act="wfNewForm">${ic("plus")}Create Web Form</button>` : ""}</div>
     ${endpoint ? "" : `<div class="banner" style="border-radius:8px;margin-bottom:14px">Your website can send submissions here once HEX CRM is deployed (e.g. on Vercel) — until then, use <b>Preview & test</b> to try a form, and the <b>Embed code</b> is ready to paste.</div>`}
     <div class="card">${forms.map(f => {
-    const subs = S.data.leads.filter(l => l.webFormId === f.id).length;
-    return `<div class="wf">${ic("form")}<div class="body"><div class="t">${esc(f.name)}</div><div class="rule">${(f.fields || []).length} fields · lead source <code>${esc(f.source || "Web Form")}</code>${f.campaignId ? ` · campaign <code>${esc(lookupName("campaigns", f.campaignId))}</code>` : ""} · ${subs} lead${subs === 1 ? "" : "s"} captured</div></div>
+      const subs = S.data.leads.filter(l => l.webFormId === f.id).length;
+      return `<div class="wf">${ic("form")}<div class="body"><div class="t">${esc(f.name)}</div><div class="rule">${(f.fields || []).length} fields · lead source <code>${esc(f.source || "Web Form")}</code>${f.campaignId ? ` · campaign <code>${esc(lookupName("campaigns", f.campaignId))}</code>` : ""} · ${subs} lead${subs === 1 ? "" : "s"} captured</div></div>
         <button class="btn sm" data-act="wfTest" data-id="${f.id}">${ic("eye")}Preview & test</button><button class="btn sm" data-act="wfEmbed" data-id="${f.id}">${ic("copy")}Embed code</button>${canEd ? `<button class="btn sm" data-act="wfEditForm" data-id="${f.id}">${ic("edit")}Edit</button>` : ""}${canDl ? `<button class="iconBtn" data-act="wfDelForm" data-id="${f.id}" aria-label="Delete form">${ic("trash")}</button>` : ""}</div>`;
-  }).join("") || `<div class="empty"><b>No web forms yet</b>Create a “Contact us” form for your website in a minute.</div>`}</div>`;
+    }).join("") || `<div class="empty"><b>No web forms yet</b>Create a “Contact us” form for your website in a minute.</div>`}</div>`;
 }
 function webFormForm(existing) {
   if (!guard() || !needRole(isManagerUp)) return;
@@ -4310,8 +4323,8 @@ function autoAssignLeads() {
   const tile = (label, v, cls = "") => `<div class="aaTile ${cls}"><span>${label}</span><b>${v}</b></div>`;
   const body = !P.newToday.length ? `<div class="empty"><b>No new leads today yet</b>Run this after today's leads come in from the Google Sheet.</div>`
     : !P.reps.length ? `<div class="empty"><b>No active Sales Reps to assign to</b>Add or set Sales Reps to Active in Settings → Users &amp; roles.</div>`
-      : !P.todo.length ? `<div class="empty"><b>All ${P.newToday.length} of today's leads already have an owner</b>Nothing to assign.</div>`
-        : `<h4 class="aaH">By state</h4><div class="tblWrap"><table class="items aaT"><thead><tr><th>State</th><th class="num">Leads</th><th>Matched by</th><th>Matching reps</th><th>Will go to</th></tr></thead><tbody>${stateRows}${unRows}</tbody></table></div>
+    : !P.todo.length ? `<div class="empty"><b>All ${P.newToday.length} of today's leads already have an owner</b>Nothing to assign.</div>`
+    : `<h4 class="aaH">By state</h4><div class="tblWrap"><table class="items aaT"><thead><tr><th>State</th><th class="num">Leads</th><th>Matched by</th><th>Matching reps</th><th>Will go to</th></tr></thead><tbody>${stateRows}${unRows}</tbody></table></div>
        <h4 class="aaH">By rep (today)</h4><div class="tblWrap"><table class="items aaT"><thead><tr><th>Sales Rep</th><th class="num">Had</th><th class="num">New</th><th class="num">Total</th></tr></thead><tbody>${repRows}</tbody></table></div>
        ${P.reps.some(u => !(profileOf(u).languages || []).length && !statesOf(u).length) ? `<p class="hint">Reps without states or languages only get leads that match nobody. Set them in Settings → Users & roles (✎).</p>` : ""}`;
   openModal(`<div class="mh"><h2>Auto-assign today's leads</h2><button class="iconBtn" data-act="closeModal" aria-label="Close">${ic("x")}</button></div>
@@ -4402,20 +4415,20 @@ function renderPermMatrix() {
     const parentCells = isAdmSel
       ? PERM_OPS.map(([op]) => cell(t.k, op, true, false, true, t.l)).join("")
       : (() => {
-        const subPerms = t.subs.map(s => permCrud(selRole, s.k, src));
-        return PERM_OPS.map(([op]) => {
-          const all = subPerms.every(p => p[op]);
-          const some = subPerms.some(p => p[op]);
-          return cell(t.k, op, all, some && !all, false, t.l);
-        }).join("");
-      })();
+          const subPerms = t.subs.map(s => permCrud(selRole, s.k, src));
+          return PERM_OPS.map(([op]) => {
+            const all = subPerms.every(p => p[op]);
+            const some = subPerms.some(p => p[op]);
+            return cell(t.k, op, all, some && !all, t.subs.every(s => lockedOps(selRole, s.k).includes(op)), t.l);
+          }).join("");
+        })();
     const childRows = isExp ? t.subs.map(s => {
       const cells = isAdmSel
         ? PERM_OPS.map(([op]) => cell(s.k, op, true, false, true, s.l)).join("")
         : (() => {
-          const p = permCrud(selRole, s.k, src);
-          return PERM_OPS.map(([op]) => cell(s.k, op, p[op], false, false, s.l)).join("");
-        })();
+            const p = permCrud(selRole, s.k, src);
+            return PERM_OPS.map(([op]) => cell(s.k, op, p[op], false, lockedOps(selRole, s.k).includes(op), s.l)).join("");
+          })();
       return `<tr class="permSub" data-parent="${esc(t.k)}"><td class="pmName"><span class="pmSubLbl">${esc(s.l)}</span></td>${cells}</tr>`;
     }).join("") : "";
     return `<tr class="permParent" data-tab="${esc(t.k)}"><td class="pmName"><button type="button" class="permExp" data-act="permToggle" data-k="${esc(t.k)}" aria-expanded="${isExp}" aria-label="${isExp ? "Collapse" : "Expand"} ${esc(t.l)}">${isExp ? "▾" : "▸"}</button><b>${esc(t.l)}</b><span class="pmCnt">${t.subs.length}</span></td>${parentCells}</tr>${childRows}`;
@@ -4433,7 +4446,7 @@ function renderPermMatrix() {
       <tbody>${rows}</tbody>
     </table></div>
     <div class="permBar">
-      <p class="hint" style="margin:0;flex:1">${isAdmSel ? "Admin always has full View, Create, Edit, and Delete access. Select Manager or Sales Rep from the Role dropdown to check or uncheck permissions." : `Only an Admin can grant or remove permissions for <b>${esc(selRole)}</b> by checking and unchecking the boxes above. Unchecking View on all submodules hides the parent tab automatically.`}</p>
+      <p class="hint" style="margin:0;flex:1">${isAdmSel ? "Admin always has full View, Create, Edit, and Delete access. Select Manager or Sales Rep from the Role dropdown to check or uncheck permissions." : `Only an Admin can grant or remove permissions for <b>${esc(selRole)}</b> by checking and unchecking the boxes above. Greyed-out boxes are changes this role can never make. Unchecking View on all submodules hides the parent tab automatically.`}</p>
       <button type="button" class="btn" data-act="permCancel" ${dirty ? "" : "disabled"}>Cancel</button>
       <button type="button" class="btn pri" data-act="permSave" ${dirty ? "" : "disabled"}>Save Changes</button>
     </div></div></div>`;
@@ -4604,7 +4617,7 @@ Object.assign(ACT, {
   recordPayment: el => recordPayment(el.dataset.id),
   delPayment: el => { const r = byId("invoices", el.dataset.id); if (!r || !guard()) return; if (!canDeleteSub("invoices.payments") || (!isManagerUp() && r.owner !== S.me)) { toast("You don't have permission to delete payments.", true); return; } const i = +el.dataset.i; const p = r.payments[i]; confirmBox("Delete payment?", `${esc(money(p.amount))} on ${esc(fmtDate(p.date))} will be removed and the balance updated.`, () => { const rec = clone(r); rec.payments.splice(i, 1); if (rec.status === "Paid" || rec.status === "Partially Paid") rec.status = rec.payments.length ? "Partially Paid" : "Sent"; rec.timeline = [...(rec.timeline || []), tlEntry(`Payment of ${money(p.amount)} deleted`)]; saveRecord("invoices", rec, false, { force: true, skipPerm: true }); }); },
   markPaid: el => { const r = byId("invoices", el.dataset.id); if (!r || !guard()) return; if (!canEdit("invoices", r) && !canEditSub("invoices.payments")) { toast("You don't have permission to update invoices.", true); return; } const bal = balanceOf(r); const rec = clone(r); if (bal > 0) rec.payments = [...(rec.payments || []), { amount: bal, date: todayStr(), mode: "Other", ref: "Marked as paid", by: S.me, at: nowStr() }]; rec.status = "Paid"; saveRecord("invoices", rec, false, { force: true, skipPerm: true }); toast("Invoice marked as paid"); },
-  delAtt: el => { const a = byId("attachments", el.dataset.id); const rec = a?.module ? byId(a.module, a.recordId) : null; if (!guard() || !canDeleteAttachment(a?.module, rec, a)) { toast("You don't have permission to delete files.", true); return; } deleteAttachment(el.dataset.id); },
+  delAtt: el => { if (!guard() || !isAdmin()) { toast("Only an Admin can delete files.", true); return; } deleteAttachment(el.dataset.id); },
   tplTab: el => { S.tplTab = el.dataset.v; scheduleRender(); },
   tplNew: () => templateForm(),
   tplEdit: el => templateForm(byId("templates", el.dataset.id)),
@@ -4682,9 +4695,9 @@ ACT.recMenu = el => {
   const m = el.dataset.m, r = byId(m, el.dataset.id);
   if (noCreate(m) && r) { // no Clone: these records come only from the import
     showMenu(el, [...(canEdit(m, r) ? [{ label: "Edit", icon: "edit", fn: () => openForm(m, r) }] : []),
-    ...(m === "invalidleads" && r.leadId ? [{ label: "Open in Leads", icon: "leads", fn: () => ACT.openMovedLead({ dataset: { id: r.id } }) }]
-      : m === "invalidleads" && canAssignInvalid() ? [{ label: "Assign to user", icon: "contacts", fn: () => assignInvalid([r.id]) }] : []),
-    ...(canDelete(m, r) ? ["-", { label: "Delete", icon: "trash", fn: () => confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” will be permanently removed.`, () => { deleteRecord(m, r.id); S.detail = null; scheduleRender(); }) }] : [])]);
+      ...(m === "invalidleads" && r.leadId ? [{ label: "Open in Leads", icon: "leads", fn: () => ACT.openMovedLead({ dataset: { id: r.id } }) }]
+        : m === "invalidleads" && canAssignInvalid() ? [{ label: "Assign to user", icon: "contacts", fn: () => assignInvalid([r.id]) }] : []),
+      ...(canDelete(m, r) ? ["-", { label: "Delete", icon: "trash", fn: () => confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” will be permanently removed.`, () => { deleteRecord(m, r.id); S.detail = null; scheduleRender(); }) }] : [])]);
     return;
   }
   if (m === "invoices" && r) {
@@ -4787,10 +4800,10 @@ Object.assign(CHANGE, {
 
 // fields shown first when creating a record; everything else sits under "More details"
 const QUICK = {
-  leads: ["fullName", "leadCreatedAt", "company", "phone", "phones", "email", "city", "state", "adName", "productId", "trucks", "devices", "leadSource", "leadStatus", "nfd", "rating", "owner"],
+  leads: ["fullName", "company", "phone", "phones", "email", "city", "state", "adName", "productId", "trucks", "devices", "leadSource", "leadStatus", "nfd", "rating", "owner"],
   contacts: ["firstName", "lastName", "accountId", "phone", "phones", "email", "title", "owner"],
   accounts: ["name", "phone", "industry", "type", "city", "owner"],
-  deals: ["name", "accountId", "contactId", "amount", "annualRevenue", "closingDate", "pipelineId", "stage", "owner"],
+  deals: ["name", "accountId", "contactId", "amount", "closingDate", "pipelineId", "stage", "owner"],
   tasks: ["subject", "dueDate", "reminder", "priority", "related", "owner"],
   meetings: ["title", "start", "end", "location", "related", "owner"],
   calls: ["subject", "callType", "callStart", "duration", "result", "related"],
@@ -4804,7 +4817,7 @@ const QUICK_SET = { leads: ["leadStatus", "rating"], deals: ["stage"], tasks: ["
 
 // step-by-step status path shown at the top of a record
 const PATHS = {
-  leads: { k: "leadStatus", steps: ["Not Contacted", "Prospecting", "Engaged", "Qualified", "Negotiation", "Closed Won"], other: ["Closed Lost", "Junk"] },
+  leads: { k: "leadStatus", steps: ["Not Contacted", "Prospecting", "Engaged", "Qualified", "Negotiation/Proposal Sent", "Closed Won"], other: ["Closed Lost", "Junk"] },
   tasks: { k: "status", steps: ["Not Started", "In Progress", "Waiting for input", "Completed"], other: ["Deferred"] },
   cases: { k: "status", steps: ["New", "On Hold", "Escalated", "Closed"], other: [] },
   quotes: { k: "stage", steps: ["Draft", "Delivered", "Negotiation", "Confirmed", "Closed Won"], other: ["On Hold", "Closed Lost"] },
@@ -4871,6 +4884,70 @@ function askLostReason(rec) {
   };
 }
 
+// ---------- lead page: Lead Information is edited in place and saved with one Save button.
+// What is typed is kept (also across live refreshes) until Save; only fields that were changed are saved.
+// A Next Follow-up date given here converts the lead into a Contact with a follow-up task.
+const leadDrafts = {}; // lead id → { field: value }
+const noteDrafts = {}; // "module:id" → unsaved note text
+const noteDraft = (m, id) => noteDrafts[m + ":" + id] || "";
+const setNoteDraft = (m, id, t) => { if (t) noteDrafts[m + ":" + id] = t; else delete noteDrafts[m + ":" + id]; };
+const LI_SKIP = new Set(["counter", "phones", "auto"]);
+const sameVal = (f, a, b) => f.t === "datetime" ? String(a || "").slice(0, 16) === String(b || "").slice(0, 16) : JSON.stringify(a ?? "") === JSON.stringify(b ?? "");
+function leadInfoCard(r, sec) {
+  const d = leadDrafts[r.id] || {}; const cur = { ...r, ...d };
+  const dirty = Object.keys(d).length > 0;
+  const cell = f => {
+    if (LI_SKIP.has(f.t) || f.ro || f.once) return fieldView("leads", r, f);
+    let html = inputFor(f, cur[f.k], `data-keep="lf_${f.k}"`, cur).replace(`id="f_${f.k}"`, `id="lf_${f.k}"`);
+    if (f.t === "select" && cur[f.k] && !(f.o || []).includes(cur[f.k])) html = html.replace("</option>", `</option><option selected>${esc(cur[f.k])}</option>`); // keep an older value
+    const hide = f.showIf && !f.showIf(cur);
+    return `<div class="fld ${f.w ? "w" : ""}" data-lf="${f.k}"${hide ? ' style="display:none"' : ""}><label class="k" for="lf_${f.k}">${esc(f.l)}${f.req || f.reqIf ? ' <span class="req">*</span>' : ""}</label><div class="v liIn">${html}</div></div>`;
+  };
+  return `<div class="card sec leadEdit" data-id="${r.id}"><div class="cardH"><h3>${esc(sec.name)}</h3></div><div class="fields">${sec.fields.map(cell).join("")}</div></div>`;
+}
+// one Save for the whole lead page (every section + the note being typed)
+const leadEditable = (m, r) => m === "leads" && !!r && canEdit(m, r) && !S.readOnly;
+function leadSaveBar(r) {
+  const dirty = Object.keys(leadDrafts[r.id] || {}).length > 0 || !!noteDraft("leads", r.id).trim();
+  return `<div class="card liBar" id="leadSaveBar"><span class="liDirty" ${dirty ? "" : "hidden"}>Unsaved changes</span><span class="sp"></span>
+    <button class="btn" data-act="discardLeadInfo" data-id="${r.id}">Discard</button><button class="btn pri" data-act="saveLeadInfo" data-id="${r.id}">${ic("check")}Save</button></div>`;
+}
+function saveLeadInfo(id) {
+  const r = byId("leads", id); if (!r || !guard()) return;
+  if (!canEdit("leads", r)) { toast("You don't have permission to edit this lead.", true); return; }
+  const d = { ...(leadDrafts[id] || {}) };
+  for (const k of Object.keys(d)) { const f = fieldOf("leads", k); if (!f || sameVal(f, d[k], r[k])) delete d[k]; }
+  const note = noteDraft("leads", id).trim();
+  const next = { ...clone(r), ...d };
+  if (next.leadStatus !== "Closed Lost") next.lostReason = "";
+  // checks, shown on the field
+  $$(".leadEdit .fld.err").forEach(x => { x.classList.remove("err"); x.querySelector(".em")?.remove(); });
+  const bad = [];
+  if (!String(next.fullName || "").trim()) bad.push(["fullName", "Full Name is required"]);
+  if (next.leadStatus === "Closed Lost" && !String(next.lostReason || "").trim()) bad.push(["lostReason", "Lost Reason is required"]);
+  if (next.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next.email)) bad.push(["email", "Enter a valid email address"]);
+  if (bad.length) { bad.forEach(([k, msg]) => { const box = document.querySelector(`.leadEdit [data-lf="${k}"]`); if (box) { box.style.display = ""; box.classList.add("err"); box.insertAdjacentHTML("beforeend", `<span class="em">${esc(msg)}</span>`); } }); document.querySelector(".leadEdit .fld.err :is(input, select, textarea)")?.focus(); return; }
+  if (!Object.keys(d).length && !note && next.lostReason === (r.lostReason || "")) { delete leadDrafts[id]; toast("Nothing changed"); scheduleRender(); return; }
+  if (note) { Store.put("notes", { id: uid("not"), module: "leads", recordId: id, text: note, by: S.me, at: nowStr() }); setNoteDraft("leads", id, ""); }
+  const saved = Object.keys(d).length || next.lostReason !== (r.lostReason || "") ? saveRecord("leads", next, false) : r;
+  delete leadDrafts[id];
+  if (!saved) return;
+  if (d.nfd) { if (convertLeadDirect(id, d.nfd)) return; toast("Lead saved. Your role can't convert leads, so it stays in Leads.", true); scheduleRender(); return; }
+  toast(note && !Object.keys(d).length ? "Note saved" : "Lead saved"); scheduleRender();
+}
+// convert without the dialog: account matched by company (or a new one), contact, follow-up task; no deal
+function convertLeadDirect(id, nfd) {
+  const L = byId("leads", id); if (!L) return false;
+  const match = S.data.accounts.find(a => a.name && L.company && a.name.trim().toLowerCase() === L.company.trim().toLowerCase());
+  const owner = L.owner || S.me;
+  // check every step first, so a refused save can't leave the conversion half done
+  if (!canEdit("leads", L) || !canCreate("contacts") || !canCreate("tasks") || (!match && L.company && !canCreate("accounts"))) return false;
+  const c = convertLeadCore(L, { owner, accId: match ? match.id : L.company ? "__new" : "", deal: null });
+  saveRecord("tasks", { subject: `Follow up: ${MODULES.contacts.title(c)}`, dueDate: String(nfd).slice(0, 10), reminder: String(nfd).slice(0, 16), priority: "High", status: "Not Started", relatedModule: "contacts", relatedId: c.id, owner }, true, { createdMsg: "Follow-up from the lead's Next Follow-up date" });
+  toast(`Converted to a contact · follow-up ${fmtDT(nfd)}`); openRecord("contacts", c.id);
+  return true;
+}
+
 // small action buttons at the end of each list row
 function rowActs(m, r) {
   const out = [];
@@ -4888,7 +4965,7 @@ function rowActs(m, r) {
 function renderLeadsBoard() {
   const st = lvState("leads"); const rows = listRows("leads");
   const COLS = [...PATHS.leads.steps, ...PATHS.leads.other];
-  const colColor = s => ({ "Not Contacted": "#8aa4d6", Prospecting: "#c77700", Engaged: "#4f7be0", Qualified: "#1f9d61", Negotiation: "#7b4dd6", "Closed Won": "#0f7b4a" }[s] || "#d23f3f");
+  const colColor = s => ({ "Not Contacted": "#8aa4d6", Prospecting: "#c77700", Engaged: "#4f7be0", Qualified: "#1f9d61", "Negotiation/Proposal Sent": "#7b4dd6", "Closed Won": "#0f7b4a" }[s] || "#d23f3f");
   const cols = COLS.map(s => {
     const ls = rows.filter(r => (r.leadStatus || "Not Contacted") === s);
     return `<div class="kcol" data-drop="${esc(s)}"><div class="kh" style="--c:${colColor(s)}"><b>${esc(s)}</b><small>${ls.length} lead${ls.length === 1 ? "" : "s"}</small></div>
@@ -5288,8 +5365,8 @@ function remAct(card, act, btn) {
   if (act === "snooze") {
     showMenu(btn, [["5 minutes", 5], ["10 minutes", 10], ["30 minutes", 30], ["1 hour", 60], ["Tomorrow 10 AM", -1]].map(([l, n]) => ({
       label: l, fn: () => {
-        let t = Date.now() + n * 60000; if (n < 0) { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(10, 0, 0, 0); t = d.getTime(); }
-        const s2 = remState(); s2[key] = t; remSave(s2); _remShown.delete(key); close(); toast(`Snoozed until ${fmtDT(localDT(new Date(t)))}`);
+      let t = Date.now() + n * 60000; if (n < 0) { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(10, 0, 0, 0); t = d.getTime(); }
+      const s2 = remState(); s2[key] = t; remSave(s2); _remShown.delete(key); close(); toast(`Snoozed until ${fmtDT(localDT(new Date(t)))}`);
       }
     })));
   }
@@ -5313,7 +5390,7 @@ document.addEventListener("click", e => {
 setInterval(() => {
   if (S.mode !== "loading") {
     checkReminders();
-    if (S.detail && $("#rel-notes")) scheduleRender();
+    if (S.detail && $("#rel-notes") && !document.activeElement?.closest?.("#rel-notes, .leadEdit, .ov")) scheduleRender(); // keep note edit buttons current, not while typing
   }
 }, 15000);
 
@@ -5521,6 +5598,7 @@ function notifMenu(anchor, ev) {
   if (ev && ev.detail === 0) m.querySelector("button")?.focus();
 }
 
+
 Object.assign(ACT, {
   waDoc: el => waDoc(el.dataset.m, el.dataset.id),
   bump: el => bumpAttempt(el.dataset.m, el.dataset.id, el.dataset.k),
@@ -5708,14 +5786,14 @@ function xlsxFor(m, rows, kind) {
   const S1 = sheetXml([head, ...data], { freeze: true, widths, colStyle, validations, headerHeight: 22, filter: true });
   // instructions
   const ins = [[{ v: `How to import ${M.label} into HEXAENNEA CRM`, s: 7 }], [""],
-  ["1. Fill in one row per " + M.one.toLowerCase() + " on the first sheet (“" + M.label + "”). Don't rename or reorder the header row."],
-  ["2. Columns marked * (magenta) are required. Columns with a ▾ have a drop-down list — pick from it."],
-  ["3. Save the file (Excel .xlsx or CSV both work) and upload it in the CRM: " + M.label + " → Import / Export → Bulk import."],
-  ["4. The CRM checks every row before importing and shows you any problems first. Nothing is saved until you click Import."],
-  ["5. To update records in bulk: export to Excel, edit the rows, and import the file back. Rows that keep their Record ID update the existing record; rows with a blank Record ID are added as new."],
-  [""], [{ v: "Column", s: 1 }, { v: "Required", s: 1 }, { v: "What to enter", s: 1 }, { v: "Allowed values / example", s: 1 }],
-  ...fields.map(f => { const [what, ex] = fieldHelp(m, f); return [{ v: f.l, s: 5 }, f.req ? "Yes" : "", what, { v: ex, s: 3 }]; }),
-  [{ v: ID_HEAD, s: 5 }, "", "Filled in by the CRM on export. Leave blank for new records.", ""]];
+    ["1. Fill in one row per " + M.one.toLowerCase() + " on the first sheet (“" + M.label + "”). Don't rename or reorder the header row."],
+    ["2. Columns marked * (magenta) are required. Columns with a ▾ have a drop-down list — pick from it."],
+    ["3. Save the file (Excel .xlsx or CSV both work) and upload it in the CRM: " + M.label + " → Import / Export → Bulk import."],
+    ["4. The CRM checks every row before importing and shows you any problems first. Nothing is saved until you click Import."],
+    ["5. To update records in bulk: export to Excel, edit the rows, and import the file back. Rows that keep their Record ID update the existing record; rows with a blank Record ID are added as new."],
+    [""], [{ v: "Column", s: 1 }, { v: "Required", s: 1 }, { v: "What to enter", s: 1 }, { v: "Allowed values / example", s: 1 }],
+    ...fields.map(f => { const [what, ex] = fieldHelp(m, f); return [{ v: f.l, s: 5 }, f.req ? "Yes" : "", what, { v: ex, s: 3 }]; }),
+    [{ v: ID_HEAD, s: 5 }, "", "Filled in by the CRM on export. Leave blank for new records.", ""]];
   const S2 = sheetXml(ins, { widths: [30, 10, 46, 70] });
   const sheets = [{ name: M.label.slice(0, 31), xml: S1, filterName: `'${M.label.slice(0, 31)}'!$A$1:$${colName(head.length - 1)}$1` }, { name: "Instructions", xml: S2 }];
   if (lists.length) sheets.push({ name: "Lists", xml: sheetXml(listRows, { widths: lists.map(() => 26) }), hidden: false });

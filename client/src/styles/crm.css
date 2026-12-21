@@ -285,7 +285,6 @@ table.items .r{text-align:right}
 .mini .row .sp{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mini input[type=checkbox]{width:16px;height:16px;flex:none}
 .mini svg{width:16px;height:16px;flex:none;color:var(--ink3)}
-.mini .btn.danger svg{width:14px;height:14px;color:currentColor}
 .over{color:var(--bad);font-weight:700}
 /* ---------- calendar */
 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid var(--line);border-left:1px solid var(--line)}
@@ -439,11 +438,12 @@ a.btn.dis{opacity:.55}
 /* user Active / Inactive picker (Settings → Users) */
 .users .u select.uStatus{color:var(--ok);border-color:#c6e8d5;background:#f3fbf6;font-weight:600}
 .users .u select.uStatus.off{color:var(--bad);border-color:#f3c6c6;background:#fdf3f3}
-/* role permission checkboxes (Settings → Roles: tab & module access) */
-table.items input.permChk{appearance:none;-webkit-appearance:none;width:16px;min-width:16px;height:16px;padding:0;border:1.5px solid #cbd5e1;border-radius:4px;background:#fff;cursor:pointer;display:inline-grid;place-content:center;vertical-align:middle;margin:0;transition:background-color .15s,border-color .15s}
-table.items input.permChk::before{content:"";width:9px;height:5px;border-left:2px solid #fff;border-bottom:2px solid #fff;transform:rotate(-45deg) scale(0);margin-top:-2px;transition:transform .12s ease}
+/* role permission checkboxes (Settings → Roles: tab & submodule access) */
+table.items input.permChk{appearance:none;-webkit-appearance:none;width:14px;min-width:14px;height:14px;padding:0;border:1.5px solid #cbd5e1;border-radius:3px;background:#fff;cursor:pointer;display:inline-grid;place-content:center;vertical-align:middle;margin:0;box-shadow:none;transition:background-color .15s,border-color .15s}
+table.items input.permChk::before{content:"";position:static;width:8px;height:4.5px;border-left:1.8px solid #fff;border-bottom:1.8px solid #fff;background:transparent;border-radius:0;box-shadow:none;transform:rotate(-45deg) scale(0);margin-top:-1.5px;transition:transform .12s ease}
 table.items input.permChk:checked{background:#22c55e;border-color:#22c55e}
 table.items input.permChk:checked::before{transform:rotate(-45deg) scale(1)}
+table.items input.permChk:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
 table.items input.permChk:disabled{opacity:.75;cursor:default}
 .permTbl th:not(:first-child),.permTbl td:not(:first-child){width:82px}
 .tabs{overflow-x:auto}
@@ -555,6 +555,39 @@ table.calc select,table.calc input{width:100%}
 .ph .leadTabs .cnt { margin-left: 6px; font-size: 11px; opacity: .75; }
 @media (max-width:640px){.lvBar{position:relative}.lvBar .q{flex:1 1 100%;min-width:0}.lvBar .meta{margin-left:0}.fdrop{position:static}.fpop{left:8px;right:8px;top:calc(100% - 4px);max-width:none}}
 @media (max-width:640px){.fdrop.vdrop{position:relative}.vpop{position:fixed;left:12px;right:12px;top:auto;margin-top:4px;min-width:0;max-width:none}.viewBtn{min-width:0}}
+
+/* ---------- Role-Based Tab & Submodule Access Management matrix */
+.usersStack{display:grid;gap:14px}
+.pmRoleLbl{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink3);font-weight:600}
+table.items input.permChk:indeterminate{background:#22c55e;border-color:#22c55e}
+table.items input.permChk:indeterminate::before{width:7px;height:0;border-left:0;border-bottom:1.8px solid #fff;transform:none;margin-top:0}
+.permMatrix{width:auto;min-width:min(100%,540px);border-collapse:collapse}
+.permMatrix th,.permMatrix td{border-bottom:1px solid var(--line)}
+.permMatrix th.pmNameH,.permMatrix td.pmName{width:260px;min-width:210px;text-align:left;vertical-align:middle}
+.permMatrix th.pmNameH{vertical-align:bottom}
+.permMatrix th.grpH{width:auto!important;text-align:center;font-weight:700;color:var(--ink);background:#faf6f9;border-left:1px solid var(--line);padding:8px 6px;letter-spacing:.4px}
+.permMatrix th.pmOp{width:76px!important;text-align:center;font-size:11px;font-weight:600;color:var(--ink3);background:#fcfafd;border-left:1px solid #f1e9ef;padding:6px 6px}
+.permMatrix td.pmCell{width:76px!important;text-align:center;border-left:1px solid #f3ecf1;padding:7px 6px}
+.permMatrix tr:nth-child(2) th:first-child,.permMatrix td.pmCell:nth-child(2){border-left:1px solid var(--line)}
+.permParent td{background:#fcfafc}
+.permSub td{background:#fff}
+.permSub td.pmName{padding-left:34px;color:var(--ink2);font-size:13px}
+.permExp{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink2);cursor:pointer;font-size:11px;line-height:1;margin-right:7px;vertical-align:middle}
+.permExp:hover{background:#f3eaf0;color:var(--ink)}
+.pmCnt{display:inline-block;margin-left:6px;padding:1px 6px;font-size:11px;border-radius:10px;background:#f3edf2;color:var(--ink3);font-weight:600}
+.permBar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.permBar button:disabled,.cardH button:disabled{opacity:.5;cursor:not-allowed}
+
+/* lead page: Lead Information edited in place, saved with one button */
+.leadEdit .liIn input:not([type=checkbox]), .leadEdit .liIn select, .leadEdit .liIn textarea { width: 100%; height: 34px; border: 1px solid var(--line); border-radius: 7px; padding: 0 10px; font: inherit; color: var(--ink); background: #fff; box-sizing: border-box; }
+.leadEdit .liIn textarea { height: auto; min-height: 70px; padding: 8px 10px; resize: vertical; }
+.leadEdit .liIn :is(input, select, textarea):focus { outline: none; border-color: var(--pri); box-shadow: 0 0 0 3px var(--priSoft); }
+.leadEdit label.k { display: block; }
+.leadEdit .fld.err :is(input, select, textarea) { border-color: var(--bad); }
+.leadEdit .fld .em { color: var(--bad); font-size: 12px; }
+#leadSaveBar { display: flex; align-items: center; gap: 8px; padding: 10px 16px; margin-top: 16px; }
+#leadSaveBar .sp { flex: 1; }
+#leadSaveBar .liDirty { font-size: 12px; color: var(--warn); font-weight: 600; }
 
 /* ---------- topbar notifications & note editing */
 .notifBtn{position:relative;width:36px;height:36px;border-radius:999px;border:1px solid transparent;color:var(--ink2)}

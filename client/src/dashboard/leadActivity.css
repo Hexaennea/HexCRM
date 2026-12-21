@@ -2,6 +2,9 @@
 #leadActivity { margin-top: 16px; }
 .laHead { flex-wrap: wrap; gap: 8px; }
 .laHead .viewSel { font-size: 13px; padding: 6px 28px 6px 10px; }
+.laCustom { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.laCustom label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink3); font-weight: 600; }
+.laCustom input[type="date"] { height: 32px; border: 1px solid var(--line, #d9dee8); border-radius: 7px; padding: 0 8px; font-size: 12.5px; color: var(--ink); background: #fff; font-family: inherit; }
 .laWho { font-size: 13px; }
 .laTotal { font-size: 12.5px; display: inline-flex; align-items: center; gap: 5px; }
 .laEmpty { padding: 28px 12px; }
