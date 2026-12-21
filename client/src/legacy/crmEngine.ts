@@ -204,7 +204,7 @@ const MODULES = {
     fields: [
       F("fullName", "Full Name", "text", { sec: "Lead Information", req: 1 }),
       F("company", "Company"), F("title", "Title"),
-      F("phone", "Phone", "phone"), F("mobile", "Mobile", "phone"),
+      F("phone", "Phone", "phone", { reqNew: 1 }), F("mobile", "Mobile", "phone"),
       F("phones", "More Phone Numbers", "phones", { w: 1 }),
       F("email", "Email", "email"), F("website", "Website", "url"),
       F("productId", "Product Interested", "lookup", { lk: "products" }),
@@ -242,7 +242,7 @@ const MODULES = {
     fields: [
       F("firstName", "First Name", "text", { sec: "Contact Information" }), F("lastName", "Last Name", "text", { req: 1 }),
       F("accountId", "Account Name", "lookup", { lk: "accounts" }), F("title", "Title"), F("department", "Department"),
-      F("email", "Email", "email"), F("phone", "Phone", "phone"), F("mobile", "Mobile", "phone"),
+      F("email", "Email", "email"), F("phone", "Phone", "phone", { reqNew: 1 }), F("mobile", "Mobile", "phone"),
       F("phones", "More Phone Numbers", "phones", { w: 1 }),
       F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("nfd", "Next Follow-up (NFD)", "datetime", { ro: 1 }),
       F("owner", "Contact Owner", "owner"),
@@ -261,7 +261,7 @@ const MODULES = {
     sub: r => [r.industry, r.city].filter(Boolean).join(" · "),
     fields: [
       F("name", "Account Name", "text", { req: 1, sec: "Account Information" }), F("website", "Website", "url"),
-      F("phone", "Phone", "phone"), F("industry", "Industry", "select", { o: INDUSTRIES }),
+      F("phone", "Phone", "phone", { reqNew: 1 }), F("industry", "Industry", "select", { o: INDUSTRIES }),
       F("type", "Account Type", "select", { o: ["Analyst", "Competitor", "Customer", "Distributor", "Integrator", "Investor", "Partner", "Press", "Prospect", "Reseller", "Other"] }),
       F("rating", "Rating", "select", { o: ["Hot", "Warm", "Cold"] }),
       F("employees", "Employees", "number"), F("annualRevenue", "Annual Revenue", "currency"),
@@ -1043,6 +1043,7 @@ function renderNav() {
   $("#nav").innerHTML = groups.map(([g, items]) => { const ok = items.filter(x => canOpen(x[0])); return ok.length ? (g ? `<div class="grp">${g}</div>` : "") + ok.map(x => item(...x)).join("") : ""; }).join("");
   applyBrand();
   if (!S._remInit && S.mode !== "loading") { S._remInit = 1; setTimeout(checkReminders, 1200); }
+  updateNotifBadge();
   if (window.HEX_USER) { const w = $(".who"), key = S.me + "|" + myRole(); if (w.dataset.auth !== key) { w.dataset.auth = key; w.innerHTML = `<button class="whoBtn" data-act="accountMenu" aria-haspopup="menu" aria-expanded="false" title="Account">${avatar(S.me)}<span><b>${esc(S.me)}</b> · ${esc(myRole())}</span>${ic("chevDown", "whoChev")}</button>`; } }
   const sel = $("#meSel"); if (!sel) return;
   const users = S.settings.users || [];
@@ -1105,10 +1106,11 @@ function showMenu(anchor, items) {
   setTimeout(() => document.addEventListener("click", () => { if ($("#menu") === m) closeMenu(); }, { once: true }), 0);
 }
 let acctDone = null;
-function closeMenu() { $("#menu")?.remove(); document.querySelectorAll('.whoBtn[aria-expanded="true"]').forEach(b => b.setAttribute("aria-expanded", "false")); }
+function closeMenu() { $("#menu")?.remove(); document.querySelectorAll('.whoBtn[aria-expanded="true"], .notifBtn[aria-expanded="true"]').forEach(b => b.setAttribute("aria-expanded", "false")); }
 // signed-in account: one menu with who you are, change password and sign out
 function accountMenu(anchor, ev) {
   if (acctDone) { const open = $("#menu")?.dataset.for === "account"; acctDone(); if (open) return; } // second click on your name closes it
+  if (notifDone) notifDone();
   closeMenu();
   const u = window.HEX_USER || {}; const m = document.createElement("div");
   m.className = "menu acctMenu"; m.id = "menu"; m.dataset.for = "account"; m.setAttribute("role", "menu");
@@ -1332,7 +1334,7 @@ function renderRelated(pm, rec, child) {
     const notes = relRows("notes", pm, id);
     return `<div class="card sec" id="rel-notes"><div class="cardH"><h3>Notes</h3><span class="pill">${notes.length}</span></div><div class="cardB">
       <div class="noteBox"><textarea id="noteText" placeholder="Add a note…" data-keep="note" data-note="${pm}:${id}">${esc(noteDraft(pm, id))}</textarea>${leadEditable(pm, rec) ? "" : `<button class="btn pri" data-act="addNote" data-m="${pm}" data-id="${id}">Save</button>`}</div>
-      ${notes.map(n => `<div class="note"><div class="h">${avatar(n.by)}<b style="color:var(--ink)">${esc(n.by || "—")}</b><span title="${esc(fmtAgo(n.at))}">${esc(fmtDT(n.at))}</span><span class="sp"></span>${isAdmin() ? `<button class="iconBtn" data-act="delNote" data-id="${n.id}" aria-label="Delete note">${ic("trash")}</button>` : ""}</div><div style="margin:6px 0 0 36px;white-space:pre-wrap">${esc(n.text)}</div></div>`).join("") || `<div class="muted" style="padding:6px 0">No notes yet.</div>`}
+      ${notes.map(n => `<div class="note"><div class="h">${avatar(n.by)}<b style="color:var(--ink)">${esc(n.by || "—")}</b><span title="${esc(fmtAgo(n.at))}">${esc(fmtDT(n.at))}</span><span class="sp"></span>${(() => { const ok = canEditCallNote(pm, rec, n); return `<button class="iconBtn" data-act="editNote" data-id="${n.id}" ${ok ? "" : "disabled"} title="${esc(ok ? "Edit note (available for 24h after a call)" : noteEditDisabledReason(pm, rec, n))}" aria-label="Edit note">${ic("edit")}</button>`; })()}${n.editedAt ? `<span class="noteEdited">(edited ${esc(fmtAgo(n.editedAt))})</span>` : ""}${isAdmin() ? `<button class="iconBtn" data-act="delNote" data-id="${n.id}" aria-label="Delete note">${ic("trash")}</button>` : ""}</div><div style="margin:6px 0 0 36px;white-space:pre-wrap">${esc(n.text)}</div></div>`).join("") || `<div class="muted" style="padding:6px 0">No notes yet.</div>`}
     </div></div>`;
   }
   if (child === "activities") {
@@ -1484,7 +1486,7 @@ function openForm(m, rec, prefill = {}) {
     if (f.t === "related") {
       return `<div class="fi w"><label>Related To</label><div class="rel2"><select id="relM">${ACT_MODS.map(x => `<option value="${x}" ${x === (data.relatedModule || "deals") ? "selected" : ""}>${MODULES[x].one}</option>`).join("")}</select><select id="relId"></select></div></div>`;
     }
-    return `<div class="fi ${f.w ? "w" : ""}" data-fi="${f.k}"${f.showIf && !f.showIf(data) ? ' style="display:none"' : ""}><label for="f_${f.k}">${esc(f.l)}${f.req || f.reqIf ? ' <span class="req">*</span>' : ""}</label>${f.ro || (f.once && !isNew) ? `<input readonly style="background:#f5f7fb" value="${esc(showValPlain(m, data, f.k))}">` : inputFor(f, data[f.k], "", data)}</div>`;
+    return `<div class="fi ${f.w ? "w" : ""}" data-fi="${f.k}"${f.showIf && !f.showIf(data) ? ' style="display:none"' : ""}><label for="f_${f.k}">${esc(f.l)}${f.req || f.reqIf || (f.reqNew && isNew) ? ' <span class="req">*</span>' : ""}</label>${f.ro || (f.once && !isNew) ? `<input readonly style="background:#f5f7fb" value="${esc(showValPlain(m, data, f.k))}">` : inputFor(f, data[f.k], "", data)}</div>`;
   };
   let secs;
   if (quick) {
@@ -1525,7 +1527,7 @@ function openForm(m, rec, prefill = {}) {
       if (f.t === "related") { out.relatedModule = relM.value; out.relatedId = relId.value; if (!relId.value) out.relatedModule = ""; continue; }
       const val = readInput(f, $("#f_" + f.k, form)); out[f.k] = val;
       let msg = "";
-      if ((f.req || (f.reqIf && f.reqIf(out))) && (val === "" || val == null)) msg = `${f.l} is required`;
+      if ((f.req || (f.reqIf && f.reqIf(out)) || (f.reqNew && isNew)) && (val === "" || val == null)) msg = `${f.l} is required`;
       else if (f.t === "email" && val && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) msg = "Enter a valid email address";
       if (msg) { bad = true; const box = form.querySelector(`[data-fi="${f.k}"]`); box?.classList.add("err"); box?.insertAdjacentHTML("beforeend", `<span class="em">${esc(msg)}</span>`); }
     }
@@ -2042,6 +2044,7 @@ const ACT = {
     openForm(child, null, pre);
   },
   addNote: el => { const t = $("#noteText").value.trim(); if (!t) { $("#noteText").focus(); return; } if (!guard()) return; $("#noteText").value = ""; setNoteDraft(el.dataset.m, el.dataset.id, ""); Store.put("notes", { id: uid("not"), module: el.dataset.m, recordId: el.dataset.id, text: t, by: S.me, at: nowStr() }); toast("Note added"); },
+  editNote: el => openEditNoteModal(el.dataset.id),
   delNote: el => { if (!guard() || !isAdmin()) { toast("Only an Admin can delete notes.", true); return; } confirmBox("Delete note?", "This note will be permanently removed.", () => Store.del("notes", el.dataset.id)); },
   convertLead: el => convertLead(el.dataset.id),
   saveLeadInfo: el => saveLeadInfo(el.dataset.id),
@@ -2079,6 +2082,12 @@ const CHANGE = {
 
 function wire() {
   document.addEventListener("click", e => {
+    const tel = e.target.closest?.('a[href^="tel:"]'); // dialling a number opens the 24h note-edit window for that record
+    if (tel) {
+      const row = tel.closest("tr[data-row]");
+      if (row) { const [m, id] = row.dataset.row.split(":"); if (m && id) { markCallDial(m, id); scheduleRender(); } }
+      else if (S.detail) { markCallDial(S.detail.m, S.detail.id); scheduleRender(); }
+    }
     const ov = e.target.closest("[data-ovclose]"); if (ov && e.target === ov) { closeModal(); return; }
     const goEl = e.target.closest("[data-go]"); if (goEl) { e.preventDefault(); go(goEl.dataset.go); return; }
     const ie = e.target.closest("[data-ie]"); if (ie && !e.target.closest("a")) { startInlineEdit(ie); return; }
@@ -3962,7 +3971,9 @@ async function uploadAttachments(el) {
       let rec = { id: uid("att"), module: m, recordId: id, name: f.name, size: f.size, type, by: S.me, at: nowStr() };
       if (S.mode === "demo") rec.url = URL.createObjectURL(f);
       else { if (!assets) { toast("Uploading isn't available for you here", true); return; } toast(`Uploading ${f.name}…`); const res = await assets.upload(f, { type }); rec.assetId = res.id; rec.size = res.sizeBytes; }
-      Store.put("attachments", rec); toast(`Attached ${f.name}`);
+      Store.put("attachments", rec);
+      if (type === "application/pdf" || /\.pdf$/i.test(f.name)) Store.put("notes", { id: uid("not"), module: m, recordId: id, kind: "attachment", text: `📄 PDF attached: ${f.name}\nAttached by: ${S.me}\nDate & Time: ${fmtDT(rec.at)}`, by: S.me, at: rec.at });
+      toast(`Attached ${f.name}`);
     } catch (e) {
       console.warn(e);
       const msg = { too_large: "is too large (20 MB max)", unsupported_type: "is a file type that can't be stored", quota_or_state: "couldn't be stored — storage is full", rate_limited: "— too many uploads, wait a moment" }[e && e.code] || "couldn't be uploaded";
@@ -4746,6 +4757,7 @@ Object.assign(ACT, {
   signOut: () => window.HEX_SIGNOUT && window.HEX_SIGNOUT(),
   changePw: () => window.HEX_CHANGEPW && window.HEX_CHANGEPW(),
   accountMenu: (el, e) => accountMenu(el, e),
+  notifMenu: (el, e) => notifMenu(el, e),
   resetPw: el => window.HEX_RESETPW && window.HEX_RESETPW(el.dataset.v),
   editProfile: el => { if (needRole(isAdmin)) editProfile(el.dataset.v); },
   combo: el => openCombo(el),
@@ -5288,7 +5300,7 @@ function bumpAttempt(m, id, k) {
     if (m === "leads" && /interested$/.test(out) && !/not/.test(out) && ["Not Contacted", "Prospecting"].includes(cur.leadStatus)) cur.leadStatus = "Engaged";
     if (m === "leads" && /not interested/.test(out)) { cur.leadStatus = "Closed Lost"; if (!String(cur.lostReason || "").trim()) cur.lostReason = "Not interested" + (note ? ` — ${note}` : ""); }
     saveRecord(m, cur, false);
-    Store.put("notes", { id: uid("not"), module: m, recordId: id, text: `📞 Call attempt #${n}: ${out}${note ? ` — ${note}` : ""}${cur.nfd ? `\nNext follow-up: ${fmtDT(cur.nfd)}` : ""}`, by: S.me, at: nowStr() });
+    Store.put("notes", { id: uid("not"), module: m, recordId: id, kind: "call", text: `📞 Call attempt #${n}: ${out}${note ? ` — ${note}` : ""}${cur.nfd ? `\nNext follow-up: ${fmtDT(cur.nfd)}` : ""}`, by: S.me, at: nowStr() });
     closeModal(); toast(cur.nfd ? `Follow-up set for ${fmtDT(cur.nfd)}` : "Saved");
   };
 }
@@ -5327,6 +5339,7 @@ function dueReminders() {
 let _remShown = new Set();
 function checkReminders() {
   const list = dueReminders();
+  updateNotifBadge();
   let stack = $("#remStack"); if (!stack) { stack = document.createElement("div"); stack.id = "remStack"; stack.setAttribute("aria-live", "polite"); document.body.appendChild(stack); }
   const keys = new Set(list.map(x => x.key));
   $$(".remCard", stack).forEach(c => { if (!keys.has(c.dataset.key)) c.remove(); });
@@ -5374,7 +5387,217 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-rem]"); if (!b) return;
   const card = b.closest(".remCard"); if (card) remAct(card, b.dataset.rem, b);
 });
-setInterval(() => { if (S.mode !== "loading") checkReminders(); }, 15000);
+setInterval(() => {
+  if (S.mode !== "loading") {
+    checkReminders();
+    if (S.detail && $("#rel-notes") && !document.activeElement?.closest?.("#rel-notes, .leadEdit, .ov")) scheduleRender(); // keep note edit buttons current, not while typing
+  }
+}, 15000);
+
+// ---------- call-linked 24h note editing + header notifications
+const CALL_EDIT_WINDOW_MS = 24 * 60 * 60 * 1000;
+const CALL_DIAL_STORE = "hex.callDial.v1";
+const NOTIF_SEEN_STORE = "hex.notifSeen.v1";
+
+function parseLocalTs(s) {
+  if (!s) return NaN;
+  const t = Date.parse(String(s).trim().replace(" ", "T"));
+  return Number.isFinite(t) ? t : NaN;
+}
+function readCallDials() { try { return JSON.parse(localStorage.getItem(CALL_DIAL_STORE) || "{}"); } catch (e) { return S._callDials || {}; } }
+function markCallDial(m, id) {
+  const next = readCallDials();
+  next[`${m}:${id}`] = Date.now();
+  S._callDials = next;
+  try { localStorage.setItem(CALL_DIAL_STORE, JSON.stringify(next)); } catch (e) { }
+}
+const isCallNote = n => !!n && (n.kind === "call" || /^📞\s*Call attempt/i.test(String(n.text || "")));
+const isAuditAttachmentNote = n => !!n && (n.kind === "attachment" || /^📄\s*PDF attached:/i.test(String(n.text || "")));
+
+function lastRecordCallMs(pm, rec) {
+  if (!pm || !rec) return NaN;
+  const candidates = [];
+  const pushTs = v => { const t = typeof v === "number" ? v : parseLocalTs(v); if (Number.isFinite(t)) candidates.push(t); };
+  if (pm === "calls") pushTs(rec.callStart || rec.createdAt);
+  if (rec.lastAttempt) pushTs(rec.lastAttempt);
+  for (const c of S.data.calls || []) {
+    if (c.relatedModule === pm && c.relatedId === rec.id) pushTs(c.callStart || c.createdAt);
+  }
+  for (const n of S.data.notes || []) {
+    if (n.module === pm && n.recordId === rec.id && isCallNote(n)) pushTs(n.at);
+  }
+  const dialAt = readCallDials()[`${pm}:${rec.id}`];
+  if (Number.isFinite(dialAt)) candidates.push(dialAt);
+  const now = Date.now();
+  const valid = candidates.filter(t => t <= now + 5 * 60000);
+  return valid.length ? Math.max(...valid) : NaN;
+}
+
+function canEditCallNote(pm, rec, n) {
+  if (!pm || !rec || !n || S.readOnly || !canEdit(pm, rec)) return false;
+  if (isAuditAttachmentNote(n)) return false;
+  const now = Date.now();
+  const noteAt = parseLocalTs(n.at);
+  if (!Number.isFinite(noteAt) || noteAt > now + 5 * 60000) return false;
+  if (now - noteAt > CALL_EDIT_WINDOW_MS) return false;
+  if (pm === "calls" || isCallNote(n)) return true;
+  const callAt = lastRecordCallMs(pm, rec);
+  if (!Number.isFinite(callAt)) return false;
+  return now - callAt <= CALL_EDIT_WINDOW_MS && Math.abs(noteAt - callAt) <= CALL_EDIT_WINDOW_MS;
+}
+
+function noteEditDisabledReason(pm, rec, n) {
+  if (S.readOnly || !canEdit(pm, rec)) return "You don't have permission to edit notes on this record";
+  if (isAuditAttachmentNote(n)) return "Attachment logs cannot be edited";
+  const now = Date.now();
+  const noteAt = parseLocalTs(n.at);
+  if (Number.isFinite(noteAt) && now - noteAt > CALL_EDIT_WINDOW_MS) return "Edit disabled — 24-hour edit window has expired";
+  const callAt = lastRecordCallMs(pm, rec);
+  if (!Number.isFinite(callAt) || now - callAt > CALL_EDIT_WINDOW_MS) return "Edit enables only when making a call for this record (24h window)";
+  return "Edit disabled — 24-hour call window expired";
+}
+
+function openEditNoteModal(noteId) {
+  const n = byId("notes", noteId);
+  const pm = n?.module;
+  const rec = pm ? byId(pm, n.recordId) : null;
+  if (!n || !rec || !guard()) return;
+  if (!canEditCallNote(pm, rec, n)) { toast(noteEditDisabledReason(pm, rec, n), true); return; }
+  const leftMs = Math.max(0, CALL_EDIT_WINDOW_MS - (Date.now() - parseLocalTs(n.at)));
+  const hrs = Math.floor(leftMs / 3600000), mins = Math.floor((leftMs % 3600000) / 60000);
+  const leftLabel = hrs > 0 ? `${hrs}h ${mins}m left` : `${Math.max(1, mins)}m left`;
+  openModal(`<div class="mh"><h2>Edit note</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
+    <div class="mb" style="padding-top:14px">
+      <p class="hint" style="margin:0 0 10px">Call-linked note edit window: <b>${esc(leftLabel)}</b> (disables 24 hours after the call).</p>
+      <div class="fg"><div class="fi w"><label>Note</label><textarea id="enText" rows="5">${esc(n.text || "")}</textarea></div></div>
+    </div>
+    <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="enSave">Save changes</button></div>`, "sm");
+  $("#enSave").onclick = () => {
+    const latest = byId("notes", noteId);
+    const curRec = latest?.module ? byId(latest.module, latest.recordId) : null;
+    if (!latest || !curRec || !canEditCallNote(latest.module, curRec, latest)) {
+      closeModal();
+      toast("Edit window expired (24 hours after call).", true);
+      scheduleRender();
+      return;
+    }
+    const nextText = $("#enText").value.trim();
+    if (!nextText) { $("#enText").focus(); toast("Note text cannot be empty", true); return; }
+    Store.put("notes", { ...clone(latest), text: nextText, editedAt: nowStr(), editedBy: S.me });
+    closeModal();
+    toast("Note updated");
+  };
+}
+
+function notifSeenState() { try { return JSON.parse(localStorage.getItem(NOTIF_SEEN_STORE) || "{}"); } catch (e) { return S._notifSeen || {}; } }
+function saveNotifSeen(st) { S._notifSeen = st; try { localStorage.setItem(NOTIF_SEEN_STORE, JSON.stringify(st)); } catch (e) { } }
+
+function collectNotifications() {
+  if (S.mode === "loading") return [];
+  const items = []; const seenIds = new Set(); const today = todayStr(); const rem = remState(); const seen = notifSeenState();
+  for (const x of dueReminders()) {
+    const uidKey = `${x.m}:${x.r.id}:${x.when}`;
+    seenIds.add(`${x.m}:${x.r.id}`);
+    const sub = x.m === "leads" ? [x.r.company, x.r.phone || x.r.mobile].filter(Boolean).join(" · ") : relatedLabel(x.r);
+    items.push({ key: uidKey, m: x.m, id: x.r.id, kind: x.kind, title: MODULES[x.m].title(x.r), sub, when: x.when, due: true, unread: !seen[uidKey] });
+  }
+  for (const t of S.data.tasks || []) {
+    if (t.owner === S.me && t.status !== "Completed" && String(t.dueDate || "").slice(0, 10) === today && !seenIds.has(`tasks:${t.id}`)) {
+      const k = `tasks:${t.id}:${t.dueDate}`;
+      if (rem[k] === "done") continue;
+      seenIds.add(`tasks:${t.id}`);
+      items.push({ key: k, m: "tasks", id: t.id, kind: "Task due today", title: MODULES.tasks.title(t), sub: relatedLabel(t), when: t.dueDate, due: false, unread: !seen[k] });
+    }
+  }
+  for (const l of S.data.leads || []) {
+    if (l.owner !== S.me || LEAD_DONE.includes(l.leadStatus) || seenIds.has(`leads:${l.id}`)) continue;
+    if (String(l.nfd || "").slice(0, 10) === today) {
+      const k = `leads:${l.id}:${String(l.nfd).slice(0, 16)}`;
+      if (rem[k] === "done") continue;
+      seenIds.add(`leads:${l.id}`);
+      items.push({ key: k, m: "leads", id: l.id, kind: "Follow-up today", title: MODULES.leads.title(l), sub: [l.company, l.phone].filter(Boolean).join(" · "), when: l.nfd, due: false, unread: !seen[k] });
+    } else if (String(leadAssignDate(l) || "").slice(0, 10) === today && l.leadStatus === "Not Contacted") {
+      const k = `leadnew:${l.id}:${today}`;
+      if (rem[k] === "done") continue;
+      seenIds.add(`leads:${l.id}`);
+      items.push({ key: k, m: "leads", id: l.id, kind: "Lead assigned today", title: MODULES.leads.title(l), sub: [l.company, l.phone].filter(Boolean).join(" · "), when: leadAssignDate(l), due: false, unread: !seen[k] });
+    }
+  }
+  for (const mt of S.data.meetings || []) {
+    if (mt.owner === S.me && String(mt.start || "").slice(0, 10) === today && !seenIds.has(`meetings:${mt.id}`)) {
+      const k = `meetings:${mt.id}:${String(mt.start).slice(0, 16)}`;
+      if (rem[k] === "done") continue;
+      seenIds.add(`meetings:${mt.id}`);
+      items.push({ key: k, m: "meetings", id: mt.id, kind: "Meeting today", title: MODULES.meetings.title(mt), sub: relatedLabel(mt), when: mt.start, due: false, unread: !seen[k] });
+    }
+  }
+  return items.sort((a, b) => (b.due ? 1 : 0) - (a.due ? 1 : 0) || String(b.when || "").localeCompare(String(a.when || "")));
+}
+
+function updateNotifBadge() {
+  const btn = $("#notifBtn"), badge = $("#notifBadge");
+  if (!btn || !badge) return;
+  const items = collectNotifications();
+  const unread = items.filter(x => x.unread).length;
+  btn.classList.toggle("hasUnread", unread > 0);
+  btn.title = unread ? `${unread} notification${unread === 1 ? "" : "s"}` : "Notifications";
+  badge.hidden = unread === 0;
+  badge.textContent = unread > 99 ? "99+" : String(unread);
+}
+
+let notifDone = null;
+function notifMenu(anchor, ev) {
+  if (notifDone) { const open = $("#menu")?.dataset.for === "notif"; notifDone(); if (open) return; }
+  if (acctDone) acctDone();
+  closeMenu();
+  const items = collectNotifications();
+  const m = document.createElement("div");
+  m.className = "menu notifMenu"; m.id = "menu"; m.dataset.for = "notif"; m.setAttribute("role", "menu");
+  const listHtml = items.length
+    ? items.map((x, i) => `<button role="menuitem" class="notifItem ${x.due ? "due" : ""}" data-ni="${i}">
+        <span class="notifTop"><span class="notifKind">${esc(x.kind)}</span><span>${esc(x.when ? (x.when.length > 10 ? fmtDT(x.when) : fmtDate(x.when)) : "")}</span></span>
+        <span class="notifTitle">${esc(x.title)}</span>
+        ${x.sub ? `<span class="notifSub">${esc(x.sub)}</span>` : ""}
+      </button>`).join("")
+    : `<div class="notifEmpty">No notifications right now.</div>`;
+  m.innerHTML = `<div class="notifHead"><b>Notifications (${items.length})</b>${items.some(x => x.unread) ? `<button type="button" class="notifClear" data-nc="seen">Mark all read</button>` : ""}</div>
+    <div class="notifList">${listHtml}</div>`;
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, window.innerWidth - m.offsetWidth - 10)) + "px";
+  m.style.top = (r.bottom + 6) + "px";
+  anchor.setAttribute("aria-expanded", "true");
+  const done = () => { if ($("#menu") === m) closeMenu(); else m.remove(); anchor.setAttribute("aria-expanded", "false"); document.removeEventListener("click", off); document.removeEventListener("keydown", onKey); notifDone = null; };
+  notifDone = done;
+  const off = e => { if (!m.contains(e.target) && !anchor.contains(e.target)) done(); };
+  const onKey = e => { if (e.key === "Escape") { done(); anchor.focus(); } };
+  m.addEventListener("click", e => {
+    const cl = e.target.closest("[data-nc]");
+    if (cl) {
+      const seen = notifSeenState();
+      items.forEach(x => { seen[x.key] = 1; });
+      saveNotifSeen(seen);
+      updateNotifBadge();
+      done();
+      return;
+    }
+    const itEl = e.target.closest("[data-ni]");
+    if (!itEl) return;
+    const x = items[+itEl.dataset.ni];
+    if (x) {
+      const seen = notifSeenState();
+      seen[x.key] = 1;
+      saveNotifSeen(seen);
+      updateNotifBadge();
+      done();
+      openRecord(x.m, x.id);
+    }
+  });
+  document.addEventListener("keydown", onKey);
+  setTimeout(() => document.addEventListener("click", off), 0);
+  if (ev && ev.detail === 0) m.querySelector("button")?.focus();
+}
+
 
 Object.assign(ACT, {
   waDoc: el => waDoc(el.dataset.m, el.dataset.id),
