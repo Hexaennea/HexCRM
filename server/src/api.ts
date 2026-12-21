@@ -241,6 +241,7 @@ export function apiRouter(): Router {
     const m = await memberByName(str(req.body?.name, 80));
     const role = req.body?.role as Role;
     if (!m || !m.active) throw new Fail(404, "no_member", "That person isn't on the team.");
+    if (m.user_id === req.userId) throw new Fail(400, "self", "You can't change your own role.");
     if (!ROLES.includes(role)) throw new Fail(400, "bad_role", "Unknown role.");
     if (m.role === "Admin" && role !== "Admin") await assertAnotherAdmin(m.user_id);
     await updateMember(m.user_id, { role });

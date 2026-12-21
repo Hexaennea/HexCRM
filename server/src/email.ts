@@ -43,7 +43,6 @@ function smtpConfig(): SmtpConfig | null {
   const port = Number(env.EMAIL_PORT) || 465;
   const sec = env.EMAIL_SECURE?.trim().toLowerCase();
   const secure = sec ? sec === "true" : port === 465;
-  console.log(host, port, secure, user, pass)
   return { host, port, secure, user, pass, from: env.EMAIL_FROM?.trim() || user };
 }
 

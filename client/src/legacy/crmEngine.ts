@@ -10,6 +10,7 @@
    ===================================================================== */
 import INITIAL_DATA from "@shared/initial-data.json";
 import DEFAULT_TEMPLATES_DATA from "@shared/default-templates.json";
+import { mountLeadActivity } from "../dashboard/LeadActivity";
 import { renderInvoiceHtml, ensureInvoiceStyles, fitInvoicePreview, invoicePdfBytes, invMoney, placeOfSupply, splitTerms } from "../invoice/invoiceTemplate";
 const SAMPLE = INITIAL_DATA;
 "use strict";
@@ -150,11 +151,18 @@ function stageColor(st, pid) {
 }
 const isOpenDeal = d => !String(d.stage || "").startsWith("Closed");
 
+// lead status picklist; "Closed Lost" asks for a reason (lostReason)
+const LEAD_STATUSES = ["Not Contacted", "Prospecting", "Engaged", "Qualified", "Negotiation/Proposal Sent", "Closed Won", "Closed Lost", "Junk"];
+// statuses that end the follow-up cycle (older names kept so earlier records still count)
+const LEAD_DONE = ["Closed Won", "Closed Lost", "Junk", "Converted", "Junk Lead", "Lost Lead", "Not Qualified"];
+const needsLostReason = (m, r) => m === "leads" && r && r.leadStatus === "Closed Lost" && !String(r.lostReason || "").trim();
+
 // pill colours for common picklist values
 const PILL = {
   // lead status
   "Not Contacted": "", "Attempted to Contact": "amber", "Contact in Future": "violet", "Contacted": "blue", "Pre-Qualified": "green",
   "Not Qualified": "red", "Junk Lead": "red", "Lost Lead": "red",
+  Prospecting: "amber", Engaged: "blue", Qualified: "green", "Negotiation/Proposal Sent": "violet", Junk: "red",
   Hot: "red", Warm: "amber", Cold: "blue",
   // task
   "Not Started": "", "In Progress": "blue", Completed: "green", Deferred: "violet", "Waiting for input": "amber",
@@ -196,12 +204,13 @@ const MODULES = {
     fields: [
       F("fullName", "Full Name", "text", { sec: "Lead Information", req: 1 }),
       F("company", "Company"), F("title", "Title"),
-      F("phone", "Phone", "phone"), F("mobile", "Mobile", "phone"),
+      F("phone", "Phone", "phone", { reqNew: 1 }), F("mobile", "Mobile", "phone"),
       F("phones", "More Phone Numbers", "phones", { w: 1 }),
       F("email", "Email", "email"), F("website", "Website", "url"),
       F("productId", "Product Interested", "lookup", { lk: "products" }),
-      F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("adName", "Ad Name"), F("leadCreatedAt", "Lead Created Time", "datetime"),
-      F("leadStatus", "Lead Status", "select", { o: ["Not Contacted", "Attempted to Contact", "Contact in Future", "Contacted", "Pre-Qualified", "Not Qualified", "Junk Lead", "Lost Lead"], def: "Not Contacted" }),
+      F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("adName", "Ad Name"), F("leadCreatedAt", "Lead Created Time", "datetime", { once: 1 }),
+      F("leadStatus", "Lead Status", "select", { o: LEAD_STATUSES, def: "Not Contacted" }),
+      F("lostReason", "Lost Reason", "textarea", { w: 1, showIf: r => r.leadStatus === "Closed Lost", reqIf: r => r.leadStatus === "Closed Lost" }),
       F("nfd", "Next Follow-up (NFD)", "datetime"), F("callAttempts", "Call Attempts", "counter"),
       F("trucks", "No. of Trucks", "number"), F("devices", "Devices Needed", "number"),
       F("rating", "Rating", "select", { o: ["Hot", "Warm", "Cold"] }), F("annualRevenue", "Annual Revenue", "currency"),
@@ -209,20 +218,21 @@ const MODULES = {
       ...ADDR("Address Information"),
       F("description", "Description", "textarea", { sec: "Description Information", w: 1 }),
     ],
-    cols: ["_title", "company", "phone", "state", "productId", "leadStatus", "nfd", "callAttempts", "owner"],
-    filters: ["leadStatus", "productId", "leadSource", "state", "rating", "owner"],
+    cols: ["_title", "leadCreatedAt", "company", "phone", "state", "adName", "leadStatus", "nfd", "callAttempts", "owner"],
+    sort: ["nfd", -1],
+    filters: ["leadStatus", "adName", "leadSource", "state", "rating", "owner"],
     views: [
       ["all", "All Leads", () => true],
       ["mine", "My Leads", r => r.owner === S.me],
-      ["open", "Open Leads", r => !["Junk Lead", "Lost Lead", "Not Qualified"].includes(r.leadStatus)],
+      ["open", "Open Leads", r => !LEAD_DONE.includes(r.leadStatus)],
       ["fuToday", "Follow-ups Due Today", r => String(r.nfd || "").slice(0, 10) === todayStr()],
-      ["fuOver", "Overdue Follow-ups", r => r.nfd && String(r.nfd).slice(0, 10) < todayStr() && !["Junk Lead", "Lost Lead", "Not Qualified"].includes(r.leadStatus)],
+      ["fuOver", "Overdue Follow-ups", r => r.nfd && String(r.nfd).slice(0, 10) < todayStr() && !LEAD_DONE.includes(r.leadStatus)],
       ["fuNext", "Upcoming Follow-ups", r => String(r.nfd || "").slice(0, 10) > todayStr()],
       ["hot", "Hot Leads", r => r.rating === "Hot"],
       ["top", "Top Scored (50+)", r => scoreOf("leads", r) >= 50],
       ["week", "Created This Week", r => dayDiff(todayStr(), String(r.createdAt).slice(0, 10)) <= 7],
       ["nc", "Not Contacted", r => r.leadStatus === "Not Contacted"],
-      ["junk", "Junk & Lost Leads", r => ["Junk Lead", "Lost Lead"].includes(r.leadStatus)],
+      ["junk", "Junk & Lost Leads", r => ["Junk", "Closed Lost", "Junk Lead", "Lost Lead"].includes(r.leadStatus)],
     ],
     related: ["activities", "attachments", "notes"],
   },
@@ -233,9 +243,12 @@ const MODULES = {
     fields: [
       F("firstName", "First Name", "text", { sec: "Contact Information" }), F("lastName", "Last Name", "text", { req: 1 }),
       F("accountId", "Account Name", "lookup", { lk: "accounts" }), F("title", "Title"), F("department", "Department"),
-      F("email", "Email", "email"), F("phone", "Phone", "phone"), F("mobile", "Mobile", "phone"),
+      F("email", "Email", "email"), F("phone", "Phone", "phone", { reqNew: 1 }), F("mobile", "Mobile", "phone"),
       F("phones", "More Phone Numbers", "phones", { w: 1 }),
-      F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("owner", "Contact Owner", "owner"),
+      F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("nfd", "Next Follow-up (NFD)", "datetime", { ro: 1 }),
+      F("leadStatus", "Lead Status", "select", { o: LEAD_STATUSES }),
+      F("lostReason", "Lost Reason", "textarea", { w: 1, showIf: r => r.leadStatus === "Closed Lost", reqIf: r => r.leadStatus === "Closed Lost" }),
+      F("owner", "Contact Owner", "owner"),
       ...ADDR("Address Information"),
       F("description", "Description", "textarea", { sec: "Description Information", w: 1 }),
     ],
@@ -251,7 +264,7 @@ const MODULES = {
     sub: r => [r.industry, r.city].filter(Boolean).join(" · "),
     fields: [
       F("name", "Account Name", "text", { req: 1, sec: "Account Information" }), F("website", "Website", "url"),
-      F("phone", "Phone", "phone"), F("industry", "Industry", "select", { o: INDUSTRIES }),
+      F("phone", "Phone", "phone", { reqNew: 1 }), F("industry", "Industry", "select", { o: INDUSTRIES }),
       F("type", "Account Type", "select", { o: ["Analyst", "Competitor", "Customer", "Distributor", "Integrator", "Investor", "Partner", "Press", "Prospect", "Reseller", "Other"] }),
       F("rating", "Rating", "select", { o: ["Hot", "Warm", "Cold"] }),
       F("employees", "Employees", "number"), F("annualRevenue", "Annual Revenue", "currency"),
@@ -479,8 +492,9 @@ const MODULES = {
     ],
     cols: ["_title", "phoneNumber", "postCode", "state", "reasons", "status", "owner", "leadCreatedAt"],
     filters: ["status", "owner", "state"],
-    views: [["all", "All Invalid Leads", () => true], ["unassigned", "Unassigned", r => r.status !== "Assigned"],
-      ["assigned", "Assigned", r => r.status === "Assigned"], ["mine", "Assigned to me", r => r.owner === S.me]],
+    // assigning moves a lead to Leads (migration 0022); the record stays here, linked, under "Moved to Leads"
+    views: [["unassigned", "Unassigned", r => !r.leadId && r.status !== "Assigned"], ["moved", "Moved to Leads", r => !!r.leadId],
+      ["all", "All Invalid Leads", () => true]],
     related: [],
   },
 };
@@ -536,6 +550,12 @@ function invStatus(r) {
   return r.status === "Partially Paid" ? "Sent" : r.status;
 }
 const invOverdue = r => !["Paid", "Cancelled"].includes(invStatus(r)) && r.dueDate && r.dueDate < todayStr();
+function leadAssignDate(r) {
+  if (r.assignedAt) return r.assignedAt;
+  if (!r.owner) return "";
+  const ev = [...(r.timeline || [])].reverse().find(e => /^Lead Owner changed to /i.test(e?.msg || ""));
+  return ev?.at || r.createdAt || "";
+}
 function getVal(m, r, k) {
   if (k === "_title") return MODULES[m].title(r);
   if (m === "leads" && ["fullName", "firstName", "lastName"].includes(k)) return personName(r);
@@ -545,6 +565,8 @@ function getVal(m, r, k) {
   if (k === "expectedRevenue" && m === "deals") return Math.round((Number(r.amount) || 0) * (Number(r.probability) || 0) / 100);
   if (k === "related") return relatedLabel(r);
   if (k === "pipelineId" && m === "deals") return pipeIdOf(r);
+  // a contact converted before NFD was copied over: take it from the follow-up task made at conversion
+  if (k === "nfd" && m === "contacts" && !r.nfd) { const t = (S.data.tasks || []).find(t => t.relatedModule === "contacts" && t.relatedId === r.id && /^Follow up: /.test(t.subject || "") && t.reminder); return t ? t.reminder : r.nfd; }
   return r[k];
 }
 // display text (plain) of a value — used for sort, search, csv, reports
@@ -580,7 +602,7 @@ function showVal(m, r, k, link = true) {
     case "phone": return `<a href="tel:${esc(String(v).replace(/[^\d+]/g, ""))}">${esc(v)}</a>`;
     case "email": return `<a href="mailto:${esc(v)}" target="_blank" rel="noopener">${esc(v)}</a>`;
     case "url": return `<a href="${esc(/^https?:/.test(v) ? v : "https://" + v)}" target="_blank" rel="noopener">${esc(v)}</a>`;
-    case "lookup": { const n = lookupName(f.lk, v); return n ? (link ? `<a data-open="${f.lk}:${v}">${esc(n)}</a>` : esc(n)) : `<span class="muted">—</span>`; }
+    case "lookup": { const n = lookupName(f.lk, v); return n ? (link && canOpen(f.lk) ? `<a data-open="${f.lk}:${v}">${esc(n)}</a>` : esc(n)) : `<span class="muted">—</span>`; }
     case "related": return r.relatedModule && byId(r.relatedModule, r.relatedId) ? `<a data-open="${r.relatedModule}:${r.relatedId}">${esc(v)}</a>` : `<span class="muted">—</span>`;
     default: return esc(v);
   }
@@ -680,6 +702,10 @@ function guard() { if (S.readOnly) { toast("You have view-only access to this CR
 function saveRecord(m, rec, isNew, opts = {}) {
   if (!guard()) return null;
   const old = isNew ? null : byId(m, rec.id);
+  if (!opts.skipPerm) {
+    if (isNew && !canCreate(m)) { toast(`You don't have permission to create ${MODULES[m].label.toLowerCase()}.`, true); return null; }
+    if (!isNew && !canEdit(m, old)) { toast(`You don't have permission to edit ${MODULES[m].label.toLowerCase()}.`, true); return null; }
+  }
   rec = clone(rec);
   if (isNew) {
     rec.id = rec.id || uid(m.slice(0, 3));
@@ -687,10 +713,16 @@ function saveRecord(m, rec, isNew, opts = {}) {
     if (rec.owner === AUTO_OWNER || opts.auto) rec.owner = autoAssign(m, rec) || (rec.owner === AUTO_OWNER ? "" : rec.owner);
     rec.owner = rec.owner || S.me;
     if (!isManagerUp() && OWNED_MODULES.has(m)) rec.owner = S.me; // Sales Reps own what they create (the database enforces it)
+    if (m === "leads" && rec.owner && !rec.assignedAt) rec.assignedAt = rec.createdAt;
     if (MODULES[m].auto && !rec.number) rec.number = nextNumber(m);
     rec.timeline = [tlEntry(opts.createdMsg || "Record created")];
   } else {
-    if (!isManagerUp() && OWNED_MODULES.has(m) && old) rec.owner = old.owner; // only Managers and Admins hand records over
+    // only Managers and Admins hand records over (Marketing also assigns invalid leads)
+    if (!isManagerUp() && OWNED_MODULES.has(m) && old && !(m === "invalidleads" && canAssignInvalid())) rec.owner = old.owner;
+    if (m === "leads" && old && (rec.owner || "") !== (old.owner || "")) {
+      if (rec.owner) rec.assignedAt = nowStr();
+      else delete rec.assignedAt;
+    }
     const changes = [];
     for (const f of MODULES[m].fields) {
       if (["items", "auto"].includes(f.t) || f.ro) continue;
@@ -712,10 +744,13 @@ function saveRecord(m, rec, isNew, opts = {}) {
   return rec;
 }
 function deleteRecord(m, id) {
-  if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return;
+  const rec = byId(m, id);
+  if (!guard() || !canDelete(m, rec)) { toast("You don't have permission to delete this record.", true); return; }
   Store.del(m, id);
-  // clean up notes attached to the record
-  S.data.notes.filter(n => n.module === m && n.recordId === id).forEach(n => Store.del("notes", n.id));
+  // clean up notes attached to the record. The database removes them with the record (on delete
+  // cascade), and only an Admin may delete notes directly, so other roles just drop them locally.
+  if (isAdmin()) S.data.notes.filter(n => n.module === m && n.recordId === id).forEach(n => Store.del("notes", n.id));
+  else S.data.notes = S.data.notes.filter(n => !(n.module === m && n.recordId === id));
 }
 
 // workflow engine — returns follow-up actions (run after the record is saved)
@@ -767,15 +802,151 @@ function runWorkflows(m, rec, old, isNew) {
 // Roles, custom fields, lead scoring, auto-assignment
 // =====================================================================
 const ROLES = ["Admin", "Manager", "Sales Rep", "Marketing"];
-const roleOf = name => (window.HEX_USER && name === window.HEX_USER.name) ? window.HEX_USER.role : ((S.settings.roles || {})[name] || "Admin");
+// signed in: the person's own role comes from their sign-in; anyone else unknown counts as the least access (Sales Rep).
+// Preview mode (no sign-in) keeps the original single-user default, Admin.
+const roleOf = name => (window.HEX_USER && name === window.HEX_USER.name) ? window.HEX_USER.role : ((S.settings.roles || {})[name] || (window.HEX_USER ? "Sales Rep" : "Admin"));
 const myRole = () => roleOf(S.me);
 const isAdmin = () => myRole() === "Admin";
 const isManagerUp = () => ["Admin", "Manager"].includes(myRole());
 // Marketing: sees only the Leads page (valid leads view-only) and assigns invalid leads (migration 0014)
 const isMarketing = () => myRole() === "Marketing";
 const canAssignInvalid = () => isAdmin() || isMarketing();
-const canSeeInvalid = () => isManagerUp() || isMarketing() || (S.data.invalidleads || []).some(r => r.owner === S.me);
+const canAutoAssign = () => isAdmin() || isMarketing() || (isManagerUp() && (canCreateSub("leads.assign") || canEditSub("leads.assign"))); // "Auto-assign today's leads"
+const canSeeInvalid = () => isAdmin() || isMarketing() || (isManagerUp() && canViewSub("leads.invalid")); // reps work the moved lead in Leads
 const MARKETING_ROUTES = ["leads", "invalidleads"];
+// Role-Based Tab & Submodule Access Management (UI in Settings -> Users & roles).
+// Only an Admin can give or remove permissions via checking and unchecking the UI checkboxes.
+// Stored in S.settings.roleAccess = { role: { key: { v, c, e, d } } } and mirrored to
+// S.settings.rolePerms for compatibility. Main tab labels are read dynamically from MODULES.
+const PERM_OPS = [["v", "View"], ["c", "Create"], ["e", "Edit"], ["d", "Delete"]];
+const PERM_ROLES = ["Manager", "Sales Rep"];
+const modLabel = (k, fallback) => MODULES[k]?.label || fallback;
+const ACCESS_TREE = [
+  { k: "home", l: "Home", subs: [{ k: "home.dashboard", l: "Dashboard Overview" }, { k: "home.leadActivity", l: "Lead Activity & Performance" }] },
+  { k: "leads", l: modLabel("leads", "Leads"), subs: [{ k: "leads.records", l: "Lead Management" }, { k: "leads.import", l: "Lead Import & Export" }, { k: "leads.assign", l: "Lead Assignment" }, { k: "leads.invalid", l: modLabel("invalidleads", "Invalid Leads") }] },
+  { k: "contacts", l: modLabel("contacts", "Contacts"), subs: [{ k: "contacts.records", l: "Contact Management" }, { k: "contacts.import", l: "Contact Import & Export" }] },
+  { k: "accounts", l: modLabel("accounts", "Accounts"), subs: [{ k: "accounts.records", l: "Account Management" }, { k: "accounts.import", l: "Account Import & Export" }] },
+  { k: "deals", l: modLabel("deals", "Deals"), subs: [{ k: "deals.records", l: "Deal Management" }, { k: "deals.import", l: "Deal Import & Export" }] },
+  { k: "activities", l: "Activities", subs: [{ k: "activities.tasks", l: modLabel("tasks", "Tasks") }, { k: "activities.meetings", l: modLabel("meetings", "Meetings") }, { k: "activities.calls", l: modLabel("calls", "Calls") }, { k: "activities.calendar", l: "Calendar" }] },
+  { k: "products", l: modLabel("products", "Products"), subs: [{ k: "products.records", l: "Product Catalog" }, { k: "products.import", l: "Product Import & Export" }] },
+  { k: "quotes", l: modLabel("quotes", "Quotes"), subs: [{ k: "quotes.records", l: "Quote Management" }] },
+  { k: "proformas", l: modLabel("proformas", "Proformas"), subs: [{ k: "proformas.records", l: "Proforma Invoices" }] },
+  { k: "invoices", l: modLabel("invoices", "Invoices"), subs: [{ k: "invoices.records", l: "Invoice Management" }, { k: "invoices.payments", l: "Payment Recording" }] },
+  { k: "campaigns", l: modLabel("campaigns", "Campaigns"), subs: [{ k: "campaigns.records", l: "Campaign Management" }, { k: "campaigns.import", l: "Campaign Import & Export" }] },
+  { k: "cases", l: modLabel("cases", "Cases"), subs: [{ k: "cases.records", l: "Case Management" }, { k: "cases.import", l: "Case Import & Export" }] },
+  { k: "reports", l: "Reports", subs: [{ k: "reports.builtin", l: "Built-in Reports" }, { k: "reports.custom", l: "Custom Reports" }] },
+  { k: "forecasts", l: "Forecasts", subs: [{ k: "forecasts.view", l: "Sales Forecasts" }, { k: "forecasts.targets", l: "Sales Targets" }] },
+  { k: "templates", l: "Templates", subs: [{ k: "templates.whatsapp", l: "WhatsApp Templates" }, { k: "templates.email", l: "Email Templates" }] },
+  { k: "automation", l: "Automation", subs: [{ k: "automation.workflows", l: "Workflow Rules" }, { k: "automation.assign", l: "Assignment Rules" }, { k: "automation.scoring", l: "Scoring Rules" }, { k: "automation.webforms", l: "Web Forms" }] },
+  { k: "settings", l: "Settings", subs: [{ k: "settings.company", l: "Company & invoicing" }, { k: "settings.users", l: "Users & roles" }, { k: "settings.pipelines", l: "Pipelines" }, { k: "settings.fields", l: "Custom fields" }, { k: "settings.data", l: "Data" }] },
+];
+const PERM_MODULES = ACCESS_TREE.map(x => [x.k, x.l]);
+const ACCESS_MAP = Object.fromEntries(ACCESS_TREE.map(x => [x.k, x]));
+const FULL_CRUD = { v: true, c: true, e: true, d: true };
+const NO_CRUD = { v: false, c: false, e: false, d: false };
+function defaultCrud(role, key) {
+  const parent = key.split(".")[0];
+  if (role === "Admin") return { ...FULL_CRUD };
+  if (parent === "templates") return { ...NO_CRUD };
+  if (role === "Sales Rep") {
+    if (["products", "campaigns", "automation", "settings"].includes(parent)) return { ...NO_CRUD };
+    if (key.endsWith(".import") || ["leads.invalid", "leads.assign"].includes(key)) return { ...NO_CRUD };
+    if (key === "forecasts.targets") return { v: true, c: false, e: false, d: false };
+    return { v: true, c: true, e: true, d: false };
+  }
+  if (["settings.company", "settings.users", "settings.fields", "settings.data"].includes(key)) return { v: true, c: false, e: false, d: false };
+  return { v: true, c: true, e: true, d: false };
+}
+// Ticks the database would refuse anyway, so the grid greys them out and they never save as on:
+// - Sales Reps: Products, Campaigns, Automation (workflows, web forms) and Settings are written only
+//   by Managers and Admins (migration 0005), templates only by Admins (0016), lead assignment and
+//   invalid-lead assignment by Admin / Manager / Marketing (0021, 0014), and imports are for Admins
+//   and Managers only (export stays under View)
+// - Managers: templates (Admin-only, 0016) and the Admin-only settings (company, users, custom fields, data)
+const WRITE_OPS = ["c", "e", "d"];
+function lockedOps(role, key) {
+  if (role === "Admin" || role === "Marketing" || ACCESS_MAP[key]) return [];
+  const parent = key.split(".")[0];
+  if (role === "Manager") {
+    if (parent === "templates" || ["settings.company", "settings.users", "settings.fields", "settings.data"].includes(key)) return WRITE_OPS;
+    return [];
+  }
+  if (["products", "campaigns", "automation", "settings", "templates"].includes(parent)) return WRITE_OPS;
+  if (key.endsWith(".import") || ["leads.assign", "leads.invalid", "forecasts.targets"].includes(key)) return WRITE_OPS;
+  return [];
+}
+function permCrud(role, key, source = S.settings) {
+  const p = permCrudBase(role, key, source);
+  for (const op of lockedOps(PERM_ROLES.includes(role) || role === "Admin" || role === "Marketing" ? role : "Sales Rep", key)) p[op] = false;
+  return p;
+}
+function permCrudBase(role, key, source = S.settings) {
+  if (role === "Admin") return { ...FULL_CRUD };
+  if (role === "Marketing") {
+    if (key === "leads" || key === "leads.records") return { v: true, c: false, e: false, d: false };
+    if (key === "leads.invalid") return { v: true, c: false, e: true, d: false };
+    if (key === "leads.assign") return { v: true, c: true, e: true, d: false };
+    return { ...NO_CRUD };
+  }
+  const r = PERM_ROLES.includes(role) ? role : "Sales Rep";
+  const src = source && source.roleAccess ? source : { roleAccess: source || {}, rolePerms: S.settings.rolePerms };
+  const ra = ((src.roleAccess || {})[r]) || {};
+  const rp = ((src.rolePerms || {})[r]) || {};
+  const parentNode = ACCESS_MAP[key];
+  if (parentNode && parentNode.subs?.length) {
+    const subs = parentNode.subs.map(s => permCrud(r, s.k, source));
+    return { v: subs.some(x => x.v), c: subs.some(x => x.c), e: subs.some(x => x.e), d: subs.some(x => x.d) };
+  }
+  const parent = key.split(".")[0];
+  const saved = ra[key] || (key.includes(".") ? null : ra[parent]);
+  if (saved && typeof saved === "object") {
+    const def = defaultCrud(r, key);
+    return {
+      v: typeof saved.v === "boolean" ? saved.v : def.v,
+      c: typeof saved.c === "boolean" ? saved.c : def.c,
+      e: typeof saved.e === "boolean" ? saved.e : def.e,
+      d: typeof saved.d === "boolean" ? saved.d : def.d,
+    };
+  }
+  if (typeof rp[parent] === "boolean") {
+    if (!rp[parent]) return { ...NO_CRUD };
+    return { ...defaultCrud(r, key), v: true };
+  }
+  return defaultCrud(r, key);
+}
+const routeKey = k => (["tasks", "meetings", "calls"].includes(k) ? "activities" : k === "invalidleads" ? "leads" : k);
+function canOpenAs(role, key, source = S.settings) {
+  key = routeKey(key);
+  if (role === "Admin") return true;
+  if (role === "Marketing") return MARKETING_ROUTES.includes(key);
+  if (!ACCESS_MAP[key]) return true;
+  return permCrud(role, key, source).v;
+}
+const canOpen = key => canOpenAs(myRole(), key);
+const canViewSub = (key, role = myRole()) => permCrud(role, key).v;
+const canCreateSub = (key, role = myRole()) => { const p = permCrud(role, key); return p.v && p.c; };
+const canEditSub = (key, role = myRole()) => { const p = permCrud(role, key); return p.v && p.e; };
+const canDeleteSub = (key, role = myRole()) => { const p = permCrud(role, key); return p.v && p.d; };
+function modSubKey(m) {
+  if (["tasks", "meetings", "calls"].includes(m)) return "activities." + m;
+  if (m === "invalidleads") return "leads.invalid";
+  if (["workflows", "webforms"].includes(m)) return "automation." + m;
+  if (m === "reports") return "reports.custom";
+  if (m === "templates") return "templates." + (S.tplTab || "whatsapp");
+  return m + ".records";
+}
+const canCreate = m => !noCreate(m) && canTouch(m, null) && canCreateSub(modSubKey(m));
+const canEdit = (m, r) => canTouch(m, r) && canEditSub(modSubKey(m));
+function canDelete(m, r = null) {
+  if (!canDeleteSub(modSubKey(m))) return false;
+  if (isAdmin()) return true;
+  if (isMarketing()) return false;
+  if (isManagerUp()) return true;
+  return !OWNED_MODULES.has(m) || !r || r.owner === S.me;
+}
+const hasImportSub = m => !!(ACCESS_MAP[m]?.subs || []).some(s => s.k === m + ".import");
+const canImportMod = m => !DOC_MODS.includes(m) && !noCreate(m) && isManagerUp() && (hasImportSub(m) ? canCreateSub(m + ".import") : canCreate(m));
+const canExportMod = m => !isMarketing() && (isAdmin() || (hasImportSub(m) ? canViewSub(m + ".import") : isManagerUp()));
 // Sales reps only see records they own in these modules
 const OWNED_MODULES = new Set(["leads", "contacts", "accounts", "deals", "quotes", "proformas", "invoices", "cases", "tasks", "meetings", "calls", "invalidleads"]);
 const noCreate = m => !!MODULES[m]?.noCreate; // records that only an import creates
@@ -786,7 +957,7 @@ function vis(m) {
   return arr.filter(r => r.owner === S.me);
 }
 const MGR_WRITE = new Set(["products", "campaigns"]); // the database enforces this too
-function canTouch(m, r) { if (isMarketing()) return false; if (MGR_WRITE.has(m)) return isManagerUp(); return isManagerUp() || !OWNED_MODULES.has(m) || !r || r.owner === S.me; }
+function canTouch(m, r) { if (isMarketing()) return false; if (MGR_WRITE.has(m)) return isManagerUp() || canCreateSub(m + ".records") || canEditSub(m + ".records"); return isManagerUp() || !OWNED_MODULES.has(m) || !r || r.owner === S.me; }
 function needRole(test, msg) { if (!test()) { toast(msg || "Your role doesn't allow this. Ask an Admin.", true); return false; } return true; }
 
 // ---- custom fields (defined per module in Settings → Fields)
@@ -819,12 +990,14 @@ function scoreChip(v) {
 // ---- auto-assignment (round robin, with optional rules first)
 const AUTO_OWNER = "__auto";
 const ASSIGN_MODULES = ["leads", "cases"];
+const isUserActive = u => (S.settings.userStatus || {})[u] !== "Inactive";
 function assignCfg(m) { return ((S.settings.assign || {})[m]) || { mode: "off", users: [], rules: [], next: 0 }; }
 function autoAssign(m, rec) {
   const c = assignCfg(m);
   if (!c || c.mode === "off") return null;
-  for (const x of c.rules || []) if (x.user && condMatch(m, rec, x)) return x.user;
-  const pool = (c.users || []).filter(u => (S.settings.users || []).includes(u));
+  const users = S.settings.users || [];
+  for (const x of c.rules || []) if (x.user && users.includes(x.user) && isUserActive(x.user) && condMatch(m, rec, x)) return x.user;
+  const pool = (c.users || []).filter(u => users.includes(u) && isUserActive(u));
   if (!pool.length) return null;
   const i = (Number(c.next) || 0) % pool.length;
   S.settings.assign = { ...(S.settings.assign || {}), [m]: { ...c, next: i + 1 } };
@@ -863,22 +1036,17 @@ function renderNav() {
   const item = (key, label, icon, count) => `<a class="${navOn(key) ? "on" : ""}" data-go="${key}">${ic(icon)}<span>${label}</span>${count != null ? `<span class="cnt">${count}</span>` : ""}</a>`;
   const openTasks = vis("tasks").filter(t => t.status !== "Completed").length;
   document.body.classList.toggle("role-marketing", isMarketing());
-  $("#nav").innerHTML = isMarketing() ? `<div class="grp">Sales</div>${item("leads", "Leads", "leads", cnt("leads"))}` : `
-    ${item("home", "Home", "home")}
-    <div class="grp">Sales</div>
-    ${item("leads", "Leads", "leads", cnt("leads"))}${item("contacts", "Contacts", "contacts", cnt("contacts"))}
-    ${item("accounts", "Accounts", "accounts", cnt("accounts"))}${item("deals", "Deals", "deals", cnt("deals"))}
-    ${item("activities", "Activities", "activities", openTasks)}
-    <div class="grp">Inventory</div>
-    ${item("products", "Products", "products", cnt("products"))}${item("quotes", "Quotes", "quotes", cnt("quotes"))}
-    ${item("proformas", "Proformas", "proformas", cnt("proformas"))}${item("invoices", "Invoices", "invoices", cnt("invoices"))}
-    <div class="grp">Marketing & Support</div>
-    ${item("campaigns", "Campaigns", "campaigns", cnt("campaigns"))}${item("cases", "Cases", "cases", cnt("cases"))}
-    <div class="grp">Insights & Setup</div>
-    ${item("reports", "Reports", "reports")}${item("forecasts", "Forecasts", "target")}
-    ${item("templates", "Templates", "chat")}${item("automation", "Automation", "automation")}${item("settings", "Settings", "settings")}`;
+  const groups = [
+    [null, [["home", "Home", "home"]]],
+    ["Sales", [["leads", "Leads", "leads", cnt("leads")], ["contacts", "Contacts", "contacts", cnt("contacts")], ["accounts", "Accounts", "accounts", cnt("accounts")], ["deals", "Deals", "deals", cnt("deals")], ["activities", "Activities", "activities", openTasks]]],
+    ["Inventory", [["products", "Products", "products", cnt("products")], ["quotes", "Quotes", "quotes", cnt("quotes")], ["proformas", "Proformas", "proformas", cnt("proformas")], ["invoices", "Invoices", "invoices", cnt("invoices")]]],
+    ["Marketing & Support", [["campaigns", "Campaigns", "campaigns", cnt("campaigns")], ["cases", "Cases", "cases", cnt("cases")]]],
+    ["Insights & Setup", [["reports", "Reports", "reports"], ["forecasts", "Forecasts", "target"], ["templates", "Templates", "chat"], ["automation", "Automation", "automation"], ["settings", "Settings", "settings"]]],
+  ];
+  $("#nav").innerHTML = groups.map(([g, items]) => { const ok = items.filter(x => canOpen(x[0])); return ok.length ? (g ? `<div class="grp">${g}</div>` : "") + ok.map(x => item(...x)).join("") : ""; }).join("");
   applyBrand();
   if (!S._remInit && S.mode !== "loading") { S._remInit = 1; setTimeout(checkReminders, 1200); }
+  updateNotifBadge();
   if (window.HEX_USER) { const w = $(".who"), key = S.me + "|" + myRole(); if (w.dataset.auth !== key) { w.dataset.auth = key; w.innerHTML = `<button class="whoBtn" data-act="accountMenu" aria-haspopup="menu" aria-expanded="false" title="Account">${avatar(S.me)}<span><b>${esc(S.me)}</b> · ${esc(myRole())}</span>${ic("chevDown", "whoChev")}</button>`; } }
   const sel = $("#meSel"); if (!sel) return;
   const users = S.settings.users || [];
@@ -886,9 +1054,11 @@ function renderNav() {
   if (sel.dataset.v !== want) { sel.innerHTML = want; sel.dataset.v = want; }
 }
 function renderPage() {
-  if (isMarketing()) { // only the Leads page
-    if (S.detail && !MARKETING_ROUTES.includes(S.detail.m)) S.detail = null;
-    if (!MARKETING_ROUTES.includes(S.route)) S.route = "leads";
+  if (S.detail && (!canOpen(S.detail.m) || !canViewSub(modSubKey(S.detail.m)))) S.detail = null;
+  if (S.route === "invalidleads" && !canSeeInvalid()) S.route = canOpen("leads") ? "leads" : "noaccess";
+  if (!canOpen(S.route)) { // a page this role may not open (e.g. typed into the address bar): go to its first allowed page
+    S.route = PERM_MODULES.map(x => x[0]).find(canOpen) || "noaccess";
+    try { history.replaceState(null, "", "#" + S.route); } catch (e) { }
   }
   if (S.detail) { const r = byId(S.detail.m, S.detail.id); if (r) return renderDetail(S.detail.m, r); S.detail = null; }
   switch (S.route) {
@@ -899,7 +1069,8 @@ function renderPage() {
     case "settings": return renderSettings();
     case "templates": return renderTemplates();
     case "forecasts": return renderForecasts();
-    default: if (MODULES[S.route]) return renderModule(S.route);
+    case "noaccess": return `<div class="card empty"><b>No modules are open to your role</b>Ask an Admin to give your role access in Settings → Users &amp; Roles.</div>`;
+    default: if (MODULES[S.route]) return (!canViewSub(modSubKey(S.route)) && S.route !== "leads") ? `<div class="card empty"><b>Access restricted</b>You don't have View permission for ${esc(MODULES[S.route].label)}.</div>` : renderModule(S.route);
   }
   return renderHome();
 }
@@ -911,6 +1082,8 @@ function go(route, keepDetail) {
   $("#content").scrollTop = 0; scheduleRender();
 }
 function openRecord(m, id) {
+  if (!canOpen(m) || !canViewSub(modSubKey(m))) { toast(`Your role doesn't have View access to ${MODULES[m]?.label || m}.`, true); return; }
+  if (m === "invalidleads" && !canSeeInvalid()) { toast("Invalid Leads are restricted for your role.", true); return; }
   S.detail = { m, id, tab: "overview" };
   S.route = MODULES[m].activity ? "activities" : m;
   try { history.replaceState(null, "", "#" + S.route); } catch (e) { }
@@ -936,10 +1109,11 @@ function showMenu(anchor, items) {
   setTimeout(() => document.addEventListener("click", () => { if ($("#menu") === m) closeMenu(); }, { once: true }), 0);
 }
 let acctDone = null;
-function closeMenu() { $("#menu")?.remove(); document.querySelectorAll('.whoBtn[aria-expanded="true"]').forEach(b => b.setAttribute("aria-expanded", "false")); }
+function closeMenu() { $("#menu")?.remove(); document.querySelectorAll('.whoBtn[aria-expanded="true"], .notifBtn[aria-expanded="true"]').forEach(b => b.setAttribute("aria-expanded", "false")); }
 // signed-in account: one menu with who you are, change password and sign out
 function accountMenu(anchor, ev) {
   if (acctDone) { const open = $("#menu")?.dataset.for === "account"; acctDone(); if (open) return; } // second click on your name closes it
+  if (notifDone) notifDone();
   closeMenu();
   const u = window.HEX_USER || {}; const m = document.createElement("div");
   m.className = "menu acctMenu"; m.id = "menu"; m.dataset.for = "account"; m.setAttribute("role", "menu");
@@ -980,66 +1154,158 @@ function lvState(m) {
   if (!S.lv[m]) S.lv[m] = { view: MODULES[m].views[0][0], q: "", sort: MODULES[m].sort || ["updatedAt", -1], page: 0, sel: new Set(), flt: {} };
   return S.lv[m];
 }
-function listRows(m, ignoreView) {
+function listRows(m, ignoreView, noSort) {
   const st = lvState(m); const M = MODULES[m];
   const viewFn = (M.views.find(v => v[0] === st.view) || M.views[0])[2];
   const q = st.q.trim().toLowerCase();
+  const qKeys = q ? M.fields.filter(f => ["text", "email", "phone", "lookup", "select", "auto"].includes(f.t)).map(f => f.k) : [];
+  const flt = Object.entries(st.flt).filter(([, set]) => set.size);
+  const dr = dateRange(st.date), dk = dateKeyOf(m);
+  const nr = hasNfdFilter(m) ? nfdRange(st.nfd) : null;
   let rows = vis(m).filter(r => {
     if (!ignoreView && !viewFn(r)) return false;
-    for (const [k, set] of Object.entries(st.flt)) if (set.size && !set.has(String(r[k] ?? ""))) return false;
+    for (const [k, set] of flt) if (!set.has(String(r[k] ?? ""))) return false;
+    if (dr) { const d = String(r[dk] || r.createdAt || "").slice(0, 10); if (!d || (dr[0] && d < dr[0]) || (dr[1] && d > dr[1])) return false; }
+    if (nr) { const d = String(r.nfd || "").slice(0, 10); if (nr === "none") { if (d) return false; } else if (!d || (nr[0] && d < nr[0]) || (nr[1] && d > nr[1])) return false; }
     if (q) {
-      const hay = [M.title(r), ...M.fields.filter(f => ["text", "email", "phone", "lookup", "select", "auto"].includes(f.t)).map(f => plainVal(m, r, f.k))].join(" ").toLowerCase();
+      const hay = [M.title(r), ...qKeys.map(k => plainVal(m, r, k))].join(" ").toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
+  if (noSort) return rows;
+  // sort keys are worked out once per row (not per comparison): thousands of leads stay fast
   const [sk, sd] = st.sort;
-  rows.sort((a, b) => {
-    let x = plainVal(m, a, sk), y = plainVal(m, b, sk);
-    const f = fieldOf(m, sk);
-    if (f && ["number", "currency", "percent", "score"].includes(f.t)) { x = Number(x) || 0; y = Number(y) || 0; return (x - y) * sd; }
-    return String(x ?? "").localeCompare(String(y ?? ""), undefined, { numeric: true }) * sd;
-  });
-  return rows;
+  const f = fieldOf(m, sk);
+  const num = f && ["number", "currency", "percent", "score"].includes(f.t);
+  const isDate = (f && ["date", "datetime"].includes(f.t)) || ["createdAt", "updatedAt", "leadCreatedAt"].includes(sk);
+  // Next Follow-up (default): today first, then upcoming (nearest first), then overdue (most recent first), then no date
+  if (sk === "nfd" && sd < 0) {
+    const t = todayStr();
+    const grp = d => !d ? 3 : d.slice(0, 10) === t ? 0 : d.slice(0, 10) > t ? 1 : 2;
+    const keyed = rows.map(r => { const d = String(r.nfd || ""); return [grp(d), d, r]; });
+    keyed.sort((a, b) => a[0] - b[0] || (a[0] === 2 ? (a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : 0) : (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)));
+    return keyed.map(x => x[2]);
+  }
+  if (isDate) {
+    const keyed = rows.map(r => [String(getVal(m, r, sk) || r[sk] || ""), r]);
+    keyed.sort((a, b) => (!a[0] ? 1 : 0) - (!b[0] ? 1 : 0) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0) * sd);
+    return keyed.map(x => x[1]);
+  }
+  const keyed = rows.map(r => { const v = plainVal(m, r, sk); return [num ? Number(v) || 0 : String(v ?? ""), r]; });
+  keyed.sort(num ? (a, b) => (a[0] - b[0]) * sd : (a, b) => SORT_COLLATOR.compare(a[0], b[0]) * sd);
+  return keyed.map(x => x[1]);
 }
-const colLabel = (m, k) => k === "_title" ? (MODULES[m].fields[0].k === "firstName" ? `${MODULES[m].one} Name` : MODULES[m].fields[0].l) : (fieldOf(m, k)?.l || k);
+const SORT_COLLATOR = new Intl.Collator(undefined, { numeric: true });
+const colLabel = (m, k) => k === "leadCreatedAt" ? "Created Date" : k === "_title" ? (MODULES[m].fields[0].k === "firstName" ? `${MODULES[m].one} Name` : MODULES[m].fields[0].l) : (fieldOf(m, k)?.l || k);
 
 function renderModule(m) {
   if (m === "deals" && S.dealMode === "kanban") return renderDealsKanban();
   if (m === "leads" && S.leadMode === "board" && !isMarketing()) return renderLeadsBoard();
   return `${moduleHeader(m)}${renderListBody(m)}`;
 }
+// the list's saved views as a drop-down with counts (S.viewOpen = the module whose list is open)
+function viewPicker(m) {
+  const M = MODULES[m], st = lvState(m);
+  const cur = M.views.find(v => v[0] === st.view) || M.views[0];
+  const open = S.viewOpen === m;
+  let list = "";
+  if (open) {
+    const rows = vis(m);
+    list = `<div class="fpop vpop" role="listbox" aria-label="List view">${M.views.map(([k, l, fn]) => {
+      const n = rows.filter(fn).length;
+      return `<button class="vopt ${k === cur[0] ? "on" : ""}" role="option" aria-selected="${k === cur[0]}" data-act="pickView" data-m="${m}" data-v="${k}"><span class="vck">${k === cur[0] ? ic("check") : ""}</span><span class="vl">${esc(l)}</span><span class="n">${n}</span></button>`;
+    }).join("")}</div><div class="fscrim" data-act="viewOpen" data-m=""></div>`;
+  }
+  return `<div class="fdrop vdrop"><button class="viewBtn" data-act="viewOpen" data-m="${m}" aria-haspopup="listbox" aria-expanded="${open}">${ic("list")}<span>${esc(cur[1])}</span>${ic("chevDown", "vchev")}</button>${list}</div>`;
+}
 function moduleHeader(m, extra = "") {
   const M = MODULES[m], st = lvState(m);
-  const tabs = MARKETING_ROUTES.includes(m) && canSeeInvalid() ? `<div class="seg leadTabs"><button class="${m === "leads" ? "on" : ""}" data-go="leads">Leads <span class="cnt">${vis("leads").length}</span></button><button class="${m === "invalidleads" ? "on" : ""}" data-go="invalidleads">Invalid Leads <span class="cnt">${(canAssignInvalid() ? vis("invalidleads").filter(r => r.status !== "Assigned") : vis("invalidleads")).length}</span></button></div>` : "";
+  const tabs = MARKETING_ROUTES.includes(m) && canSeeInvalid() ? `<div class="seg leadTabs"><button class="${m === "leads" ? "on" : ""}" data-go="leads">Leads <span class="cnt">${vis("leads").length}</span></button><button class="${m === "invalidleads" ? "on" : ""}" data-go="invalidleads">Invalid Leads <span class="cnt">${vis("invalidleads").filter(r => !r.leadId && r.status !== "Assigned").length}</span></button></div>` : "";
   return `<div class="ph">${tabs}
-    <select class="viewSel" data-change="setView" data-m="${m}" aria-label="List view">${M.views.map(v => `<option value="${v[0]}" ${v[0] === st.view ? "selected" : ""}>${esc(v[1])}</option>`).join("")}</select>
+    ${viewPicker(m)}
     ${extra}<span class="sp"></span>
     ${m === "leads" && !isMarketing() ? `<div class="seg"><button class="${S.leadMode !== "board" ? "on" : ""}" data-act="leadMode" data-v="list">${ic("list")}List</button><button class="${S.leadMode === "board" ? "on" : ""}" data-act="leadMode" data-v="board">${ic("kanban")}Board</button></div>` : ""}
     ${m === "deals" ? `<div class="seg"><button class="${S.dealMode === "kanban" ? "on" : ""}" data-act="dealMode" data-v="kanban">${ic("kanban")}Kanban</button><button class="${S.dealMode === "list" ? "on" : ""}" data-act="dealMode" data-v="list">${ic("list")}List</button></div>` : ""}
     ${m === "invalidleads" && canAssignInvalid() ? `<button class="btn pri" data-act="bulkAssignInvalid">${ic("contacts")}Bulk assign${lvState(m).sel.size ? ` (${lvState(m).sel.size})` : ""}</button>` : ""}
-    <button class="btn" data-act="bulkMenu" data-m="${m}">${ic(isManagerUp() ? "upload" : "download")}${isManagerUp() ? "Import / Export" : "Export"} ▾</button>
-    ${m === "leads" && isManagerUp() ? `<button class="btn" data-act="autoAssign">${ic("automation")}Auto-assign</button>` : ""}
+    ${canImportMod(m) || canExportMod(m) ? `<button class="btn" data-act="bulkMenu" data-m="${m}">${ic("upload")}Import / Export ▾</button>` : ""}
+    ${m === "leads" && canAutoAssign() ? `<button class="btn" data-act="autoAssign">${ic("automation")}Auto-assign</button>` : ""}
     <button class="btn" data-act="moduleMenu" data-m="${m}" aria-label="More actions">${ic("more")}</button>
-    ${canTouch(m, null) && !noCreate(m) ? `<button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>` : ""}
+    ${canCreate(m) && !noCreate(m) ? `<button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>` : ""}
   </div>`;
 }
+// ---- date filter: on the lead's own created time where the module has one, else the record's created date
+const DATE_PRESETS = [["", "Any time"], ["today", "Today"], ["yesterday", "Yesterday"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["month", "This month"], ["lastmonth", "Last month"], ["custom", "Custom range"]];
+const dateKeyOf = m => (fieldOf(m, "leadCreatedAt") ? "leadCreatedAt" : "createdAt");
+const dateLabelOf = () => "Created Date";
+function dateRange(d) { // → [from, to] as YYYY-MM-DD ("" = open end), or null for any time
+  if (!d || !d.p) return null;
+  const t = todayStr(), first = t.slice(0, 8) + "01";
+  switch (d.p) {
+    case "today": return [t, t];
+    case "yesterday": { const y = addDays(t, -1); return [y, y]; }
+    case "7d": return [addDays(t, -6), t];
+    case "30d": return [addDays(t, -29), t];
+    case "month": return [first, t];
+    case "lastmonth": { const end = addDays(first, -1); return [end.slice(0, 8) + "01", end]; }
+    case "custom": return d.from || d.to ? [d.from || "", d.to || ""] : null;
+  }
+  return null;
+}
+// ---- Next Follow-up (NFD) filter on leads: looks forward from today as well as back
+const NFD_PRESETS = [["", "Any time"], ["overdue", "Overdue"], ["today", "Today"], ["tomorrow", "Tomorrow"], ["next7", "Next 7 days"], ["next30", "Next 30 days"], ["month", "This month"], ["none", "No follow-up"], ["custom", "Custom range"]];
+const hasNfdFilter = m => m === "leads";
+function nfdRange(d) { // → [from, to] as YYYY-MM-DD, "none", or null for any time
+  if (!d || !d.p) return null;
+  const t = todayStr(), first = t.slice(0, 8) + "01";
+  switch (d.p) {
+    case "overdue": return ["", addDays(t, -1)];
+    case "today": return [t, t];
+    case "tomorrow": { const n = addDays(t, 1); return [n, n]; }
+    case "next7": return [t, addDays(t, 6)];
+    case "next30": return [t, addDays(t, 29)];
+    case "month": { const nx = addDays(first, 32); return [first, addDays(nx.slice(0, 8) + "01", -1)]; }
+    case "none": return "none";
+    case "custom": return d.from || d.to ? [d.from || "", d.to || ""] : null;
+  }
+  return null;
+}
+function nfdText(d) {
+  const r = nfdRange(d); if (!r) return "";
+  if (d.p !== "custom") return NFD_PRESETS.find(x => x[0] === d.p)[1];
+  return r[0] && r[1] ? `${fmtDate(r[0])} – ${fmtDate(r[1])}` : r[0] ? `From ${fmtDate(r[0])}` : `Until ${fmtDate(r[1])}`;
+}
+function dateText(d) {
+  const r = dateRange(d); if (!r) return "";
+  if (d.p !== "custom") return DATE_PRESETS.find(x => x[0] === d.p)[1];
+  return r[0] && r[1] ? `${fmtDate(r[0])} – ${fmtDate(r[1])}` : r[0] ? `From ${fmtDate(r[0])}` : `Until ${fmtDate(r[1])}`;
+}
+// filters as a row of drop-downs above the list (st.openFlt = the one that is open)
 function renderFilters(m) {
   const M = MODULES[m], st = lvState(m);
   const base = listRowsNoFilter(m);
+  const drop = (k, label, n, body, on = n > 0) => `<div class="fdrop"><button class="fbtn ${on ? "on" : ""}" data-act="fltOpen" data-m="${m}" data-k="${k}" aria-expanded="${st.openFlt === k}">${label}${n ? ` <span class="pill blue">${n}</span>` : ""}<span class="car">▾</span></button>${st.openFlt === k ? `<div class="fpop">${body}</div>` : ""}</div>`;
+  const dt = dateText(st.date);
+  const dateBody = DATE_PRESETS.map(([v, l]) => `<button class="dopt ${(st.date?.p || "") === v ? "on" : ""}" data-act="fltDate" data-m="${m}" data-v="${v}">${l}</button>`).join("")
+    + (st.date?.p === "custom" ? `<div class="drng"><label>From<input type="date" value="${esc(st.date.from || "")}" data-change="fltDateFrom" data-m="${m}"></label><label>To<input type="date" value="${esc(st.date.to || "")}" data-change="fltDateTo" data-m="${m}"></label></div>` : "");
   const groups = M.filters.map(k => {
     const f = fieldOf(m, k); const counts = {};
     base.forEach(r => { const v = String(r[k] ?? ""); counts[v] = (counts[v] || 0) + 1; });
-    const opts = Object.keys(counts).sort((a, b) => counts[b] - counts[a]).slice(0, 12);
+    const opts = Object.keys(counts).sort((a, b) => counts[b] - counts[a]).slice(0, 50);
     const set = st.flt[k] || new Set();
-    return `<details class="fgrp" ${set.size ? "open" : ""}><summary>${esc(f.l)}${set.size ? `<span class="pill blue">${set.size}</span>` : `<span class="muted">▾</span>`}</summary>
-      ${opts.map(v => `<label><input type="checkbox" data-change="flt" data-m="${m}" data-k="${k}" value="${esc(v)}" ${set.has(v) ? "checked" : ""}>${v === "" ? "<i class='muted'>None</i>" : esc(f.t === "lookup" ? lookupName(f.lk, v) || v : v)}<span class="n">${counts[v]}</span></label>`).join("")}
-    </details>`;
+    return drop(k, esc(f.l), set.size, opts.map(v => `<label><input type="checkbox" data-change="flt" data-m="${m}" data-k="${k}" value="${esc(v)}" ${set.has(v) ? "checked" : ""}>${v === "" ? "<i class='muted'>None</i>" : esc(f.t === "lookup" ? lookupName(f.lk, v) || v : v)}<span class="n">${counts[v]}</span></label>`).join("") || `<div class="muted">Nothing to filter</div>`);
   }).join("");
-  const any = Object.values(st.flt).some(s => s.size);
-  return `<div class="card filters"><h4>Filter ${esc(M.label)} by</h4>${groups}${any ? `<button class="btn sm" style="margin-top:8px" data-act="clearFlt" data-m="${m}">Clear filters</button>` : ""}</div>`;
+  let nfdDrop = "";
+  if (hasNfdFilter(m)) {
+    const nt = nfdText(st.nfd);
+    const nfdBody = NFD_PRESETS.map(([v, l]) => `<button class="dopt ${(st.nfd?.p || "") === v ? "on" : ""}" data-act="fltNfd" data-m="${m}" data-v="${v}">${l}</button>`).join("")
+      + (st.nfd?.p === "custom" ? `<div class="drng"><label>From<input type="date" value="${esc(st.nfd.from || "")}" data-change="fltNfdFrom" data-m="${m}"></label><label>To<input type="date" value="${esc(st.nfd.to || "")}" data-change="fltNfdTo" data-m="${m}"></label></div>` : "");
+    nfdDrop = drop("_nfd", `${ic("cal")}${esc(nt ? `Next Follow-up: ${nt}` : "Next Follow-up")}`, 0, nfdBody, !!nt);
+  }
+  const any = Object.values(st.flt).some(s => s.size) || !!dateRange(st.date) || !!(hasNfdFilter(m) && nfdRange(st.nfd));
+  return `<div class="fbar">${drop("_date", `${ic("cal")}${esc(dt ? `${dateLabelOf(m)}: ${dt}` : dateLabelOf(m))}`, 0, dateBody, !!dt)}${nfdDrop}${groups}${any ? `<button class="fbtn clr" data-act="clearFlt" data-m="${m}">Clear filters</button>` : ""}</div>${st.openFlt ? `<div class="fscrim" data-act="fltOpen" data-m="${m}" data-k=""></div>` : ""}`;
 }
-function listRowsNoFilter(m) { const st = lvState(m); const save = st.flt; st.flt = {}; const q = st.q; st.q = ""; const r = listRows(m); st.flt = save; st.q = q; return r; }
+function listRowsNoFilter(m) { const st = lvState(m); const save = st.flt; st.flt = {}; const q = st.q; st.q = ""; const r = listRows(m, false, true); st.flt = save; st.q = q; return r; }
 
 function renderListBody(m) {
   const M = MODULES[m], st = lvState(m);
@@ -1049,22 +1315,24 @@ function renderListBody(m) {
   [...st.sel].forEach(id => { if (!byId(m, id)) st.sel.delete(id); });
   const allSel = pageRows.length && pageRows.every(r => st.sel.has(r.id));
   const th = M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent", "score"].includes(f.t); const on = st.sort[0] === k; return `<th class="${n ? "num" : ""}" data-act="sort" data-m="${m}" data-k="${k}">${esc(colLabel(m, k))} ${on ? (st.sort[1] > 0 ? "▲" : "▼") : ""}</th>`; }).join("");
-  const body = pageRows.map(r => `<tr class="${st.sel.has(r.id) ? "sel" : ""}" data-row="${m}:${r.id}"><td class="cb"><input type="checkbox" data-change="selRow" data-m="${m}" data-id="${r.id}" ${st.sel.has(r.id) ? "checked" : ""} aria-label="Select"></td>${M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent"].includes(f.t); return `<td class="${n ? "num" : ""}">${k === M.cols[0] ? `<div class="nameCell">${cellVal(m, r, k)}${rowActs(m, r)}</div>` : cellVal(m, r, k)}</td>`; }).join("")}</tr>`).join("");
+  const nameCol = M.cols.includes("_title") ? "_title" : M.cols[0];
+  const body = pageRows.map(r => `<tr class="${st.sel.has(r.id) ? "sel" : ""}" data-row="${m}:${r.id}"><td class="cb"><input type="checkbox" data-change="selRow" data-m="${m}" data-id="${r.id}" ${st.sel.has(r.id) ? "checked" : ""} aria-label="Select"></td>${M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent"].includes(f.t); return `<td class="${n ? "num" : ""}">${k === nameCol ? `<div class="nameCell">${cellVal(m, r, k)}${rowActs(m, r)}</div>` : cellVal(m, r, k)}</td>`; }).join("")}</tr>`).join("");
   const mass = st.sel.size ? `<div class="massbar">${st.sel.size} selected <span style="flex:1"></span>
-      ${m === "invalidleads" ? (canAssignInvalid() ? `<button class="btn sm pri" data-act="assignInvalid">${ic("contacts")}Assign to user</button>` : "") : `<button class="btn sm" data-act="massUpdate" data-m="${m}">${ic("edit")}Mass update</button>
-      <button class="btn sm" data-act="massOwner" data-m="${m}">Change owner</button>`}
-      <button class="btn sm" data-act="exportCsv" data-m="${m}" data-sel="1">${ic("download")}Export to Excel</button>
-      ${isAdmin() ? `<button class="btn sm danger" data-act="massDelete" data-m="${m}">${ic("trash")}Delete</button>` : ""}
+      ${m === "invalidleads" ? (canAssignInvalid() ? `<button class="btn sm pri" data-act="assignInvalid">${ic("contacts")}Assign to user</button>` : "") : (canEdit(m, null) ? `<button class="btn sm" data-act="massUpdate" data-m="${m}">${ic("edit")}Mass update</button>
+      <button class="btn sm" data-act="massOwner" data-m="${m}">Change owner</button>` : "")}
+      ${canExportMod(m) ? `<button class="btn sm" data-act="exportCsv" data-m="${m}" data-sel="1">${ic("download")}Export to Excel</button>` : ""}
+      ${canDelete(m) ? `<button class="btn sm danger" data-act="massDelete" data-m="${m}">${ic("trash")}Delete</button>` : ""}
       <button class="btn sm ghost" data-act="clearSel" data-m="${m}">Clear</button></div>` : "";
-  return `<div class="lv">${renderFilters(m)}<div class="card">
+  return `<div class="lv"><div class="card">
     <div class="lvBar"><input class="q" placeholder="Search ${esc(M.label.toLowerCase())}…" value="${esc(st.q)}" data-input="lvq" data-m="${m}" data-keep="lvq-${m}">
+      ${renderFilters(m)}
       <span class="meta">${rows.length} record${rows.length === 1 ? "" : "s"}</span></div>
     ${mass}
     ${rows.length ? `<div class="tblWrap"><table class="t"><thead><tr><th class="cb nos"><input type="checkbox" data-change="selAll" data-m="${m}" ${allSel ? "checked" : ""} aria-label="Select all"></th>${th}</tr></thead><tbody>${body}</tbody></table></div>
     <div class="pager">${st.page * PER + 1}–${Math.min(rows.length, (st.page + 1) * PER)} of ${rows.length}
       <button class="iconBtn" data-act="page" data-m="${m}" data-d="-1" ${st.page ? "" : "disabled"} aria-label="Previous page">${ic("left")}</button>
       <button class="iconBtn" data-act="page" data-m="${m}" data-d="1" ${st.page < pages - 1 ? "" : "disabled"} aria-label="Next page">${ic("right")}</button></div>`
-      : `<div class="empty"><b>No ${esc(M.label.toLowerCase())} found</b>${vis(m).length ? "Try another view, search or filter." : `Create your first ${esc(M.one.toLowerCase())} or import them in bulk from Excel.`}<div style="margin-top:14px;display:flex;gap:8px;justify-content:center"><button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>${S.data[m].length || DOC_MODS.includes(m) || noCreate(m) || !isManagerUp() ? "" : `<button class="btn" data-act="importCsv" data-m="${m}">${ic("upload")}Import from Excel</button>`}</div></div>`}
+      : `<div class="empty"><b>No ${esc(M.label.toLowerCase())} found</b>${vis(m).length ? "Try another view, search or filter." : `Create your first ${esc(M.one.toLowerCase())} or import them in bulk from Excel.`}<div style="margin-top:14px;display:flex;gap:8px;justify-content:center">${canCreate(m) && !noCreate(m) ? `<button class="btn pri" data-act="create" data-m="${m}">${ic("plus")}Create ${esc(M.one)}</button>` : ""}${S.data[m].length || DOC_MODS.includes(m) || noCreate(m) || !canImportMod(m) ? "" : `<button class="btn" data-act="importCsv" data-m="${m}">${ic("upload")}Import from Excel</button>`}</div></div>`}
   </div></div>`;
 }
 
@@ -1114,15 +1382,15 @@ function renderRelated(pm, rec, child) {
   if (child === "notes") {
     const notes = relRows("notes", pm, id);
     return `<div class="card sec" id="rel-notes"><div class="cardH"><h3>Notes</h3><span class="pill">${notes.length}</span></div><div class="cardB">
-      <div class="noteBox"><textarea id="noteText" placeholder="Add a note…" data-keep="note"></textarea><button class="btn pri" data-act="addNote" data-m="${pm}" data-id="${id}">Save</button></div>
-      ${notes.map(n => `<div class="note"><div class="h">${avatar(n.by)}<b style="color:var(--ink)">${esc(n.by)}</b><span>${esc(fmtAgo(n.at))}</span><span class="sp"></span>${isAdmin() ? `<button class="iconBtn" data-act="delNote" data-id="${n.id}" aria-label="Delete note">${ic("trash")}</button>` : ""}</div><div style="margin:6px 0 0 36px;white-space:pre-wrap">${esc(n.text)}</div></div>`).join("") || `<div class="muted" style="padding:6px 0">No notes yet.</div>`}
+      <div class="noteBox"><textarea id="noteText" placeholder="Add a note…" data-keep="note" data-note="${pm}:${id}">${esc(noteDraft(pm, id))}</textarea>${leadEditable(pm, rec) ? "" : `<button class="btn pri" data-act="addNote" data-m="${pm}" data-id="${id}">Save</button>`}</div>
+      ${notes.map(n => `<div class="note"><div class="h">${avatar(n.by)}<b style="color:var(--ink)">${esc(n.by || "—")}</b><span title="${esc(fmtAgo(n.at))}">${esc(fmtDT(n.at))}</span><span class="sp"></span>${(() => { const ok = canEditCallNote(pm, rec, n); return `<button class="iconBtn" data-act="editNote" data-id="${n.id}" ${ok ? "" : "disabled"} title="${esc(ok ? "Edit note (available for 24h after a call)" : noteEditDisabledReason(pm, rec, n))}" aria-label="Edit note">${ic("edit")}</button>`; })()}${n.editedAt ? `<span class="noteEdited">(edited ${esc(fmtAgo(n.editedAt))})</span>` : ""}${isAdmin() ? `<button class="iconBtn" data-act="delNote" data-id="${n.id}" aria-label="Delete note">${ic("trash")}</button>` : ""}</div><div style="margin:6px 0 0 36px;white-space:pre-wrap">${esc(n.text)}</div></div>`).join("") || `<div class="muted" style="padding:6px 0">No notes yet.</div>`}
     </div></div>`;
   }
   if (child === "activities") {
     const rows = relRows("activities", pm, id).sort((a, b) => String(actDate(b[0], b[1])).localeCompare(String(actDate(a[0], a[1]))));
     const canAdd = ACT_MODS.includes(pm);
     return `<div class="card sec" id="rel-activities"><div class="cardH"><h3>Activities</h3><span class="pill">${rows.length}</span><span class="sp"></span>
-      ${canAdd ? `<button class="btn sm" data-act="relNew" data-child="tasks" data-pm="${pm}" data-id="${id}">${ic("plus")}Task</button><button class="btn sm" data-act="relNew" data-child="meetings" data-pm="${pm}" data-id="${id}">${ic("plus")}Meeting</button><button class="btn sm" data-act="relNew" data-child="calls" data-pm="${pm}" data-id="${id}">${ic("plus")}Call</button>` : ""}</div>
+      ${canAdd ? `${canCreate("tasks") ? `<button class="btn sm" data-act="relNew" data-child="tasks" data-pm="${pm}" data-id="${id}">${ic("plus")}Task</button>` : ""}${canCreate("meetings") ? `<button class="btn sm" data-act="relNew" data-child="meetings" data-pm="${pm}" data-id="${id}">${ic("plus")}Meeting</button>` : ""}${canCreate("calls") ? `<button class="btn sm" data-act="relNew" data-child="calls" data-pm="${pm}" data-id="${id}">${ic("plus")}Call</button>` : ""}` : ""}</div>
       ${rows.length ? `<div class="tblWrap"><table class="t"><thead><tr><th class="nos">Type</th><th class="nos">Subject</th><th class="nos">Date</th><th class="nos">Status</th><th class="nos">Related to</th><th class="nos">Owner</th></tr></thead><tbody>
       ${rows.map(([m, r]) => `<tr><td>${pill(MODULES[m].one)}</td><td>${showVal(m, r, "_title")}</td><td>${esc(m === "tasks" ? fmtDate(r.dueDate) : fmtDT(actDate(m, r)))}</td><td>${m === "tasks" ? pill(r.status) : m === "calls" ? pill(r.callType) : (String(r.start).slice(0, 10) < todayStr() ? pill("Completed") : pill("Planned"))}</td><td>${showVal(m, r, "related")}</td><td>${ownerChip(r.owner)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="cardB muted">No activities yet.</div>`}</div>`;
   }
@@ -1130,7 +1398,7 @@ function renderRelated(pm, rec, child) {
   const CM = MODULES[child];
   const key = REL_KEY[pm];
   const cols = CM.cols.filter(k => k !== key).slice(0, 5);
-  const canNew = !!key && !(child === "quotes" && pm === "products");
+  const canNew = !!key && !(child === "quotes" && pm === "products") && canCreate(child);
   return `<div class="card sec" id="rel-${child}"><div class="cardH"><h3>${esc(CM.label)}</h3><span class="pill">${rows.length}</span><span class="sp"></span>
     ${canNew ? `<button class="btn sm" data-act="relNew" data-child="${child}" data-pm="${pm}" data-id="${id}">${ic("plus")}New ${esc(CM.one)}</button>` : ""}</div>
     ${rows.length ? `<div class="tblWrap"><table class="t"><thead><tr>${cols.map(k => `<th class="nos">${esc(colLabel(child, k))}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr data-row="${child}:${r.id}">${cols.map(k => `<td>${showVal(child, r, k)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : `<div class="cardB muted">No ${esc(CM.label.toLowerCase())} yet.</div>`}</div>`;
@@ -1144,15 +1412,16 @@ function renderDetail(m, r) {
   const M = MODULES[m]; const d = S.detail; const tab = d.tab || "overview";
   const REL_LABEL = { activities: "Activities", notes: "Notes", attachments: "Attachments", payments: "Payments" };
   const relNav = [...M.related.map(c => [c, REL_LABEL[c] || MODULES[c].label, relRows(c, m, r.id).length])];
-  let acts = `<button class="btn" data-act="edit" data-m="${m}" data-id="${r.id}">${ic("edit")}Edit</button>`;
-  if (m === "invalidleads" && canAssignInvalid()) acts = `<button class="btn pri" data-act="assignInvalid" data-id="${r.id}">${ic("contacts")}${r.owner ? "Reassign" : "Assign to user"}</button>` + acts;
+  let acts = canEdit(m, r) ? `<button class="btn" data-act="edit" data-m="${m}" data-id="${r.id}">${ic("edit")}Edit</button>` : "";
+  if (m === "invalidleads" && r.leadId) acts = `<button class="btn pri" data-act="openMovedLead" data-id="${r.id}">${ic("leads")}Open in Leads</button>` + acts;
+  else if (m === "invalidleads" && canAssignInvalid()) acts = `<button class="btn pri" data-act="assignInvalid" data-id="${r.id}">${ic("contacts")}Assign to user</button>` + acts;
   if (DOC_MODS.includes(m)) acts = `<button class="btn" data-act="docPreview" data-m="${m}" data-id="${r.id}">${ic("eye")}Preview & PDF</button>` + acts;
-  if (m === "quotes") acts = `<button class="btn" data-act="quoteToInvoice" data-id="${r.id}">${ic("convert")}Convert to Invoice</button>` + acts;
-  if (m === "proformas" && !["Converted", "Cancelled"].includes(r.status)) acts = `<button class="btn" data-act="proformaToInvoice" data-id="${r.id}">${ic("convert")}Convert to Invoice</button>` + acts;
-  if (m === "leads") acts = `<button class="btn" data-act="newProforma" data-id="${r.id}">${ic("proformas")}Proforma</button>` + acts;
-  if (m === "invoices" && !["Paid", "Cancelled"].includes(invStatus(r))) acts = `<button class="btn" data-act="recordPayment" data-id="${r.id}">${ic("rupee")}Record Payment</button>` + acts;
-  if (m === "tasks" && r.status !== "Completed") acts = `<button class="btn pri" data-act="completeTask" data-id="${r.id}">${ic("check")}Mark Complete</button>` + acts;
-  if (m === "deals" && isOpenDeal(r)) acts = `<button class="btn" data-act="dealOutcome" data-id="${r.id}">Close deal</button>` + acts;
+  if (m === "quotes" && canCreate("invoices")) acts = `<button class="btn" data-act="quoteToInvoice" data-id="${r.id}">${ic("convert")}Convert to Invoice</button>` + acts;
+  if (m === "proformas" && !["Converted", "Cancelled"].includes(r.status) && canCreate("invoices")) acts = `<button class="btn" data-act="proformaToInvoice" data-id="${r.id}">${ic("convert")}Convert to Invoice</button>` + acts;
+  if (m === "leads" && canCreate("proformas")) acts = `<button class="btn" data-act="newProforma" data-id="${r.id}">${ic("proformas")}Proforma</button>` + acts;
+  if (m === "invoices" && !["Paid", "Cancelled"].includes(invStatus(r)) && (canCreateSub("invoices.payments") || canEditSub("invoices.payments"))) acts = `<button class="btn" data-act="recordPayment" data-id="${r.id}">${ic("rupee")}Record Payment</button>` + acts;
+  if (m === "tasks" && r.status !== "Completed" && canEdit("tasks", r)) acts = `<button class="btn pri" data-act="completeTask" data-id="${r.id}">${ic("check")}Mark Complete</button>` + acts;
+  if (m === "deals" && isOpenDeal(r) && canEdit("deals", r)) acts = `<button class="btn" data-act="dealOutcome" data-id="${r.id}">Close deal</button>` + acts;
   acts = DOC_MODS.includes(m) ? `<span class="split"><button class="btn wa" data-act="waDoc" data-m="${m}" data-id="${r.id}">${ic("whatsapp")}Send on WhatsApp</button><button class="btn wa" data-act="sendMenu" data-m="${m}" data-id="${r.id}" aria-label="More ways to send">▾</button></span>` + acts
     : `<button class="btn pri" data-act="sendMenu" data-m="${m}" data-id="${r.id}">${ic("send")}Send ▾</button>` + acts;
   acts += `<button class="iconBtn" data-act="recMenu" data-m="${m}" data-id="${r.id}" aria-label="More actions">${ic("more")}</button>`;
@@ -1162,8 +1431,9 @@ function renderDetail(m, r) {
     const OS = openStagesFor(r.pipelineId);
     const idx = OS.indexOf(r.stage);
     const won = r.stage === "Closed Won", lost = String(r.stage).startsWith("Closed Lost");
-    stageBar = `<div class="stages">${OS.map((s, i) => `<button data-act="setStage" data-id="${r.id}" data-v="${esc(s)}" class="${won ? "done" : lost ? "" : i < idx ? "done" : i === idx ? "cur" : ""}" title="${esc(s)}">${esc(s)}</button>`).join("")}
-      <button data-act="setStage" data-id="${r.id}" data-v="Closed Won" class="${won ? "won" : ""}">Closed Won</button><button data-act="dealOutcome" data-id="${r.id}" class="${lost ? "lost" : ""}">${lost ? esc(r.stage) : "Closed Lost"}</button></div>`;
+    const dis = canEdit("deals", r) ? "" : "disabled";
+    stageBar = `<div class="stages">${OS.map((s, i) => `<button ${dis} data-act="setStage" data-id="${r.id}" data-v="${esc(s)}" class="${won ? "done" : lost ? "" : i < idx ? "done" : i === idx ? "cur" : ""}" title="${esc(s)}">${esc(s)}</button>`).join("")}
+      <button ${dis} data-act="setStage" data-id="${r.id}" data-v="Closed Won" class="${won ? "won" : ""}">Closed Won</button><button ${dis} data-act="dealOutcome" data-id="${r.id}" class="${lost ? "lost" : ""}">${lost ? esc(r.stage) : "Closed Lost"}</button></div>`;
   }
   if (PATHS[m]) stageBar = pathBar(m, r);
   const secs = sectionsOf(m).map(s => {
@@ -1175,8 +1445,8 @@ function renderDetail(m, r) {
       <div class="fld"><div class="k">Last modified</div><div class="v">${esc(fmtDT(r.updatedAt))}</div></div></div></div>`;
   // notes sit right under the main information card for people records
   const notesUp = NOTES_UP.includes(m) && M.related.includes("notes");
-  const secHtml = sectionsOf(m).map((s, i) => (s.fields[0].t === "items" ? renderItemsView(m, r) : `<div class="card sec"><div class="cardH"><h3>${esc(s.name)}</h3></div><div class="fields">${s.fields.map(f => fieldView(m, r, f)).join("")}</div></div>`) + (notesUp && i === 0 ? renderRelated(m, r, "notes") : "")).join("");
-  const overview = `${notesUp ? secHtml : secs}${sys}${M.related.filter(c => !(notesUp && c === "notes")).map(c => renderRelated(m, r, c)).join("")}`;
+  const secHtml = sectionsOf(m).map((s, i) => (leadEditable(m, r) && s.fields[0].t !== "items" ? leadInfoCard(r, s, m) : s.fields[0].t === "items" ? renderItemsView(m, r) : `<div class="card sec"><div class="cardH"><h3>${esc(s.name)}</h3></div><div class="fields">${s.fields.map(f => fieldView(m, r, f)).join("")}</div></div>`) + (notesUp && i === 0 ? renderRelated(m, r, "notes") : "")).join("");
+  const overview = `${notesUp ? secHtml : secs}${sys}${M.related.filter(c => !(notesUp && c === "notes")).map(c => renderRelated(m, r, c)).join("")}${leadEditable(m, r) ? leadSaveBar(r, m) : ""}`;
   const timeline = renderTimeline(m, r);
   return `<div class="crumb"><a data-go="${M.activity ? "activities" : m}">${esc(M.label)}</a> › ${esc(M.title(r))}</div>
     <div class="card"><div class="dh">${avatar(M.title(r), "big")}<div><h1>${esc(M.title(r))}</h1><div class="sub">${esc(M.sub(r))}</div><div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${ownerChip(r.owner)}${SCORE_MODULES.includes(m) && (S.settings.scoring || []).some(x => x.module === m) ? scoreChip(scoreOf(m, r)) : ""}${m === "invoices" ? pill(invStatus(r)) : ""}</div></div><div class="acts">${acts}</div></div>
@@ -1186,11 +1456,12 @@ function renderDetail(m, r) {
     <div>${tab === "overview" ? overview : timeline}</div></div>`;
 }
 function fieldView(m, r, f) {
-  const editable = !f.ro && f.t !== "auto" && !S.readOnly && canTouch(m, r);
+  if (f.showIf && !f.showIf(r)) return "";
+  const editable = !f.ro && !f.once && f.t !== "auto" && !S.readOnly && canEdit(m, r);
   let v;
   if (f.t === "textarea") v = r[f.k] ? esc(r[f.k]) : `<span class="muted">—</span>`;
   else v = showVal(m, r, f.k);
-  if (f.t === "counter") v = `<span class="ctr">${showVal(m, r, f.k) .replace('<span class="muted">—</span>', "<b>0</b>")}<button class="btn sm" data-act="bump" data-m="${m}" data-id="${r.id}" data-k="${f.k}" title="Add one call attempt">${ic("phonePlus")}+1 attempt</button></span>`;
+  if (f.t === "counter") v = `<span class="ctr">${showVal(m, r, f.k) .replace('<span class="muted">—</span>', "<b>0</b>")}${canEdit(m, r) ? `<button class="btn sm" data-act="bump" data-m="${m}" data-id="${r.id}" data-k="${f.k}" title="Add one call attempt">${ic("phonePlus")}+1 attempt</button>` : ""}</span>`;
   if (f.t === "counter") return `<div class="fld"><div class="k">${esc(f.l)}</div><div class="v">${v}</div></div>`;
   return `<div class="fld ${f.w ? "w" : ""}"><div class="k">${esc(f.l)}</div><div class="v ${editable ? "ed" : ""}" ${editable ? `data-ie="${f.k}" data-m="${m}" data-id="${r.id}"` : ""}>${v}</div></div>`;
 }
@@ -1237,8 +1508,8 @@ function readInput(f, el) {
 // ---------- create / edit form
 function openForm(m, rec, prefill = {}) {
   if (!guard()) return;
-  if (rec && !canTouch(m, rec)) { toast(MGR_WRITE.has(m) ? `Only Managers and Admins can change ${MODULES[m].label.toLowerCase()}.` : "You can only edit your own records.", true); return; }
-  if (!rec && !canTouch(m, null)) { toast(`Only Managers and Admins can add ${MODULES[m].label.toLowerCase()}.`, true); return; }
+  if (rec && !canEdit(m, rec)) { toast(MGR_WRITE.has(m) || !isManagerUp() ? `You don't have permission to edit ${MODULES[m].label.toLowerCase()}.` : "You can only edit your own records.", true); return; }
+  if (!rec && !canCreate(m)) { toast(`You don't have permission to create ${MODULES[m].label.toLowerCase()}.`, true); return; }
   const M = MODULES[m]; const isNew = !rec;
   const data = isNew ? {} : clone(rec);
   if (m === "leads" && !isNew && !data.fullName) data.fullName = personName(data);
@@ -1254,6 +1525,7 @@ function openForm(m, rec, prefill = {}) {
     if (m === "invoices") { data.taxPct = 18; data.items = []; }
     if (m === "proformas") { data.validUntil = addDays(todayStr(), 15); data.taxPct = 18; data.items = []; data.discType = "%"; data.terms = S.settings.proformaTerms || "1. Prices are valid until the date shown above.\n2. 100% advance payment along with the purchase order.\n3. Goods once sold will not be taken back."; }
     Object.assign(data, prefill);
+    if (m === "leads" && !data.leadCreatedAt) data.leadCreatedAt = nowStr().slice(0, 16); // defaults to now; editable only here
   }
   if (DOC_MODS.includes(m)) data.items = data.items || [];
   if (ASSIGN_MODULES.includes(m) && assignCfg(m).mode !== "off" && isNew && isManagerUp()) data.__autoOk = m;
@@ -1263,7 +1535,7 @@ function openForm(m, rec, prefill = {}) {
     if (f.t === "related") {
       return `<div class="fi w"><label>Related To</label><div class="rel2"><select id="relM">${ACT_MODS.map(x => `<option value="${x}" ${x === (data.relatedModule || "deals") ? "selected" : ""}>${MODULES[x].one}</option>`).join("")}</select><select id="relId"></select></div></div>`;
     }
-    return `<div class="fi ${f.w ? "w" : ""}" data-fi="${f.k}"><label for="f_${f.k}">${esc(f.l)}${f.req ? ' <span class="req">*</span>' : ""}</label>${f.ro ? `<input readonly style="background:#f5f7fb" value="${esc(showValPlain(m, data, f.k))}">` : inputFor(f, data[f.k], "", data)}</div>`;
+    return `<div class="fi ${f.w ? "w" : ""}" data-fi="${f.k}"${f.showIf && !f.showIf(data) ? ' style="display:none"' : ""}><label for="f_${f.k}">${esc(f.l)}${f.req || f.reqIf || (f.reqNew && isNew) ? ' <span class="req">*</span>' : ""}</label>${f.ro || (f.once && !isNew) ? `<input readonly style="background:#f5f7fb" value="${esc(showValPlain(m, data, f.k))}">` : inputFor(f, data[f.k], "", data)}</div>`;
   };
   let secs;
   if (quick) {
@@ -1287,6 +1559,7 @@ function openForm(m, rec, prefill = {}) {
   // smart defaults between fields
   form.addEventListener("change", e => {
     const k = e.target.dataset.k;
+    if (m === "leads" && k === "leadStatus") { const box = form.querySelector('[data-fi="lostReason"]'); if (box) { const on = e.target.value === "Closed Lost"; box.style.display = on ? "" : "none"; if (on) $("#f_lostReason")?.focus(); } }
     if (m === "deals" && k === "stage") { const p = $("#f_probability"); if (p) p.value = stageProb(e.target.value, $("#f_pipelineId")?.value); }
     if (m === "deals" && k === "pipelineId") { const st = $("#f_stage"); const pid = e.target.value; st.innerHTML = stagesFor(pid).map(([o]) => `<option>${esc(o)}</option>`).join(""); const p = $("#f_probability"); if (p) p.value = stageProb(st.value, pid); }
     if (m === "proformas" && k === "leadId") { const L = byId("leads", e.target.value); if (L && !$("#f_subject").value) $("#f_subject").value = `Proforma for ${L.company || MODULES.leads.title(L)}`; }
@@ -1299,14 +1572,15 @@ function openForm(m, rec, prefill = {}) {
     let bad = false;
     $$(".fi.err", form).forEach(x => { x.classList.remove("err"); x.querySelector(".em")?.remove(); });
     for (const f of M.fields) {
-      if (f.t === "items" || f.t === "auto" || f.ro) continue;
+      if (f.t === "items" || f.t === "auto" || f.ro || (f.once && !isNew)) continue;
       if (f.t === "related") { out.relatedModule = relM.value; out.relatedId = relId.value; if (!relId.value) out.relatedModule = ""; continue; }
       const val = readInput(f, $("#f_" + f.k, form)); out[f.k] = val;
       let msg = "";
-      if (f.req && (val === "" || val == null)) msg = `${f.l} is required`;
+      if ((f.req || (f.reqIf && f.reqIf(out)) || (f.reqNew && isNew)) && (val === "" || val == null)) msg = `${f.l} is required`;
       else if (f.t === "email" && val && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) msg = "Enter a valid email address";
       if (msg) { bad = true; const box = form.querySelector(`[data-fi="${f.k}"]`); box?.classList.add("err"); box?.insertAdjacentHTML("beforeend", `<span class="em">${esc(msg)}</span>`); }
     }
+    if (m === "leads" && out.leadStatus !== "Closed Lost") out.lostReason = "";
     if (modalState.items) { out.items = modalState.items.filter(it => it.productId || (it.name || "").trim()); out.taxPct = Number(modalState.taxPct) || 0; out.noGst = !!modalState.noGst; out.adjustment = Number(modalState.adjustment) || 0; out.discount = Number(modalState.discount) || 0; out.discType = modalState.discType === "%" ? "%" : "amt"; }
     if (m === "proformas" && !out.accountId && !out.leadId) { bad = true; toast("Choose an account or a lead for this proforma", true); }
     if (bad) { const e1 = form.querySelector(".fi.err"); if (e1 && e1.closest("details")) e1.closest("details").open = true; form.querySelector(".fi.err input, .fi.err select")?.focus(); return; }
@@ -1337,17 +1611,19 @@ function startInlineEdit(el) {
   if (el.querySelector("input,select,textarea")) return;
   const m = el.dataset.m, id = el.dataset.id, k = el.dataset.ie; const rec = byId(m, id); const f = fieldOf(m, k);
   if (!rec || !f || !guard()) return;
-  if (!canTouch(m, rec)) { toast("You can only edit your own records.", true); return; }
+  if (!canEdit(m, rec)) { toast("You don't have permission to edit this record.", true); return; }
   if (f.t === "related" || f.t === "phones") { openForm(m, rec); return; }
   el.innerHTML = inputFor(f, rec[k], "", rec);
   const inp = el.querySelector("input,select,textarea"); inp.removeAttribute("id"); inp.focus();
-  let done = false;
+  let done = false, touched = false; // clicking a field and leaving it must not save (or mark the record modified)
+  inp.addEventListener("input", () => { touched = true; }); inp.addEventListener("change", () => { touched = true; });
   const commit = save => {
     if (done) return; done = true;
-    if (save) {
+    if (save && touched) {
       const val = readInput(f, inp);
       if (f.req && (val === "" || val == null)) { toast(`${f.l} is required`, true); scheduleRender(); return; }
       if (f.t === "email" && val && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) { toast("Enter a valid email address", true); scheduleRender(); return; }
+      if (m === "leads" && k === "leadStatus" && val !== rec[k]) { setField(m, id, k, val); scheduleRender(); return; }
       if (String(val ?? "") !== String(rec[k] ?? "")) { const r2 = clone(rec); r2[k] = val; saveRecord(m, r2, false); toast("Saved"); }
     }
     scheduleRender();
@@ -1376,6 +1652,8 @@ function colChart(rows, fmt, color) {
 
 // ---------- home dashboard
 function renderHome() {
+  const showDash = canViewSub("home.dashboard");
+  const showLa = !isMarketing() && canViewSub("home.leadActivity");
   const t = todayStr(); const ym = t.slice(0, 7);
   const deals = vis("deals"); const open = deals.filter(isOpenDeal);
   const pipe = open.reduce((s, d) => s + (Number(d.amount) || 0), 0);
@@ -1397,35 +1675,42 @@ function renderHome() {
   const months = []; const d0 = new Date(t + "T00:00:00");
   for (let i = 5; i >= 0; i--) { const d = new Date(d0.getFullYear(), d0.getMonth() - i, 1); months.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`); }
   const wonByMonth = months.map(mo => [MONTHS[+mo.slice(5) - 1], won.filter(d => String(d.closingDate).slice(0, 7) === mo).reduce((s, d) => s + (Number(d.amount) || 0), 0)]);
-  const recent = MOD_KEYS.flatMap(m => vis(m).map(r => [m, r])).sort((a, b) => String(b[1].updatedAt).localeCompare(String(a[1].updatedAt))).slice(0, 8);
+  // only records someone edited after creating them: a new or imported record isn't "modified"
+  const edited = r => r.updatedAt && String(r.updatedAt).slice(0, 16) !== String(r.createdAt || "").slice(0, 16);
+  const recent = MOD_KEYS.filter(canOpen).flatMap(m => vis(m).filter(edited).map(r => [m, r])).sort((a, b) => String(b[1].updatedAt).localeCompare(String(a[1].updatedAt))).slice(0, 8);
   const hr = new Date().getHours(); const greet = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
-  return `<div class="ph"><div><h1>${greet}, ${esc(String(S.me).split(" ")[0])}</h1><div class="muted" style="margin-top:3px">Here's what's happening across ${esc(S.settings.company || "your business")} today, ${esc(fmtDate(t))}.</div></div><span class="sp"></span>${homeQuick()}</div>
-    ${gettingStarted()}
-    <div class="kpis">
+  const dashHtml = showDash ? `<div class="kpis">
       <div class="card kpi"><div class="l">Open pipeline</div><div class="v">${money(pipe, 1)}</div><div class="s">${open.length} open deals · weighted ${money(weighted, 1)}</div></div>
       <div class="card kpi"><div class="l">Won this month</div><div class="v" style="color:var(--ok)">${money(wonMonth.reduce((s, d) => s + (Number(d.amount) || 0), 0), 1)}</div><div class="s">${wonMonth.length} deal${wonMonth.length === 1 ? "" : "s"} · ${winRate}% win rate overall</div></div>
       <div class="card kpi"><div class="l">New leads (7 days)</div><div class="v">${newLeads}</div><div class="s">${vis("leads").length} leads in total</div></div>
       <div class="card kpi"><div class="l">Open tasks</div><div class="v">${vis("tasks").filter(x => x.status !== "Completed").length}</div><div class="s"><span class="${overdueAll ? "over" : ""}">${overdueAll} overdue</span> · ${myTasks.length} assigned to you</div></div>
     </div>
     <div class="dash">
-      <div class="card"><div class="cardH"><h3>Pipeline by stage</h3><span class="sp"></span><a data-go="deals">View deals</a></div><div class="cardB">${barList(byStage, v => money(v, 1))}</div></div>
+      <div class="card"><div class="cardH"><h3>Pipeline by stage</h3><span class="sp"></span>${canOpen("deals") ? `<a data-go="deals">View deals</a>` : ""}</div><div class="cardB">${barList(byStage, v => money(v, 1))}</div></div>
       <div class="card"><div class="cardH"><h3>Revenue won · last 6 months</h3><span class="sp"></span><span class="muted" style="font-size:12px">Total won ${money(wonQ, 1)}</span></div><div class="cardB">${colChart(wonByMonth, v => money(v, 1), "var(--ok)")}</div></div>
-      <div class="card"><div class="cardH"><h3>My open tasks</h3><span class="pill">${myTasks.length}</span><span class="sp"></span><button class="btn sm" data-act="create" data-m="tasks">${ic("plus")}Task</button></div><div class="cardB mini">
+      <div class="card"><div class="cardH"><h3>My open tasks</h3><span class="pill">${myTasks.length}</span><span class="sp"></span>${canCreate("tasks") ? `<button class="btn sm" data-act="create" data-m="tasks">${ic("plus")}Task</button>` : ""}</div><div class="cardB mini">
         ${myTasks.slice(0, 7).map(x => `<div class="row"><input type="checkbox" data-change="doneTask" data-id="${x.id}" aria-label="Mark complete"><span class="sp"><a data-open="tasks:${x.id}">${esc(x.subject)}</a><br><small class="muted">${esc(relatedLabel(x) || "—")}</small></span><span class="${x.dueDate && x.dueDate < t ? "over" : "muted"}" style="font-size:12px">${x.dueDate === t ? "Today" : esc(fmtDate(x.dueDate))}</span></div>`).join("") || `<div class="muted">You're all caught up.</div>`}</div></div>
-      <div class="card"><div class="cardH"><h3>Upcoming meetings</h3><span class="sp"></span><a data-act="calendar">Open calendar</a></div><div class="cardB mini">
+      <div class="card"><div class="cardH"><h3>Upcoming meetings</h3><span class="sp"></span>${canViewSub("activities.calendar") ? `<a data-act="calendar">Open calendar</a>` : ""}</div><div class="cardB mini">
         ${meets.map(x => `<div class="row">${ic("meetings")}<span class="sp"><a data-open="meetings:${x.id}">${esc(x.title)}</a><br><small class="muted">${esc(x.location || "")}</small></span><span class="muted" style="font-size:12px">${esc(fmtDT(x.start))}</span></div>`).join("") || `<div class="muted">No upcoming meetings.</div>`}</div></div>
       <div class="card"><div class="cardH"><h3>Deals closing this month</h3><span class="sp"></span></div><div class="cardB mini">
         ${closing.map(d => `<div class="row"><span class="sp"><a data-open="deals:${d.id}">${esc(d.name)}</a><br><small class="muted">${esc(d.stage)}</small></span><b>${money(d.amount, 1)}</b><span class="${d.closingDate < t ? "over" : "muted"}" style="font-size:12px;width:84px;text-align:right">${esc(fmtDate(d.closingDate))}</span></div>`).join("") || `<div class="muted">Nothing closing this month.</div>`}</div></div>
-      <div class="card"><div class="cardH"><h3>Leads by source</h3><span class="sp"></span><a data-go="leads">View leads</a></div><div class="cardB">${barList(bySource, v => v + "", "var(--vio)")}</div></div>
+      <div class="card"><div class="cardH"><h3>Leads by source</h3><span class="sp"></span>${canOpen("leads") ? `<a data-go="leads">View leads</a>` : ""}</div><div class="cardB">${barList(bySource, v => v + "", "var(--vio)")}</div></div>
       <div class="card full"><div class="cardH"><h3>Recently modified</h3></div><div class="tblWrap"><table class="t"><thead><tr><th class="nos">Record</th><th class="nos">Module</th><th class="nos">Owner</th><th class="nos">Modified</th></tr></thead><tbody>
         ${recent.map(([m, r]) => `<tr><td>${showVal(m, r, "_title")}</td><td>${pill(MODULES[m].one)}</td><td>${ownerChip(r.owner)}</td><td class="muted">${esc(fmtAgo(r.updatedAt))}</td></tr>`).join("")}</tbody></table></div></div>
-    </div>`;
+    </div>` : "";
+  return `<div class="ph"><div><h1>${greet}, ${esc(String(S.me).split(" ")[0])}</h1><div class="muted" style="margin-top:3px">Here's what's happening across ${esc(S.settings.company || "your business")} today, ${esc(fmtDate(t))}.</div></div><span class="sp"></span>${homeQuick()}</div>
+    ${gettingStarted()}
+    ${dashHtml}
+    ${showLa ? `<div class="card" id="leadActivity"></div>` : ""}
+    ${!showDash && !showLa ? `<div class="card empty"><b>No dashboard widgets enabled</b>Ask your Admin for Home access.</div>` : ""}`;
 }
 
 // ---------- activities & calendar
 function renderActivities() {
-  const tab = S.actTab;
-  const tabs = [["tasks", "Tasks", "tasks"], ["meetings", "Meetings", "meetings"], ["calls", "Calls", "calls"], ["calendar", "Calendar", "cal"]];
+  const tabs = [["tasks", "Tasks", "tasks"], ["meetings", "Meetings", "meetings"], ["calls", "Calls", "calls"], ["calendar", "Calendar", "cal"]].filter(([k]) => canViewSub("activities." + k));
+  if (!tabs.length) return `<div class="card empty"><b>No activity tabs enabled</b>Ask your Admin for access.</div>`;
+  const tab = tabs.some(([k]) => k === S.actTab) ? S.actTab : tabs[0][0];
+  S.actTab = tab;
   const seg = `<div class="seg" style="margin-bottom:14px">${tabs.map(([k, l, i]) => `<button class="${tab === k ? "on" : ""}" data-act="actTab" data-v="${k}">${ic(i)}${l}</button>`).join("")}</div>`;
   if (tab === "calendar") return seg + renderCalendar();
   return seg + renderModule(tab);
@@ -1447,7 +1732,7 @@ function renderCalendar() {
     cells += `<div class="day ${d.getMonth() !== mo - 1 ? "out" : ""} ${ds === todayStr() ? "today" : ""}"><span class="d">${d.getDate()}</span>${(ev[ds] || []).slice(0, 4).join("")}${(ev[ds] || []).length > 4 ? `<small class="muted">+${ev[ds].length - 4} more</small>` : ""}</div>`;
   }
   return `<div class="card"><div class="cardH"><button class="iconBtn" data-act="calNav" data-d="-1" aria-label="Previous month">${ic("left")}</button><h3 style="min-width:150px;text-align:center">${MONTHS[mo - 1]} ${y}</h3><button class="iconBtn" data-act="calNav" data-d="1" aria-label="Next month">${ic("right")}</button><button class="btn sm" data-act="calNav" data-d="0">Today</button><span class="sp"></span>
-    <span class="pill blue">Meetings</span><span class="pill amber">Tasks</span><span class="pill teal">Calls</span><button class="btn sm pri" data-act="create" data-m="meetings">${ic("plus")}Meeting</button></div>
+    <span class="pill blue">Meetings</span><span class="pill amber">Tasks</span><span class="pill teal">Calls</span>${canCreate("meetings") ? `<button class="btn sm pri" data-act="create" data-m="meetings">${ic("plus")}Meeting</button>` : ""}</div>
     <div class="cal">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(x => `<div class="dn">${x}</div>`).join("")}${cells}</div></div>`;
 }
 
@@ -1494,7 +1779,8 @@ const monthLabel = k => /^\d{4}-\d{2}$/.test(k) ? `${MONTHS[+k.slice(5) - 1]} ${
 function groupLabel(rp) { return MONTH_FIELD(rp.groupBy) ? `${fieldOf(rp.module, rp.groupBy.slice(6))?.l || ""} (month)` : fieldOf(rp.module, rp.groupBy)?.l || rp.groupBy; }
 function measureLabel(rp) { if (rp.measure === "count") return "Record count"; const f = fieldOf(rp.module, rp.measure.slice(4)); return "Sum of " + (f?.l || rp.measure.slice(4)); }
 function renderReports() {
-  const all = [...BUILTIN_REPORTS, ...S.data.reports.map(r => ({ ...r, folder: "My Reports", custom: 1 }))];
+  const all = [...(canViewSub("reports.builtin") ? BUILTIN_REPORTS : []), ...(canViewSub("reports.custom") ? S.data.reports.map(r => ({ ...r, folder: "My Reports", custom: 1 })) : [])];
+  if (!all.length) return `<div class="ph"><h1>Reports</h1><span class="sp"></span>${canCreateSub("reports.custom") ? `<button class="btn pri" data-act="newReport">${ic("plus")}Create Report</button>` : ""}</div><div class="card empty"><b>No reports available</b>Ask your Admin for Reports access.</div>`;
   const rp = all.find(r => r.id === S.report) || all[0];
   const folders = [...new Set(all.map(r => r.folder))];
   const res = runReport(rp);
@@ -1502,11 +1788,11 @@ function renderReports() {
   const fmt = v => isMoney ? money(v) : num(v);
   const chartRows = res.rows.map(([k, v]) => [monthLabel(k), v, rp.module === "deals" && rp.groupBy === "stage" ? stageColor(k) : null]);
   const chart = MONTH_FIELD(rp.groupBy) ? colChart(chartRows, v => isMoney ? money(v, 1) : num(v)) : barList(chartRows, v => isMoney ? money(v, 1) : num(v));
-  return `<div class="ph"><h1>Reports</h1><span class="sp"></span><button class="btn pri" data-act="newReport">${ic("plus")}Create Report</button></div>
+  return `<div class="ph"><h1>Reports</h1><span class="sp"></span>${canCreateSub("reports.custom") ? `<button class="btn pri" data-act="newReport">${ic("plus")}Create Report</button>` : ""}</div>
     <div class="rp"><div class="card rlist" style="padding:6px">${folders.map(f => `<div class="grp">${esc(f)}</div>${all.filter(r => r.folder === f).map(r => `<a class="${r.id === rp.id ? "on" : ""}" data-act="pickReport" data-v="${r.id}">${esc(r.name)}</a>`).join("")}`).join("")}</div>
     <div><div class="card" style="margin-bottom:14px"><div class="cardH"><h3>${esc(rp.name)}</h3><span class="sp"></span>
       <span class="muted" style="font-size:12.5px">${esc(MODULES[rp.module]?.label || "")} · grouped by ${esc(groupLabel(rp))} · ${esc(measureLabel(rp))}</span>
-      ${rp.custom ? `<button class="btn sm" data-act="editReport" data-v="${rp.id}">${ic("edit")}Edit</button>${isAdmin() ? `<button class="iconBtn" data-act="delReport" data-v="${rp.id}" aria-label="Delete report">${ic("trash")}</button>` : ""}` : ""}
+      ${rp.custom ? `${canEditSub("reports.custom") ? `<button class="btn sm" data-act="editReport" data-v="${rp.id}">${ic("edit")}Edit</button>` : ""}${canDeleteSub("reports.custom") ? `<button class="iconBtn" data-act="delReport" data-v="${rp.id}" aria-label="Delete report">${ic("trash")}</button>` : ""}` : ""}
       <button class="btn sm" data-act="exportReport" data-v="${rp.id}">${ic("download")}Export</button></div>
       <div class="cardB">${chart}</div></div>
       <div class="card"><div class="tblWrap"><table class="t"><thead><tr><th class="nos">${esc(groupLabel(rp))}</th><th class="nos num">Records</th>${rp.measure === "count" ? "" : `<th class="nos num">${esc(measureLabel(rp))}</th>`}<th class="nos num">Share</th></tr></thead><tbody>
@@ -1515,6 +1801,7 @@ function renderReports() {
 }
 function reportForm(existing) {
   if (!guard()) return;
+  if (existing ? !canEditSub("reports.custom") : !canCreateSub("reports.custom")) { toast("You don't have permission to modify reports.", true); return; }
   const rp = existing ? clone(existing) : { name: "", module: "deals", groupBy: "stage", measure: "count", filter: { field: "", op: "is", value: "" } };
   const draw = () => {
     const M = MODULES[rp.module];
@@ -1523,7 +1810,7 @@ function reportForm(existing) {
     const nums = M.fields.filter(f => ["currency", "number", "percent"].includes(f.t)).concat(["quotes", "invoices"].includes(rp.module) ? [F("grandTotal", "Grand Total", "currency")] : []);
     $("#rpBody").innerHTML = `<div class="fg">
       <div class="fi w"><label>Report name <span class="req">*</span></label><input id="rpName" value="${esc(rp.name)}" placeholder="e.g. Deals by Lead Source"></div>
-      <div class="fi"><label>Module</label><select id="rpMod">${MOD_KEYS.map(k => `<option value="${k}" ${k === rp.module ? "selected" : ""}>${MODULES[k].label}</option>`).join("")}</select></div>
+      <div class="fi"><label>Module</label><select id="rpMod">${MOD_KEYS.filter(canOpen).map(k => `<option value="${k}" ${k === rp.module ? "selected" : ""}>${MODULES[k].label}</option>`).join("")}</select></div>
       <div class="fi"><label>Group by</label><select id="rpGrp">${groupable.map(f => `<option value="${f.k}" ${f.k === rp.groupBy ? "selected" : ""}>${esc(f.l)}</option>`).join("")}${dates.map(f => `<option value="month:${f.k}" ${"month:" + f.k === rp.groupBy ? "selected" : ""}>${esc(f.l)} (by month)</option>`).join("")}</select></div>
       <div class="fi"><label>Measure</label><select id="rpMeas"><option value="count">Record count</option>${nums.map(f => `<option value="sum:${f.k}" ${"sum:" + f.k === rp.measure ? "selected" : ""}>Sum of ${esc(f.l)}</option>`).join("")}</select></div>
       <div class="fi"><label>Filter (optional)</label><div class="rel2" style="grid-template-columns:1fr 110px 1fr"><select id="rpFf"><option value="">No filter</option>${M.fields.filter(f => !["items", "textarea", "related"].includes(f.t)).map(f => `<option value="${f.k}" ${f.k === rp.filter?.field ? "selected" : ""}>${esc(f.l)}</option>`).join("")}</select>
@@ -1546,18 +1833,22 @@ function reportForm(existing) {
 const TRIG = { create: "is created", edit: "is edited", create_or_edit: "is created or edited" };
 function renderWorkflows() {
   const wfs = [...S.data.workflows].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
-  return `<div class="ph"><div class="muted">When a record matches a rule, the CRM creates follow-up tasks or updates fields for you.</div><span class="sp"></span><button class="btn pri" data-act="newWf">${ic("plus")}Create Rule</button></div>
+  const canCr = canEditAuto() && canCreateSub("automation.workflows");
+  const canEd = canEditAuto() && canEditSub("automation.workflows");
+  const canDl = canDeleteSub("automation.workflows");
+  return `<div class="ph"><div class="muted">When a record matches a rule, the CRM creates follow-up tasks or updates fields for you.</div><span class="sp"></span>${canCr ? `<button class="btn pri" data-act="newWf">${ic("plus")}Create Rule</button>` : ""}</div>
     <div class="card">${wfs.map(w => {
       const c = w.condition?.field ? `<code>${esc(fieldOf(w.module, w.condition.field)?.l || w.condition.field)}</code> ${esc(w.condition.op)} ${["is empty", "is not empty"].includes(w.condition.op) ? "" : `<code>${esc(w.condition.value)}</code>`}` : "<i>any record</i>";
       const acts = (w.actions || []).map(a => a.type === "task" ? `create task <code>${esc(a.subject)}</code> due in ${a.dueDays || 0} day(s), priority ${esc(a.priority || "Normal")}` : `set <code>${esc(fieldOf(w.module, a.field)?.l || a.field)}</code> to <code>${esc(a.value)}</code>`).join("; then ");
-      return `<div class="wf"><label class="sw" title="${w.active ? "Active" : "Inactive"}"><input type="checkbox" data-change="wfToggle" data-id="${w.id}" ${w.active ? "checked" : ""}><span></span></label>
+      return `<div class="wf"><label class="sw" title="${w.active ? "Active" : "Inactive"}"><input type="checkbox" data-change="wfToggle" data-id="${w.id}" ${w.active ? "checked" : ""} ${canEd ? "" : "disabled"}><span></span></label>
         <div class="body"><div class="t">${esc(w.name)}</div><div class="rule">When a <b>${esc(MODULES[w.module]?.one || w.module)}</b> ${esc(TRIG[w.trigger] || w.trigger)} and ${c} → ${acts || "<i>no actions</i>"}</div></div>
-        <button class="btn sm" data-act="editWf" data-id="${w.id}">${ic("edit")}Edit</button>${isAdmin() ? `<button class="iconBtn" data-act="delWf" data-id="${w.id}" aria-label="Delete rule">${ic("trash")}</button>` : ""}</div>`;
+        ${canEd ? `<button class="btn sm" data-act="editWf" data-id="${w.id}">${ic("edit")}Edit</button>` : ""}${canDl ? `<button class="iconBtn" data-act="delWf" data-id="${w.id}" aria-label="Delete rule">${ic("trash")}</button>` : ""}</div>`;
     }).join("") || `<div class="empty"><b>No workflow rules yet</b>Create one to automate follow-ups.</div>`}</div>
     <p class="hint" style="margin-top:12px">Rules run in the browser when a record is saved. On edits, a rule fires only when its condition newly becomes true, so it won't repeat on every save.</p>`;
 }
 function wfForm(existing) {
   if (!guard()) return;
+  if (!canEditAuto() || (existing ? !canEditSub("automation.workflows") : !canCreateSub("automation.workflows"))) { toast("You don't have permission to modify workflow rules.", true); return; }
   const w = existing ? clone(existing) : { name: "", module: "leads", trigger: "create", active: true, condition: { field: "", op: "is", value: "" }, actions: [{ type: "task", subject: "Follow up", dueDays: 1, priority: "Normal" }] };
   const draw = () => {
     const M = MODULES[w.module]; const fields = M.fields.filter(f => !["items", "textarea", "related", "auto"].includes(f.t) && !f.ro);
@@ -1600,6 +1891,7 @@ function wfForm(existing) {
 // ---------- special actions
 function convertLead(id) {
   const L = byId("leads", id); if (!L || !guard()) return;
+  if (!canEdit("leads", L) || !canCreate("contacts")) { toast("You don't have permission to convert leads.", true); return; }
   const match = S.data.accounts.find(a => a.name && L.company && a.name.trim().toLowerCase() === L.company.trim().toLowerCase());
   openModal(`<div class="mh"><h2>Convert Lead: ${esc(MODULES.leads.title(L))}</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px"><div class="fg">
@@ -1615,16 +1907,22 @@ function convertLead(id) {
     <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="cvGo">Convert</button></div>`);
   $("#cvDeal").onchange = e => ["cvName", "cvAmt", "cvClose", "cvStage"].forEach(i => $("#" + i).disabled = !e.target.checked);
   $("#cvGo").onclick = () => {
-    const owner = $("#cvOwner").value; let accId = $("#cvAcc").value;
+    const deal = $("#cvDeal").checked ? { name: $("#cvName").value.trim(), amount: Number($("#cvAmt").value) || 0, closingDate: $("#cvClose").value, stage: $("#cvStage").value } : null;
+    const c = convertLeadCore(L, { owner: $("#cvOwner").value, accId: $("#cvAcc").value, deal });
+    closeModal(); toast("Lead converted"); openRecord("contacts", c.id);
+  };
+}
+function convertLeadCore(L, { owner, accId, deal }) {
+    const id = L.id;
     const addr = { street: L.street, city: L.city, state: L.state, zip: L.zip, country: L.country };
     if (accId === "__new") {
       const a = saveRecord("accounts", { name: L.company || MODULES.leads.title(L), phone: L.phone, website: L.website, annualRevenue: L.annualRevenue, rating: L.rating, type: "Prospect", description: [byId("products", L.productId) ? `Product: ${byId("products", L.productId).name}` : "", L.trucks ? `Trucks: ${L.trucks}` : "", L.devices ? `Devices needed: ${L.devices}` : ""].filter(Boolean).join(" · "), owner, ...addr }, true, { createdMsg: `Created from lead conversion (${MODULES.leads.title(L)})` });
       accId = a.id;
     }
-    const c = saveRecord("contacts", { ...(L.fullName ? splitName(L.fullName) : { firstName: L.firstName, lastName: L.lastName }), title: L.title, email: L.email, phone: L.phone, mobile: L.mobile, phones: L.phones || [], leadSource: L.leadSource, accountId: accId, owner, description: L.description, ...addr }, true, { createdMsg: "Converted from lead" });
-    if ($("#cvDeal").checked) {
-      const name = $("#cvName").value.trim() || ((L.company || MODULES.leads.title(L)) + " – New Deal");
-      saveRecord("deals", { name, amount: Number($("#cvAmt").value) || 0, closingDate: $("#cvClose").value || addDays(todayStr(), 30), stage: $("#cvStage").value, accountId: accId, contactId: c.id, leadSource: L.leadSource, campaignId: L.campaignId, type: "New Business", owner }, true, { createdMsg: "Created from lead conversion" });
+    const c = saveRecord("contacts", { nfd: L.nfd || "", leadStatus: L.leadStatus && L.leadStatus !== "Converted" ? L.leadStatus : "", lostReason: L.lostReason || "", ...(L.fullName ? splitName(L.fullName) : { firstName: L.firstName, lastName: L.lastName }), title: L.title, email: L.email, phone: L.phone, mobile: L.mobile, phones: L.phones || [], leadSource: L.leadSource, accountId: accId || "", owner, description: L.description, ...addr }, true, { createdMsg: "Converted from lead" });
+    if (deal) {
+      const name = deal.name || ((L.company || MODULES.leads.title(L)) + " – New Deal");
+      saveRecord("deals", { name, amount: deal.amount, closingDate: deal.closingDate || addDays(todayStr(), 30), stage: deal.stage, accountId: accId || undefined, contactId: c.id, leadSource: L.leadSource, campaignId: L.campaignId, type: "New Business", owner }, true, { createdMsg: "Created from lead conversion" });
     }
     S.data.notes.filter(n => n.module === "leads" && n.recordId === id).forEach(n => Store.put("notes", { ...n, module: "contacts", recordId: c.id }));
     S.data.proformas.filter(p => p.leadId === id).forEach(p => Store.put("proformas", { ...p, accountId: p.accountId || accId, contactId: p.contactId || c.id, leadId: "" }));
@@ -1632,15 +1930,16 @@ function convertLead(id) {
     // marked Converted first: the database lets a non-Admin remove a lead only once it is converted
     Store.put("leads", { ...L, leadStatus: "Converted" });
     Store.del("leads", id);
-    closeModal(); toast("Lead converted"); openRecord("contacts", c.id);
-  };
+    return c;
 }
 function quoteToInvoice(id) {
   const q = byId("quotes", id); if (!q || !guard()) return;
+  if (!canCreate("invoices")) { toast("You don't have permission to create invoices.", true); return; }
   openForm("invoices", null, { subject: q.subject, quoteId: q.id, dealId: q.dealId, accountId: q.accountId, contactId: q.contactId, items: clone(q.items || []), taxPct: q.taxPct, noGst: !!q.noGst, adjustment: q.adjustment, discount: q.discount, discType: q.discType, terms: q.terms, owner: q.owner });
 }
 function dealOutcome(id) {
   const d = byId("deals", id); if (!d || !guard()) return;
+  if (!canEdit("deals", d)) { toast("You don't have permission to update this deal.", true); return; }
   openModal(`<div class="mh"><h2>Close deal: ${esc(d.name)}</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px"><div class="fg"><div class="fi w"><label>Outcome</label><select id="doSt"><option>Closed Won</option><option>Closed Lost</option><option>Closed Lost to Competition</option></select></div>
     <div class="fi w"><label>Reason / comments (saved as a note)</label><textarea id="doWhy" placeholder="Why did this deal close this way?"></textarea></div></div></div>
@@ -1679,11 +1978,12 @@ async function offerDownload(filename, text, mime) {
     <div class="mf"><button class="btn pri" id="dlCopy">${ic("copy")}Copy</button></div>`);
   $("#dlCopy").onclick = () => navigator.clipboard.writeText(text).then(() => toast("Copied"), () => { $("#dlText").select(); toast("Press Ctrl/Cmd+C to copy", true); });
 }
-// ---------- Invalid Leads: assign to a user (Managers and Admins; the database enforces it and
-// records who assigned and when, see migration 0014)
+// ---------- Invalid Leads: assign to a user (Admins, Managers and Marketing; the database enforces
+// it and records who assigned and when, see migrations 0014, 0015 and 0021)
 function assignInvalid(ids) {
   if (!guard() || !needRole(canAssignInvalid, "Only Marketing and Admins can assign invalid leads.")) return;
-  const recs = ids.map(id => byId("invalidleads", id)).filter(Boolean); if (!recs.length) return;
+  const recs = ids.map(id => byId("invalidleads", id)).filter(r => r && !r.leadId); // moved ones are reassigned in Leads
+  if (!recs.length) { toast("Already moved to Leads: reassign it from the Leads page", true); return; }
   const users = (S.settings.users || []).filter(u => roleOf(u) === "Sales Rep"); // active Sales Reps only
   const load = u => S.data.invalidleads.filter(r => r.owner === u).length;
   const cur = recs.length === 1 ? recs[0].owner || "" : "";
@@ -1691,29 +1991,35 @@ function assignInvalid(ids) {
     <div class="mb"><div class="fi"><label for="aiUser">Assign to</label><select id="aiUser">
       <option value="">Choose a user…</option>
       ${users.map(u => `<option value="${esc(u)}" ${u === cur ? "selected" : ""}>${esc(u)} · ${esc((S.settings.roles || {})[u] || "")} · ${load(u)} assigned</option>`).join("")}
-      ${recs.some(r => r.owner) ? `<option value="__none">— Unassign —</option>` : ""}
-    </select></div><p class="hint">Only active Sales Reps are listed. The assigned user sees the lead under Invalid Leads; the database records who assigned it and when.</p></div>
+    </select></div><p class="hint">Only active Sales Reps are listed. Assigning moves the lead to Leads, owned by that rep; it leaves this queue. The database records who assigned it and when.</p></div>
     <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="aiGo">Assign</button></div>`, "sm");
   $("#aiGo").onclick = () => {
     const v = $("#aiUser").value; if (!v) { toast("Choose a user", true); return; }
-    const owner = v === "__none" ? "" : v;
-    recs.forEach(r => { if ((r.owner || "") !== owner) saveRecord("invalidleads", { ...clone(r), owner }, false); });
+    const owner = v;
+    // force: "Assigned To" is read-only on the form, so saveRecord's change check doesn't see it
+    // (the database writes the "Assigned to …" history entry itself)
+    // skipPerm: Marketing assigns without edit rights; assignInvalid checked canAssignInvalid above
+    recs.forEach(r => { if ((r.owner || "") !== owner) saveRecord("invalidleads", { ...clone(r), owner }, false, { force: true, skipPerm: true }); });
     const st = lvState("invalidleads"); st.sel.clear();
-    closeModal(); toast(owner ? `Assigned ${recs.length} to ${owner}` : `Unassigned ${recs.length}`); scheduleRender();
+    closeModal(); toast(`Moved ${recs.length} to Leads, assigned to ${owner}`); scheduleRender();
   };
 }
 function massUpdate(m, ownerOnly) {
   if (!guard()) return;
   const st = lvState(m); const M = MODULES[m];
-  const fields = ownerOnly ? [M.fields.find(f => f.t === "owner")] : M.fields.filter(f => ["select", "stage", "owner", "lookup", "date", "text", "number", "currency", "bool"].includes(f.t) && !f.ro && f.t !== "auto");
+  const fields = ownerOnly ? [M.fields.find(f => f.t === "owner")] : M.fields.filter(f => ["select", "stage", "owner", "lookup", "date", "text", "number", "currency", "bool"].includes(f.t) && !f.ro && !f.once && f.t !== "auto");
   openModal(`<div class="mh"><h2>${ownerOnly ? "Change owner" : "Mass update"} · ${st.sel.size} ${esc(M.label.toLowerCase())}</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px"><div class="fg"><div class="fi"><label>Field</label><select id="muF">${fields.map(f => `<option value="${f.k}">${esc(f.l)}</option>`).join("")}</select></div><div class="fi" id="muV"></div></div></div>
     <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="muGo">Update</button></div>`, "sm");
-  const draw = () => { const f = fieldOf(m, $("#muF").value); $("#muV").innerHTML = `<label>New value</label>${inputFor(f, f.t === "owner" ? S.me : "")}`; };
+  const lostBox = `<div id="muWhy" style="display:none;margin-top:10px"><label for="muLr">Lost Reason <span class="req">*</span></label><textarea id="muLr" placeholder="Why were these leads lost?"></textarea></div>`;
+  const syncWhy = () => { const w = $("#muWhy"); if (w) w.style.display = $("#f_leadStatus")?.value === "Closed Lost" ? "" : "none"; };
+  const draw = () => { const f = fieldOf(m, $("#muF").value); $("#muV").innerHTML = `<label>New value</label>${inputFor(f, f.t === "owner" ? S.me : "")}${m === "leads" && f.k === "leadStatus" ? lostBox : ""}`; $("#f_leadStatus")?.addEventListener("change", syncWhy); syncWhy(); };
   draw(); $("#muF").onchange = draw;
   $("#muGo").onclick = () => {
     const f = fieldOf(m, $("#muF").value); const v = readInput(f, $("#f_" + f.k));
-    [...st.sel].forEach(id => { const r = byId(m, id); if (r) saveRecord(m, { ...clone(r), [f.k]: v }, false); });
+    const lost = m === "leads" && f.k === "leadStatus" ? (v === "Closed Lost" ? $("#muLr").value.trim() : "") : null;
+    if (lost === "" && v === "Closed Lost") { toast("Enter the Lost Reason", true); $("#muLr").focus(); return; }
+    [...st.sel].forEach(id => { const r = byId(m, id); if (r) saveRecord(m, { ...clone(r), [f.k]: v, ...(lost !== null ? { lostReason: lost } : {}) }, false); });
     closeModal(); toast(`Updated ${st.sel.size} records`); st.sel.clear(); scheduleRender();
   };
 }
@@ -1723,6 +2029,7 @@ function searchAll(q) {
   q = q.trim().toLowerCase(); if (q.length < 2) return [];
   const out = [];
   for (const m of MOD_KEYS) {
+    if (!canOpen(m)) continue;
     const M = MODULES[m]; const hits = [];
     for (const r of vis(m)) {
       const hay = [M.title(r), r.email, r.phone, r.mobile, r.company, r.number, r.code, lookupName("accounts", r.accountId)].filter(Boolean).join(" ").toLowerCase();
@@ -1751,18 +2058,33 @@ const ACT = {
   actTab: el => { S.actTab = el.dataset.v; S.detail = null; scheduleRender(); },
   calendar: () => { S.actTab = "calendar"; go("activities"); },
   calNav: el => { const d = +el.dataset.d; if (!d) S.calMonth = null; else { const [y, mo] = (S.calMonth || todayStr().slice(0, 7)).split("-").map(Number); const n = new Date(y, mo - 1 + d, 1); S.calMonth = `${n.getFullYear()}-${pad(n.getMonth() + 1)}`; } scheduleRender(); },
-  sort: el => { const st = lvState(el.dataset.m); st.sort = st.sort[0] === el.dataset.k ? [el.dataset.k, -st.sort[1]] : [el.dataset.k, 1]; scheduleRender(); },
+  sort: el => { const st = lvState(el.dataset.m); st.sort = st.sort[0] === el.dataset.k ? [el.dataset.k, -st.sort[1]] : [el.dataset.k, ["date", "datetime"].includes(fieldOf(el.dataset.m, el.dataset.k)?.t) ? -1 : 1]; scheduleRender(); },
   page: el => { const st = lvState(el.dataset.m); st.page = Math.max(0, st.page + +el.dataset.d); scheduleRender(); },
-  clearFlt: el => { lvState(el.dataset.m).flt = {}; scheduleRender(); },
+  clearFlt: el => { const st = lvState(el.dataset.m); st.flt = {}; st.date = null; st.nfd = null; st.openFlt = null; st.page = 0; scheduleRender(); },
+  viewOpen: el => { const m = el.dataset.m || null; S.viewOpen = S.viewOpen === m ? null : m; scheduleRender(); },
+  pickView: el => { const st = lvState(el.dataset.m); st.view = el.dataset.v; st.page = 0; st.sel.clear(); S.viewOpen = null; scheduleRender(); },
+  fltOpen: el => { const st = lvState(el.dataset.m); const k = el.dataset.k || null; st.openFlt = st.openFlt === k ? null : k; scheduleRender(); },
+  fltNfd: el => { const st = lvState(el.dataset.m); const v = el.dataset.v; st.nfd = v ? { ...(st.nfd || {}), p: v } : null; if (v) st.sort = ["nfd", -1]; if (v !== "custom") st.openFlt = null; st.page = 0; st.sel.clear(); scheduleRender(); },
+  fltDate: el => { const st = lvState(el.dataset.m); const v = el.dataset.v; st.date = v ? { ...(st.date || {}), p: v } : null; if (v !== "custom") st.openFlt = null; st.page = 0; st.sel.clear(); scheduleRender(); },
   clearSel: el => { lvState(el.dataset.m).sel.clear(); scheduleRender(); },
-  massDelete: el => { const m = el.dataset.m; const st = lvState(m); if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; confirmBox(`Delete ${st.sel.size} ${MODULES[m].label.toLowerCase()}?`, "This permanently removes the selected records and their notes.", () => { [...st.sel].forEach(id => deleteRecord(m, id)); toast(`Deleted ${st.sel.size} records`); st.sel.clear(); }); },
-  massUpdate: el => massUpdate(el.dataset.m),
-  massOwner: el => massUpdate(el.dataset.m, true),
-  exportCsv: el => { const m = el.dataset.m; const st = lvState(m); const rows = el.dataset.sel ? S.data[m].filter(r => st.sel.has(r.id)) : listRows(m); exportRows(m, rows, "xlsx"); },
+  massDelete: el => { const m = el.dataset.m; const st = lvState(m); if (!guard()) return; if (!canDelete(m)) { toast("You don't have permission to delete records.", true); return; } confirmBox(`Delete ${st.sel.size} ${MODULES[m].label.toLowerCase()}?`, "This permanently removes the selected records and their notes.", () => { [...st.sel].forEach(id => deleteRecord(m, id)); toast(`Deleted ${st.sel.size} records`); st.sel.clear(); }); },
+  massUpdate: el => { if (!canEdit(el.dataset.m, null)) { toast("You don't have permission to edit these records.", true); return; } massUpdate(el.dataset.m); },
+  massOwner: el => { if (!canEdit(el.dataset.m, null)) { toast("You don't have permission to edit these records.", true); return; } massUpdate(el.dataset.m, true); },
+  exportCsv: el => { const m = el.dataset.m; if (!canExportMod(m)) return; const st = lvState(m); const rows = el.dataset.sel ? S.data[m].filter(r => st.sel.has(r.id)) : listRows(m); exportRows(m, rows, "xlsx"); },
   importCsv: el => importCsv(el.dataset.m),
-  moduleMenu: el => { const m = el.dataset.m; showMenu(el, [...(DOC_MODS.includes(m) || noCreate(m) || !isManagerUp() ? [] : [{ label: `Bulk import ${MODULES[m].label} (Excel / CSV)`, icon: "upload", fn: () => bulkImport(m) }]), { label: "Export this view to Excel", icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") }, "-", { label: "Select all in view", icon: "check", fn: () => { const st = lvState(m); listRows(m).forEach(r => st.sel.add(r.id)); if (m === "deals") S.dealMode = "list"; scheduleRender(); } }]); },
-  createMenu: el => showMenu(el, [...MOD_KEYS.filter(m => !noCreate(m)).map(m => ({ label: MODULES[m].one, icon: MODULES[m].icon, fn: () => openForm(m) }))]),
-  recMenu: el => { const m = el.dataset.m, id = el.dataset.id; const r = byId(m, id); showMenu(el, [{ label: "Clone", icon: "copy", fn: () => { const c = clone(r); delete c.id; delete c.number; delete c.timeline; if (c.name) c.name += " (copy)"; else if (c.subject) c.subject += " (copy)"; openForm(m, null, c); } }, { label: "Edit", icon: "edit", fn: () => openForm(m, r) }, ...(isAdmin() ? ["-", { label: "Delete", icon: "trash", fn: () => { if (!guard()) return; confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” and its notes will be permanently removed.`, () => { deleteRecord(m, id); S.detail = null; toast(`${MODULES[m].one} deleted`); scheduleRender(); }); } }] : [])]); },
+  moduleMenu: el => { const m = el.dataset.m; showMenu(el, [...(DOC_MODS.includes(m) || noCreate(m) || !canImportMod(m) ? [] : [{ label: `Bulk import ${MODULES[m].label} (Excel / CSV)`, icon: "upload", fn: () => bulkImport(m) }]), ...(canExportMod(m) ? [{ label: "Export this view to Excel", icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") }, "-"] : []), { label: "Select all in view", icon: "check", fn: () => { const st = lvState(m); listRows(m).forEach(r => st.sel.add(r.id)); if (m === "deals") S.dealMode = "list"; scheduleRender(); } }]); },
+  createMenu: el => showMenu(el, [...MOD_KEYS.filter(m => !noCreate(m) && canOpen(m) && canCreate(m)).map(m => ({ label: MODULES[m].one, icon: MODULES[m].icon, fn: () => openForm(m) }))]),
+  recMenu: el => {
+    const m = el.dataset.m, id = el.dataset.id; const r = byId(m, id);
+    const items = [];
+    if (canCreate(m) && !noCreate(m)) items.push({ label: "Clone", icon: "copy", fn: () => { const c = clone(r); delete c.id; delete c.number; delete c.timeline; if (c.name) c.name += " (copy)"; else if (c.subject) c.subject += " (copy)"; openForm(m, null, c); } });
+    if (canEdit(m, r)) items.push({ label: "Edit", icon: "edit", fn: () => openForm(m, r) });
+    if (canDelete(m, r)) {
+      if (items.length) items.push("-");
+      items.push({ label: "Delete", icon: "trash", fn: () => { if (!guard()) return; confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” and its notes will be permanently removed.`, () => { deleteRecord(m, id); S.detail = null; toast(`${MODULES[m].one} deleted`); scheduleRender(); }); } });
+    }
+    showMenu(el, items.length ? items : [{ label: "No actions available", icon: "lock", fn: () => { } }]);
+  },
   dtab: el => { S.detail.tab = el.dataset.v; scheduleRender(); },
   jump: el => { if (S.detail.tab !== "overview") { S.detail.tab = "overview"; render(); } $("#" + el.dataset.v)?.scrollIntoView({ behavior: "smooth", block: "start" }); },
   relNew: el => {
@@ -1771,40 +2093,53 @@ const ACT = {
     else { pre[REL_KEY[pm]] = id; const p = byId(pm, id); if (pm === "deals") { pre.accountId = p.accountId; pre.contactId = p.contactId; } if (pm === "contacts") pre.accountId = p.accountId; if (child === "deals" && pm === "campaigns") pre.campaignId = id; }
     openForm(child, null, pre);
   },
-  addNote: el => { const t = $("#noteText").value.trim(); if (!t) { $("#noteText").focus(); return; } if (!guard()) return; $("#noteText").value = ""; Store.put("notes", { id: uid("not"), module: el.dataset.m, recordId: el.dataset.id, text: t, by: S.me, at: nowStr() }); toast("Note added"); },
-  delNote: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; confirmBox("Delete note?", "This note will be permanently removed.", () => Store.del("notes", el.dataset.id)); },
+  addNote: el => { const t = $("#noteText").value.trim(); if (!t) { $("#noteText").focus(); return; } if (!guard()) return; $("#noteText").value = ""; setNoteDraft(el.dataset.m, el.dataset.id, ""); Store.put("notes", { id: uid("not"), module: el.dataset.m, recordId: el.dataset.id, text: t, by: S.me, at: nowStr() }); toast("Note added"); },
+  editNote: el => openEditNoteModal(el.dataset.id),
+  delNote: el => { if (!guard() || !isAdmin()) { toast("Only an Admin can delete notes.", true); return; } confirmBox("Delete note?", "This note will be permanently removed.", () => Store.del("notes", el.dataset.id)); },
   convertLead: el => convertLead(el.dataset.id),
+  saveLeadInfo: el => saveLeadInfo(el.dataset.id, el.dataset.m || "leads"),
+  discardLeadInfo: el => { delete leadDrafts[el.dataset.id]; setNoteDraft(el.dataset.m || "leads", el.dataset.id, ""); scheduleRender(); },
   quoteToInvoice: el => quoteToInvoice(el.dataset.id),
-  markPaid: el => { const r = byId("invoices", el.dataset.id); saveRecord("invoices", { ...clone(r), status: "Paid" }, false); toast("Invoice marked as paid"); },
-  completeTask: el => { const r = byId("tasks", el.dataset.id); saveRecord("tasks", { ...clone(r), status: "Completed" }, false); toast("Task completed"); },
-  setStage: el => { const r = byId("deals", el.dataset.id); if (r.stage === el.dataset.v) return; saveRecord("deals", { ...clone(r), stage: el.dataset.v }, false); toast(`Stage set to ${el.dataset.v}`); },
+  markPaid: el => { const r = byId("invoices", el.dataset.id); if (!guard() || !(canEdit("invoices", r) || canEditSub("invoices.payments"))) { toast("You don't have permission to update invoices.", true); return; } saveRecord("invoices", { ...clone(r), status: "Paid" }, false); toast("Invoice marked as paid"); },
+  completeTask: el => { const r = byId("tasks", el.dataset.id); if (!guard() || !canEdit("tasks", r)) { toast("You don't have permission to update tasks.", true); return; } saveRecord("tasks", { ...clone(r), status: "Completed" }, false); toast("Task completed"); },
+  setStage: el => { const r = byId("deals", el.dataset.id); if (r.stage === el.dataset.v) return; if (!guard() || !canEdit("deals", r)) { toast("You don't have permission to update deals.", true); return; } saveRecord("deals", { ...clone(r), stage: el.dataset.v }, false); toast(`Stage set to ${el.dataset.v}`); },
   dealOutcome: el => dealOutcome(el.dataset.id),
   pickReport: el => { S.report = el.dataset.v; scheduleRender(); },
   newReport: () => reportForm(),
   editReport: el => reportForm(byId("reports", el.dataset.v)),
-  delReport: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; confirmBox("Delete report?", "This saved report will be removed.", () => { Store.del("reports", el.dataset.v); S.report = "b_pipeline"; }); },
+  delReport: el => { const rp = byId("reports", el.dataset.v); if (!guard() || !canDeleteSub("reports.custom") || (!isManagerUp() && rp && rp.owner !== S.me)) { toast("You don't have permission to delete reports.", true); return; } confirmBox("Delete report?", "This saved report will be removed.", () => { Store.del("reports", el.dataset.v); S.report = "b_pipeline"; }); },
   exportReport: el => { const rp = [...BUILTIN_REPORTS, ...S.data.reports].find(r => r.id === el.dataset.v); const res = runReport(rp); offerDownload(`${rp.name.replace(/[^\w]+/g, "-")}.csv`, [[groupLabel(rp), "Records", measureLabel(rp)].map(csvEsc).join(","), ...res.rows.map(([k, v, n]) => [monthLabel(k), n, v].map(csvEsc).join(","))].join("\r\n"), "text/csv"); },
   newWf: () => wfForm(),
   editWf: el => wfForm(byId("workflows", el.dataset.id)),
-  delWf: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; confirmBox("Delete workflow rule?", "The rule will stop running and be removed.", () => Store.del("workflows", el.dataset.id)); },
+  delWf: el => { if (!guard() || !canDeleteSub("automation.workflows")) { toast("You don't have permission to delete workflow rules.", true); return; } confirmBox("Delete workflow rule?", "The rule will stop running and be removed.", () => Store.del("workflows", el.dataset.id)); },
   saveCo: () => { if (!guard()) return; S.settings.company = $("#setCo").value.trim(); S.settings.currency = $("#setCur").value; Store.saveSettings(); toast("Settings saved"); },
   addUser: () => { if (!guard()) return; const n = $("#newUser").value.trim(); if (!n) return; if ((S.settings.users || []).includes(n)) { toast("That user already exists", true); return; } S.settings.users = [...(S.settings.users || []), n]; Store.saveSettings(); toast("User added"); },
   delUser: el => { if (!guard()) return; const u = el.dataset.v; confirmBox(`Remove ${u}?`, "Their records keep their owner name; they just won't appear in owner lists.", () => { S.settings.users = S.settings.users.filter(x => x !== u); if (S.me === u) { S.me = S.settings.users[0]; } Store.saveSettings(); }, "Remove"); },
   backup: () => { const out = { exportedAt: nowStr(), settings: S.settings }; COLLECTIONS.forEach(c => out[c] = S.data[c]); offerDownload(`crm-backup-${todayStr()}.json`, JSON.stringify(out, null, 1), "application/json"); },
-  exportAll: el => showMenu(el, MOD_KEYS.map(m => ({ label: MODULES[m].label, icon: MODULES[m].icon, fn: () => exportRows(m, vis(m), "xlsx") }))),
+  exportAll: el => showMenu(el, MOD_KEYS.filter(m => canOpen(m) && canExportMod(m)).map(m => ({ label: MODULES[m].label, icon: MODULES[m].icon, fn: () => exportRows(m, vis(m), "xlsx") }))),
   menu: () => $("#app").classList.toggle("open"),
 };
 const CHANGE = {
+  fltNfdFrom: el => { const st = lvState(el.dataset.m); st.nfd = { ...(st.nfd || {}), p: "custom", from: el.value }; st.page = 0; scheduleRender(); },
+  fltNfdTo: el => { const st = lvState(el.dataset.m); st.nfd = { ...(st.nfd || {}), p: "custom", to: el.value }; st.page = 0; scheduleRender(); },
+  fltDateFrom: el => { const st = lvState(el.dataset.m); st.date = { ...(st.date || {}), p: "custom", from: el.value }; st.page = 0; scheduleRender(); },
+  fltDateTo: el => { const st = lvState(el.dataset.m); st.date = { ...(st.date || {}), p: "custom", to: el.value }; st.page = 0; scheduleRender(); },
   setView: el => { const st = lvState(el.dataset.m); st.view = el.value; st.page = 0; st.sel.clear(); scheduleRender(); },
   flt: el => { const st = lvState(el.dataset.m); const set = st.flt[el.dataset.k] || (st.flt[el.dataset.k] = new Set()); el.checked ? set.add(el.value) : set.delete(el.value); st.page = 0; scheduleRender(); },
   selRow: el => { const st = lvState(el.dataset.m); el.checked ? st.sel.add(el.dataset.id) : st.sel.delete(el.dataset.id); scheduleRender(); },
   selAll: el => { const m = el.dataset.m; const st = lvState(m); const rows = listRows(m).slice(st.page * 25, st.page * 25 + 25); rows.forEach(r => el.checked ? st.sel.add(r.id) : st.sel.delete(r.id)); scheduleRender(); },
-  doneTask: el => { const r = byId("tasks", el.dataset.id); if (r) { saveRecord("tasks", { ...clone(r), status: "Completed" }, false); toast("Task completed"); } },
-  wfToggle: el => { const w = byId("workflows", el.dataset.id); if (!guard()) { el.checked = !el.checked; return; } Store.put("workflows", { ...clone(w), active: el.checked, updatedAt: nowStr() }); toast(el.checked ? "Rule activated" : "Rule deactivated"); },
+  doneTask: el => { const r = byId("tasks", el.dataset.id); if (r) { if (!guard() || !canEdit("tasks", r)) { el.checked = false; toast("You don't have permission to update tasks.", true); return; } saveRecord("tasks", { ...clone(r), status: "Completed" }, false); toast("Task completed"); } },
+  wfToggle: el => { const w = byId("workflows", el.dataset.id); if (!guard() || !canEditAuto() || !canEditSub("automation.workflows")) { el.checked = !el.checked; toast("You don't have permission to change workflow rules.", true); return; } Store.put("workflows", { ...clone(w), active: el.checked, updatedAt: nowStr() }); toast(el.checked ? "Rule activated" : "Rule deactivated"); },
 };
 
 function wire() {
   document.addEventListener("click", e => {
+    const tel = e.target.closest?.('a[href^="tel:"]'); // dialling a number opens the 24h note-edit window for that record
+    if (tel) {
+      const row = tel.closest("tr[data-row]");
+      if (row) { const [m, id] = row.dataset.row.split(":"); if (m && id) { markCallDial(m, id); scheduleRender(); } }
+      else if (S.detail) { markCallDial(S.detail.m, S.detail.id); scheduleRender(); }
+    }
     const ov = e.target.closest("[data-ovclose]"); if (ov && e.target === ov) { closeModal(); return; }
     const goEl = e.target.closest("[data-go]"); if (goEl) { e.preventDefault(); go(goEl.dataset.go); return; }
     const ie = e.target.closest("[data-ie]"); if (ie && !e.target.closest("a")) { startInlineEdit(ie); return; }
@@ -1843,15 +2178,114 @@ function wire() {
     const col = e.target.closest?.("[data-drop]"); if (!col) return; e.preventDefault();
     const [bm, bk] = (col.closest("[data-board]")?.dataset.board || "deals:stage").split(":");
     const id = e.dataTransfer.getData("text/plain"); const r = byId(bm, id); const st = col.dataset.drop;
-    if (r && r[bk] !== st) { if (!canTouch(bm, r)) { toast("You can only change your own records.", true); return; } saveRecord(bm, { ...clone(r), [bk]: st }, false); toast(`Moved to ${st}`); }
+    if (r && r[bk] !== st) { if (!canEdit(bm, r)) { toast("You don't have permission to change this record.", true); return; } if (bm === "leads" && bk === "leadStatus") { setField(bm, id, bk, st); return; } saveRecord(bm, { ...clone(r), [bk]: st }, false); toast(`Moved to ${st}`); }
   });
   window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (h && (MODULES[h] || ["home", "activities", "reports", "automation", "settings", "templates", "forecasts"].includes(h)) && h !== S.route) go(h); });
 }
-function afterRender() { }
+function afterRender() {
+  $$('.permChk[data-indet="1"]').forEach(el => { el.indeterminate = true; });
+  const showDirty = () => document.querySelector("#leadSaveBar .liDirty")?.removeAttribute("hidden");
+  for (const li of $$(".leadEdit")) {
+    const id = li.dataset.id;
+    const onEdit = e => {
+      const k = e.target.dataset.k; const f = k && fieldOf(li.dataset.m || "leads", k); if (!f) return;
+      (leadDrafts[id] ??= {})[k] = readInput(f, e.target);
+      if (k === "leadStatus") { const box = document.querySelector('[data-lf="lostReason"]'); if (box) box.style.display = e.target.value === "Closed Lost" ? "" : "none"; }
+      showDirty();
+    };
+    li.addEventListener("input", onEdit); li.addEventListener("change", onEdit);
+  }
+  const nt = document.getElementById("noteText");
+  if (nt && nt.dataset.note) { const [nm, nid] = nt.dataset.note.split(":"); nt.addEventListener("input", () => { setNoteDraft(nm, nid, nt.value); if (["leads", "contacts"].includes(nm)) showDirty(); }); }
+  const el = S.route === "home" && !S.detail ? document.getElementById("leadActivity") : null;
+  mountLeadActivity(el, el ? leadActivityProps() : null);
+}
+
+// ---------- lead activity & performance (Home, under the dashboard)
+// "Attended" = something this person did on a lead: a status or field change in the lead's
+// timeline, a call attempt, a note or an email (notes). Creating/importing a lead and handing it
+// to someone (owner change) don't count. A lead counts once per date; on different dates, once each.
+const LA_SKIP = /^(Record created|Lead Owner changed)/;
+const LA_COLORS = { "Not Contacted": "#8aa4d6", Prospecting: "#c77700", Engaged: "#4f7be0", Qualified: "#1f9d61", "Negotiation/Proposal Sent": "#7b4dd6", "Closed Won": "#0f7b4a", "Closed Lost": "#d23f3f", Junk: "#8a8f99", Converted: "#0e8f8f" };
+const LA_SPARE = ["#a3134f", "#e08a00", "#2f6fb0", "#5aa36a", "#b05a9e", "#6d7a8c", "#c0563a", "#3a9aa0"];
+const LA_ALL_USERS = "__all";
+function leadActivityData(user, days, fromDate = "", toDate = "") {
+  const today = todayStr();
+  let since = "", until = today;
+  if (days === -1) {
+    let a = fromDate || "", b = toDate || today;
+    if (a && b && a > b) [a, b] = [b, a];
+    since = a; until = b || today;
+  } else if (days > 0) {
+    since = addDays(today, -(days - 1));
+  }
+  const isAll = user === LA_ALL_USERS;
+  const leads = vis("leads"); const byLead = new Map(leads.map(r => [r.id, r]));
+  const todayLeadsCount = leads.filter(r => String(r.createdAt || r.leadCreatedAt || "").slice(0, 10) === today).length;
+  const assignedCount = leads.filter(r => {
+    if (isAll ? !r.owner : r.owner !== user) return false;
+    if (days === 0) return true;
+    const d = String(leadAssignDate(r) || "").slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(d) && (!since || d >= since) && (!until || d <= until);
+  }).length;
+  const perDay = new Map(); // date → Set(lead id)
+  const hit = (id, at) => { const d = String(at || "").slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || (since && d < since) || (until && d > until)) return; let set = perDay.get(d); if (!set) perDay.set(d, (set = new Set())); set.add(id); };
+  for (const r of leads) for (const t of r.timeline || []) if (t && (isAll ? !!t.by : t.by === user) && !LA_SKIP.test(String(t.msg || ""))) hit(r.id, t.at);
+  for (const n of S.data.notes || []) if (n.module === "leads" && (isAll ? !!n.by : n.by === user) && byLead.has(n.recordId)) hit(n.recordId, n.at);
+  const attended = new Set(); perDay.forEach(set => set.forEach(id => attended.add(id)));
+  const statusOf = r => r.leadStatus || "Not Contacted";
+  const counts = new Map(); attended.forEach(id => { const s = statusOf(byLead.get(id)); counts.set(s, (counts.get(s) || 0) + 1); });
+  const order = s => { const i = LEAD_STATUSES.indexOf(s); return i < 0 ? 99 : i; };
+  let spare = 0;
+  const statuses = [...counts].sort((a, b) => order(a[0]) - order(b[0]) || b[1] - a[1]).map(([status, count]) => ({ status, count, color: LA_COLORS[status] || LA_SPARE[spare++ % LA_SPARE.length] }));
+  const lab = d => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
+  // chart: every day in the period (zeros included up to 120 days); "All time" shows only days with activity
+  let chart;
+  if (days === -1 && /^\d{4}-\d{2}-\d{2}$/.test(since) && /^\d{4}-\d{2}-\d{2}$/.test(until)) {
+    const span = dayDiff(until, since) + 1;
+    if (span >= 1 && span <= 120) {
+      chart = [];
+      for (let i = 0; i < span; i++) {
+        const d = addDays(since, i);
+        chart.push({ label: span > 31 ? lab(d) : lab(d).slice(0, 5), count: perDay.get(d)?.size || 0 });
+      }
+    } else {
+      chart = [...perDay].sort((a, b) => a[0].localeCompare(b[0])).map(([date, set]) => ({ label: lab(date), count: set.size }));
+      if (!chart.length) chart = [{ label: lab(until), count: 0 }];
+    }
+  } else if (days > 0) {
+    chart = [];
+    for (let i = days - 1; i >= 0; i--) { const d = addDays(todayStr(), -i); chart.push({ label: lab(d).slice(0, 5), count: perDay.get(d)?.size || 0 }); }
+  } else {
+    chart = [...perDay].sort((a, b) => a[0].localeCompare(b[0])).map(([date, set]) => ({ label: lab(date), count: set.size }));
+    if (!chart.length) chart = [{ label: lab(today), count: 0 }];
+  }
+  let totalTouches = 0; perDay.forEach(set => { totalTouches += set.size; });
+  return { allLeadsCount: leads.length, todayLeadsCount, assignedCount, totalLeads: attended.size, totalTouches, activeDays: perDay.size, statuses, chart };
+}
+function leadActivityProps() {
+  const users = isManagerUp() ? [LA_ALL_USERS, ...new Set([S.me, ...(S.settings.users || [])])] : [S.me]; // a Sales Rep sees only their own
+  if (!users.includes(S.laUser)) S.laUser = S.me;
+  if (S.laDays == null) S.laDays = 30;
+  return {
+    user: S.laUser, users, days: S.laDays, fromDate: S.laFrom || "", toDate: S.laTo || "",
+    ...leadActivityData(S.laUser, S.laDays, S.laFrom || "", S.laTo || ""),
+    onUser: u => { S.laUser = u; scheduleRender(); },
+    onDays: d => {
+      S.laDays = d;
+      if (d === -1 && (!S.laFrom || !S.laTo)) { S.laFrom = S.laFrom || addDays(todayStr(), -6); S.laTo = S.laTo || todayStr(); }
+      scheduleRender();
+    },
+    onFromDate: v => { S.laFrom = v; scheduleRender(); },
+    onToDate: v => { S.laTo = v; scheduleRender(); },
+  };
+}
 
 // ---------- boot
 async function boot() {
   wire();
+  // the signed-in person from the first frame: before the settings load, the placeholder "Me" counted as Admin
+  if (window.HEX_USER) S.me = window.HEX_USER.name;
   const h = location.hash.slice(1);
   if (h && (MODULES[h] || ["home", "activities", "reports", "automation", "settings", "templates", "forecasts"].includes(h))) S.route = h;
   if (["tasks", "meetings", "calls"].includes(S.route)) { S.actTab = S.route; S.route = "activities"; }
@@ -3317,25 +3751,33 @@ function hiMerge(text) { return esc(text).replace(/\{\{\s*(\w+)\s*\}\}/g, '<span
 
 // ---------- Templates page
 function renderTemplates() {
-  const tab = S.tplTab || "whatsapp"; const list = templatesOf(tab);
+  const tplTabs = [["whatsapp", "WhatsApp", "whatsapp"], ["email", "Email", "mail"]].filter(([k]) => canViewSub("templates." + k));
+  if (!tplTabs.length) return `<div class="card empty"><b>No template channels enabled</b>Ask your Admin for access.</div>`;
+  const tab = tplTabs.some(([k]) => k === S.tplTab) ? S.tplTab : tplTabs[0][0];
+  S.tplTab = tab;
+  const list = templatesOf(tab);
+  const subK = "templates." + tab;
+  const canCr = isAdmin() && canCreateSub(subK);
+  const canEd = isAdmin() && canEditSub(subK);
+  const canDl = isAdmin() && canDeleteSub(subK);
   const ctxRec = S.tplCtx ? byId(S.tplCtx.m, S.tplCtx.id) : null; const vals = ctxRec ? mergeValues(S.tplCtx.m, ctxRec) : null;
-  const pickOpts = ["contacts", "leads", "deals", "quotes", "invoices", "cases"].map(m => `<optgroup label="${MODULES[m].label}">${vis(m).slice().sort((a, b) => MODULES[m].title(a).localeCompare(MODULES[m].title(b))).map(r => `<option value="${m}:${r.id}" ${S.tplCtx && S.tplCtx.m === m && S.tplCtx.id === r.id ? "selected" : ""}>${esc(MODULES[m].title(r))}</option>`).join("")}</optgroup>`).join("");
+  const pickOpts = ["contacts", "leads", "deals", "quotes", "invoices", "cases"].filter(canOpen).map(m => `<optgroup label="${MODULES[m].label}">${vis(m).slice().sort((a, b) => MODULES[m].title(a).localeCompare(MODULES[m].title(b))).map(r => `<option value="${m}:${r.id}" ${S.tplCtx && S.tplCtx.m === m && S.tplCtx.id === r.id ? "selected" : ""}>${esc(MODULES[m].title(r))}</option>`).join("")}</optgroup>`).join("");
   const cards = list.map(t => {
     const text = vals ? fillTemplate(t.body, vals) : t.body;
     return `<div class="card tpl"><div class="cardH"><span class="pill ${t.channel === "whatsapp" ? "green" : "blue"}">${esc(t.category || "General")}</span><h3>${esc(t.name)}</h3><span class="sp"></span>
-      <button class="btn sm pri" data-act="tplCopy" data-id="${t.id}">${ic("copy")}Copy</button>${isManagerUp() ? `<button class="iconBtn" data-act="tplEdit" data-id="${t.id}" aria-label="Edit template">${ic("edit")}</button>${isAdmin() ? `<button class="iconBtn" data-act="tplDel" data-id="${t.id}" aria-label="Delete template">${ic("trash")}</button>` : ""}` : ""}</div>
+      <button class="btn sm pri" data-act="tplCopy" data-id="${t.id}">${ic("copy")}Copy</button>${canEd ? `<button class="iconBtn" data-act="tplEdit" data-id="${t.id}" aria-label="Edit template">${ic("edit")}</button>` : ""}${canDl ? `<button class="iconBtn" data-act="tplDel" data-id="${t.id}" aria-label="Delete template">${ic("trash")}</button>` : ""}</div>
       ${t.subject ? `<div class="tplSub"><span class="muted">Subject:</span> ${vals ? esc(fillTemplate(t.subject, vals)) : hiMerge(t.subject)}</div>` : ""}
       <div class="tplBody ${t.channel === "whatsapp" ? "wa" : ""}">${vals ? esc(text).replace(/\*([^*\n]+)\*/g, "<b>$1</b>") : hiMerge(text)}</div></div>`;
   }).join("");
   return `<div class="ph"><div><h1>Templates</h1><div class="muted" style="margin-top:3px">Ready-made messages. Pick a customer to fill in their details, then copy and paste into WhatsApp or your email.</div></div><span class="sp"></span>
-      ${isManagerUp() ? `<button class="btn pri" data-act="tplNew">${ic("plus")}New Template</button>` : ""}</div>
-    <div class="ph"><div class="seg"><button class="${tab === "whatsapp" ? "on" : ""}" data-act="tplTab" data-v="whatsapp">${ic("whatsapp")}WhatsApp (${templatesOf("whatsapp").length})</button><button class="${tab === "email" ? "on" : ""}" data-act="tplTab" data-v="email">${ic("mail")}Email (${templatesOf("email").length})</button></div>
+      ${canCr ? `<button class="btn pri" data-act="tplNew">${ic("plus")}New Template</button>` : ""}</div>
+    <div class="ph"><div class="seg">${tplTabs.map(([k, l, icon]) => `<button class="${tab === k ? "on" : ""}" data-act="tplTab" data-v="${k}">${ic(icon)}${l} (${templatesOf(k).length})</button>`).join("")}</div>
       <span class="sp"></span><label class="who"><span>Fill in details for</span><select class="viewSel" data-change="tplCtx" style="max-width:280px"><option value="">— Show placeholders —</option>${pickOpts}</select></label></div>
-    ${list.length ? `<div class="tplGrid">${cards}</div>` : `<div class="card empty"><b>No ${tab === "whatsapp" ? "WhatsApp" : "email"} templates yet</b>Start with our ready-made set, written for Indian B2B sales and collections.<div style="margin-top:14px"><button class="btn pri" data-act="tplSeed">${ic("plus")}Add starter templates</button></div></div>`}
+    ${list.length ? `<div class="tplGrid">${cards}</div>` : `<div class="card empty"><b>No ${tab === "whatsapp" ? "WhatsApp" : "email"} templates yet</b>Start with our ready-made set, written for Indian B2B sales and collections.<div style="margin-top:14px">${canCr ? `<button class="btn pri" data-act="tplSeed">${ic("plus")}Add starter templates</button>` : ""}</div></div>`}
     <p class="hint" style="margin-top:14px">Words in <span class="mfld">{{double braces}}</span> are filled in automatically from the record — e.g. <span class="mfld">{{FirstName}}</span>, <span class="mfld">{{BalanceDue}}</span>, <span class="mfld">{{UPI}}</span>. Text between *stars* shows in <b>bold</b> on WhatsApp. Anything that can't be filled shows as ____ so you can spot it before sending.</p>`;
 }
 function templateForm(existing) {
-  if (!guard() || !needRole(isManagerUp)) return;
+  if (!guard() || !needRole(isAdmin, "Only an Admin can manage templates.")) return;
   const t = existing ? clone(existing) : { channel: S.tplTab || "whatsapp", category: "General", name: "", subject: "", body: "" };
   openModal(`<div class="mh"><h2>${existing ? "Edit" : "New"} Template</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px"><div class="fg">
@@ -3547,12 +3989,15 @@ function openEmail(m, id, opt = {}) {
 
 // ---------- quote / invoice: totals view, preview, PDF, payments
 function renderPayments(r) {
+  if (!canViewSub("invoices.payments")) return "";
   const ps = (r.payments || []).map((p, i) => [p, i]).sort((a, b) => String(b[0].date).localeCompare(String(a[0].date)));
+  const canPay = !S.readOnly && !isMarketing() && (canCreateSub("invoices.payments") || canEditSub("invoices.payments"));
+  const canDel = !S.readOnly && canDeleteSub("invoices.payments") && (isManagerUp() || r.owner === S.me);
   return `<div class="card sec" id="rel-payments"><div class="cardH"><h3>Payments</h3><span class="pill">${ps.length}</span><span class="sp"></span>
     <span class="muted" style="font-size:12.5px">Paid ${money(paidOf(r))} · Balance ${money(Math.max(0, balanceOf(r)))}</span>
-    ${invStatus(r) !== "Paid" && r.status !== "Cancelled" ? `<button class="btn sm" data-act="recordPayment" data-id="${r.id}">${ic("plus")}Record payment</button>` : ""}</div>
+    ${canPay && invStatus(r) !== "Paid" && r.status !== "Cancelled" ? `<button class="btn sm" data-act="recordPayment" data-id="${r.id}">${ic("plus")}Record payment</button>` : ""}</div>
     ${ps.length ? `<div class="tblWrap"><table class="t"><thead><tr><th class="nos">Date</th><th class="nos num">Amount</th><th class="nos">Mode</th><th class="nos">Reference</th><th class="nos">Recorded by</th><th class="nos"></th></tr></thead><tbody>
-    ${ps.map(([p, i]) => `<tr><td>${esc(fmtDate(p.date))}</td><td class="num"><b>${money(p.amount)}</b></td><td>${pill(p.mode)}</td><td>${esc(p.ref || "—")}</td><td>${ownerChip(p.by)}</td><td>${isAdmin() ? `<button class="iconBtn" data-act="delPayment" data-id="${r.id}" data-i="${i}" aria-label="Delete payment">${ic("trash")}</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="cardB muted">No payments recorded yet.</div>`}</div>`;
+    ${ps.map(([p, i]) => `<tr><td>${esc(fmtDate(p.date))}</td><td class="num"><b>${money(p.amount)}</b></td><td>${pill(p.mode)}</td><td>${esc(p.ref || "—")}</td><td>${ownerChip(p.by)}</td><td>${canDel ? `<button class="iconBtn" data-act="delPayment" data-id="${r.id}" data-i="${i}" aria-label="Delete payment">${ic("trash")}</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="cardB muted">No payments recorded yet.</div>`}</div>`;
 }
 const PAY_MODES = ["UPI", "Bank transfer (NEFT/RTGS/IMPS)", "Cash", "Cheque", "Card", "Other"];
 async function downloadDocPdf(m, id) {
@@ -3598,10 +4043,11 @@ const fmtSize = b => !b ? "" : b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).to
 const ASSET_TYPES = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", csv: "text/csv", txt: "text/plain", md: "text/markdown", json: "application/json", mp4: "video/mp4", webm: "video/webm" };
 function renderAttachments(pm, rec) {
   const list = relRows("attachments", pm, rec.id);
-  const can = S.mode === "demo" || S.assetsOk;
+  const can = (S.mode === "demo" || S.assetsOk) && (canCreate(pm) || canEdit(pm, rec));
+  const canDel = !S.readOnly && isAdmin(); // only an Admin deletes files (migration 0013)
   return `<div class="card sec" id="rel-attachments"><div class="cardH"><h3>Attachments</h3><span class="pill">${list.length}</span><span class="sp"></span>
-    ${can ? `<label class="btn sm">${ic("upload")}Attach file<input type="file" hidden multiple data-change="attUpload" data-m="${pm}" data-id="${rec.id}"></label>` : `<span class="muted" style="font-size:12px">Only editors can attach files</span>`}</div>
-    ${list.length ? `<div class="mini cardB">${list.map(a => `<div class="row">${ic(/^image\//.test(a.type) ? "eye" : "file")}<span class="sp">${window.HEX_SIGN ? `<a data-act="openAtt" data-id="${a.id}">${esc(a.name)}</a>` : `<a href="${esc(safeLink(a.url) || "/_blob/" + encodeURIComponent(a.assetId || ""))}" target="_blank" rel="noopener">${esc(a.name)}</a>`}<br><small class="muted">${fmtSize(a.size)} · ${esc(a.by)} · ${esc(fmtAgo(a.at))}</small></span>${isAdmin() ? `<button class="iconBtn" data-act="delAtt" data-id="${a.id}" aria-label="Delete file">${ic("trash")}</button>` : ""}</div>`).join("")}</div>`
+    ${can ? `<label class="btn sm">${ic("upload")}Attach file<input type="file" hidden multiple data-change="attUpload" data-m="${pm}" data-id="${rec.id}"></label>` : `<span class="muted" style="font-size:12px">Only permitted editors can attach files</span>`}</div>
+    ${list.length ? `<div class="mini cardB">${list.map(a => `<div class="row">${ic(/^image\//.test(a.type) ? "eye" : "file")}<span class="sp">${window.HEX_SIGN ? `<a data-act="openAtt" data-id="${a.id}">${esc(a.name)}</a>` : `<a href="${esc(safeLink(a.url) || "/_blob/" + encodeURIComponent(a.assetId || ""))}" target="_blank" rel="noopener">${esc(a.name)}</a>`}<br><small class="muted">${fmtSize(a.size)} · ${esc(a.by)} · ${esc(fmtAgo(a.at))}</small></span>${canDel ? `<button class="iconBtn" data-act="delAtt" data-id="${a.id}" aria-label="Delete file">${ic("trash")}</button>` : ""}</div>`).join("")}</div>`
       : `<div class="cardB muted">No files yet. Attach PDFs, images, CSV or text files (up to 20 MB each) — signed POs, KYC documents, proposals.</div>`}</div>`;
 }
 async function uploadAttachments(el) {
@@ -3615,7 +4061,9 @@ async function uploadAttachments(el) {
       let rec = { id: uid("att"), module: m, recordId: id, name: f.name, size: f.size, type, by: S.me, at: nowStr() };
       if (S.mode === "demo") rec.url = URL.createObjectURL(f);
       else { if (!assets) { toast("Uploading isn't available for you here", true); return; } toast(`Uploading ${f.name}…`); const res = await assets.upload(f, { type }); rec.assetId = res.id; rec.size = res.sizeBytes; }
-      Store.put("attachments", rec); toast(`Attached ${f.name}`);
+      Store.put("attachments", rec);
+      if (type === "application/pdf" || /\.pdf$/i.test(f.name)) Store.put("notes", { id: uid("not"), module: m, recordId: id, kind: "attachment", text: `📄 PDF attached: ${f.name}\nAttached by: ${S.me}\nDate & Time: ${fmtDT(rec.at)}`, by: S.me, at: rec.at });
+      toast(`Attached ${f.name}`);
     } catch (e) {
       console.warn(e);
       const msg = { too_large: "is too large (20 MB max)", unsupported_type: "is a file type that can't be stored", quota_or_state: "couldn't be stored — storage is full", rate_limited: "— too many uploads, wait a moment" }[e && e.code] || "couldn't be uploaded";
@@ -3647,8 +4095,10 @@ const canEditAuto = () => isManagerUp() && !S.readOnly;
 
 // ---------- Automation page with tabs
 function renderAutomation() {
-  const tab = S.autoTab || "workflows";
-  const tabs = [["workflows", "Workflow Rules"], ["assign", "Assignment Rules"], ["scoring", "Scoring Rules"], ["webforms", "Web Forms"]];
+  const tabs = [["workflows", "Workflow Rules"], ["assign", "Assignment Rules"], ["scoring", "Scoring Rules"], ["webforms", "Web Forms"]].filter(([k]) => canViewSub("automation." + k));
+  if (!tabs.length) return `<div class="card empty"><b>No automation tabs enabled</b>Ask your Admin for access.</div>`;
+  const tab = tabs.some(([k]) => k === S.autoTab) ? S.autoTab : tabs[0][0];
+  S.autoTab = tab;
   const body = tab === "assign" ? renderAssign() : tab === "scoring" ? renderScoring() : tab === "webforms" ? renderWebForms() : renderWorkflows();
   return `<div class="ph"><h1>Automation</h1>${isManagerUp() ? "" : `<span class="pill amber">View only — ask a Manager or Admin to change rules</span>`}</div>
     <div class="card" style="margin-bottom:14px"><div class="tabs">${tabs.map(([k, l]) => `<button class="${tab === k ? "on" : ""}" data-act="autoTab" data-v="${k}">${l}</button>`).join("")}</div></div>${body}`;
@@ -3657,15 +4107,17 @@ function renderAutomation() {
 // ---------- assignment rules
 function renderAssign() {
   const users = S.settings.users || [];
+  const canEd = canEditAuto() && (canCreateSub("automation.assign") || canEditSub("automation.assign"));
   return ASSIGN_MODULES.map(m => {
-    const c = assignCfg(m); const pool = (c.users || []).filter(u => users.includes(u)); const nextUser = pool.length ? pool[(Number(c.next) || 0) % pool.length] : "";
-    return `<div class="card sec"><div class="cardH"><h3>New ${esc(MODULES[m].label.toLowerCase())}</h3><span class="pill ${c.mode === "off" ? "" : "green"}">${c.mode === "off" ? "Off" : c.mode === "rules" ? "Rules + round robin" : "Round robin"}</span><span class="sp"></span>${nextUser && c.mode !== "off" ? `<span class="muted" style="font-size:12.5px">Next in line: <b>${esc(nextUser)}</b></span>` : ""}${canEditAuto() ? `<button class="btn sm" data-act="editAssign" data-m="${m}">${ic("edit")}Edit</button>` : ""}</div>
+    const c = assignCfg(m); const pool = (c.users || []).filter(u => users.includes(u) && isUserActive(u)); const nextUser = pool.length ? pool[(Number(c.next) || 0) % pool.length] : "";
+    return `<div class="card sec"><div class="cardH"><h3>New ${esc(MODULES[m].label.toLowerCase())}</h3><span class="pill ${c.mode === "off" ? "" : "green"}">${c.mode === "off" ? "Off" : c.mode === "rules" ? "Rules + round robin" : "Round robin"}</span><span class="sp"></span>${nextUser && c.mode !== "off" ? `<span class="muted" style="font-size:12.5px">Next in line: <b>${esc(nextUser)}</b></span>` : ""}${canEd ? `<button class="btn sm" data-act="editAssign" data-m="${m}">${ic("edit")}Edit</button>` : ""}</div>
       <div class="cardB"><div class="rule">${c.mode === "off" ? `New ${esc(MODULES[m].label.toLowerCase())} are owned by whoever creates them.` : `${(c.rules || []).length ? `First, matching rules decide: ${(c.rules || []).map(x => `<div>• if <code>${esc(fieldOf(m, x.field)?.l || x.field)}</code> ${esc(x.op)} <code>${esc(x.value)}</code> → <b>${esc(x.user)}</b></div>`).join("")}Otherwise, records` : "Records"} rotate between <b>${pool.map(esc).join(", ") || "nobody yet"}</b>.`}</div>
       <p class="hint" style="margin-bottom:0">Applies to records created from forms (choose “Auto-assign” as owner), web forms and CSV imports without an owner column.</p></div></div>`;
   }).join("");
 }
 function assignForm(m) {
   if (!guard() || !needRole(isManagerUp)) return;
+  if (!canCreateSub("automation.assign") && !canEditSub("automation.assign")) { toast("You don't have permission to edit assignment rules.", true); return; }
   const c = clone(assignCfg(m)); c.rules = c.rules || []; c.users = c.users || [];
   const draw = () => {
     $("#asBody").innerHTML = `<div class="fi"><label>Mode</label><select id="asMode"><option value="off" ${c.mode === "off" ? "selected" : ""}>Off — creator owns the record</option><option value="roundrobin" ${c.mode === "roundrobin" ? "selected" : ""}>Round robin between selected users</option><option value="rules" ${c.mode === "rules" ? "selected" : ""}>Rules first, then round robin</option></select></div>
@@ -3689,7 +4141,8 @@ function assignForm(m) {
 function renderScoring() {
   const m = S.scoreMod || "leads"; const rules = (S.settings.scoring || []).filter(x => x.module === m);
   const top = vis(m).map(r => [r, scoreOf(m, r)]).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  return `<div class="ph"><div class="seg">${SCORE_MODULES.map(k => `<button class="${k === m ? "on" : ""}" data-act="scoreMod" data-v="${k}">${MODULES[k].label}</button>`).join("")}</div><span class="sp"></span>${canEditAuto() ? `<button class="btn pri" data-act="editScoring" data-m="${m}">${ic("edit")}Edit rules</button>` : ""}</div>
+  const canEd = canEditAuto() && (canCreateSub("automation.scoring") || canEditSub("automation.scoring"));
+  return `<div class="ph"><div class="seg">${SCORE_MODULES.map(k => `<button class="${k === m ? "on" : ""}" data-act="scoreMod" data-v="${k}">${MODULES[k].label}</button>`).join("")}</div><span class="sp"></span>${canEd ? `<button class="btn pri" data-act="editScoring" data-m="${m}">${ic("edit")}Edit rules</button>` : ""}</div>
     <div class="grid2"><div class="card"><div class="cardH"><h3>Rules for ${esc(MODULES[m].label)}</h3><span class="pill">${rules.length}</span></div><div class="cardB mini">
       ${rules.map(x => `<div class="row"><span class="sp">If <code>${esc(fieldOf(m, x.field)?.l || x.field)}</code> ${esc(x.op)} ${["is empty", "is not empty"].includes(x.op) ? "" : `<code>${esc(x.value)}</code>`}</span><b style="color:${Number(x.points) < 0 ? "var(--bad)" : "var(--ok)"}">${Number(x.points) > 0 ? "+" : ""}${Number(x.points)}</b></div>`).join("") || `<div class="muted">No scoring rules yet. Add rules to rank your ${esc(MODULES[m].label.toLowerCase())} by how promising they are.</div>`}</div></div>
     <div class="card"><div class="cardH"><h3>Highest scores now</h3></div><div class="cardB mini">${rules.length ? top.map(([r, s]) => `<div class="row"><span class="sp">${showVal(m, r, "_title")}<br><small class="muted">${esc(MODULES[m].sub(r))}</small></span>${scoreChip(s)}</div>`).join("") : `<div class="muted">Scores appear once rules exist.</div>`}</div></div></div>
@@ -3697,6 +4150,7 @@ function renderScoring() {
 }
 function scoringForm(m) {
   if (!guard() || !needRole(isManagerUp)) return;
+  if (!canCreateSub("automation.scoring") && !canEditSub("automation.scoring")) { toast("You don't have permission to edit scoring rules.", true); return; }
   let rules = clone((S.settings.scoring || []).filter(x => x.module === m));
   const draw = () => {
     $("#scBody").innerHTML = rules.map((x, i) => `<div class="act" style="grid-template-columns:1fr 110px 1fr 90px auto"><select data-ri="${i}" data-rf="field">${ruleFields(m).map(f => `<option value="${f.k}" ${f.k === x.field ? "selected" : ""}>${esc(f.l)}</option>`).join("")}</select><select data-ri="${i}" data-rf="op">${OPS.map(o => `<option ${o === x.op ? "selected" : ""}>${o}</option>`).join("")}</select>${valueInput(m, x.field, x.value, `data-ri="${i}" data-rf="value"`)}<input type="number" data-ri="${i}" data-rf="points" value="${esc(x.points)}" title="Points (use minus for negative)"><button class="iconBtn" data-rdel="${i}" aria-label="Remove rule">${ic("trash")}</button></div>`).join("") + `<button class="btn sm" id="scAdd">${ic("plus")}Add rule</button>`;
@@ -3721,16 +4175,20 @@ const WF_FIELDS = () => MODULES.leads.fields.filter(f => !["owner", "auto", "loo
 function renderWebForms() {
   const forms = S.data.webforms;
   const endpoint = S.settings.webFormEndpoint || !wfLocal();
-  return `<div class="ph"><div class="muted">Put a form on your website; every submission becomes a new lead, auto-assigned and scored.</div><span class="sp"></span>${canEditAuto() ? `<button class="btn pri" data-act="wfNewForm">${ic("plus")}Create Web Form</button>` : ""}</div>
+  const canCr = canEditAuto() && canCreateSub("automation.webforms");
+  const canEd = canEditAuto() && canEditSub("automation.webforms");
+  const canDl = canDeleteSub("automation.webforms");
+  return `<div class="ph"><div class="muted">Put a form on your website; every submission becomes a new lead, auto-assigned and scored.</div><span class="sp"></span>${canCr ? `<button class="btn pri" data-act="wfNewForm">${ic("plus")}Create Web Form</button>` : ""}</div>
     ${endpoint ? "" : `<div class="banner" style="border-radius:8px;margin-bottom:14px">Your website can send submissions here once HEX CRM is deployed (e.g. on Vercel) — until then, use <b>Preview & test</b> to try a form, and the <b>Embed code</b> is ready to paste.</div>`}
     <div class="card">${forms.map(f => {
       const subs = S.data.leads.filter(l => l.webFormId === f.id).length;
       return `<div class="wf">${ic("form")}<div class="body"><div class="t">${esc(f.name)}</div><div class="rule">${(f.fields || []).length} fields · lead source <code>${esc(f.source || "Web Form")}</code>${f.campaignId ? ` · campaign <code>${esc(lookupName("campaigns", f.campaignId))}</code>` : ""} · ${subs} lead${subs === 1 ? "" : "s"} captured</div></div>
-        <button class="btn sm" data-act="wfTest" data-id="${f.id}">${ic("eye")}Preview & test</button><button class="btn sm" data-act="wfEmbed" data-id="${f.id}">${ic("copy")}Embed code</button>${canEditAuto() ? `<button class="btn sm" data-act="wfEditForm" data-id="${f.id}">${ic("edit")}Edit</button>${isAdmin() ? `<button class="iconBtn" data-act="wfDelForm" data-id="${f.id}" aria-label="Delete form">${ic("trash")}</button>` : ""}` : ""}</div>`;
+        <button class="btn sm" data-act="wfTest" data-id="${f.id}">${ic("eye")}Preview & test</button><button class="btn sm" data-act="wfEmbed" data-id="${f.id}">${ic("copy")}Embed code</button>${canEd ? `<button class="btn sm" data-act="wfEditForm" data-id="${f.id}">${ic("edit")}Edit</button>` : ""}${canDl ? `<button class="iconBtn" data-act="wfDelForm" data-id="${f.id}" aria-label="Delete form">${ic("trash")}</button>` : ""}</div>`;
     }).join("") || `<div class="empty"><b>No web forms yet</b>Create a “Contact us” form for your website in a minute.</div>`}</div>`;
 }
 function webFormForm(existing) {
   if (!guard() || !needRole(isManagerUp)) return;
+  if (existing ? !canEditSub("automation.webforms") : !canCreateSub("automation.webforms")) { toast("You don't have permission to modify web forms.", true); return; }
   const f = existing ? wfNorm(clone(existing)) : { name: "Website enquiry form", fields: ["fullName", "company", "email", "phone", "description"], required: ["fullName", "email"], source: "Web Form", campaignId: "", button: "Send enquiry", thanks: "Thank you! Our team will get in touch within one business day." };
   openModal(`<div class="mh"><h2>${existing ? "Edit" : "Create"} Web Form</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px"><div class="fg">
@@ -3808,8 +4266,10 @@ document.getElementById("hexcrm-${f.id}").addEventListener("submit", function (e
 
 // ---------- Settings page with tabs
 function renderSettings() {
-  const tab = S.setTab || "company";
-  const tabs = [["company", "Company & invoicing"], ["users", "Users & roles"], ["pipelines", "Pipelines"], ["fields", "Custom fields"], ["data", "Data"]];
+  const tabs = [["company", "Company & invoicing"], ["users", "Users & roles"], ["pipelines", "Pipelines"], ["fields", "Custom fields"], ["data", "Data"]].filter(([k]) => canViewSub("settings." + k));
+  if (!tabs.length) return `<div class="card empty"><b>No settings tabs enabled</b>Ask your Admin for access.</div>`;
+  const tab = tabs.some(([k]) => k === S.setTab) ? S.setTab : tabs[0][0];
+  S.setTab = tab;
   const body = { company: setCompany, users: setUsers, pipelines: setPipelines, fields: setFields, data: setData }[tab]();
   return `<div class="ph"><h1>Settings</h1>${isAdmin() ? "" : `<span class="pill amber">${esc(myRole())} — some settings are Admin-only</span>`}</div>
     <div class="card" style="margin-bottom:14px"><div class="tabs">${tabs.map(([k, l]) => `<button class="${tab === k ? "on" : ""}" data-act="setTab" data-v="${k}">${l}</button>`).join("")}</div></div>${body}`;
@@ -3915,7 +4375,7 @@ function autoAssignPlan() {
   const today = todayStr();
   const newToday = S.data.leads.filter(r => String(r.createdAt || "").slice(0, 10) === today);
   const todo = newToday.filter(r => !r.owner);
-  const reps = (S.settings.users || []).filter(u => roleOf(u) === "Sales Rep");
+  const reps = (S.settings.users || []).filter(u => roleOf(u) === "Sales Rep" && isUserActive(u));
   const load = new Map(reps.map(u => [u, newToday.filter(r => r.owner === u).length]));
   const before = new Map(load);
   const speaks = (u, l) => (profileOf(u).languages || []).includes(l);
@@ -3952,7 +4412,7 @@ function autoAssignLeads() {
   const n = P.moves.length;
   const tile = (label, v, cls = "") => `<div class="aaTile ${cls}"><span>${label}</span><b>${v}</b></div>`;
   const body = !P.newToday.length ? `<div class="empty"><b>No new leads today yet</b>Run this after today's leads come in from the Google Sheet.</div>`
-    : !P.reps.length ? `<div class="empty"><b>No Sales Reps to assign to</b>Add Sales Reps with their languages and state in Settings → Users & roles.</div>`
+    : !P.reps.length ? `<div class="empty"><b>No active Sales Reps to assign to</b>Add or set Sales Reps to Active in Settings → Users &amp; roles.</div>`
     : !P.todo.length ? `<div class="empty"><b>All ${P.newToday.length} of today's leads already have an owner</b>Nothing to assign.</div>`
     : `<h4 class="aaH">By state</h4><div class="tblWrap"><table class="items aaT"><thead><tr><th>State</th><th class="num">Leads</th><th>Matched by</th><th>Matching reps</th><th>Will go to</th></tr></thead><tbody>${stateRows}${unRows}</tbody></table></div>
        <h4 class="aaH">By rep (today)</h4><div class="tblWrap"><table class="items aaT"><thead><tr><th>Sales Rep</th><th class="num">Had</th><th class="num">New</th><th class="num">Total</th></tr></thead><tbody>${repRows}</tbody></table></div>
@@ -3964,6 +4424,13 @@ function autoAssignLeads() {
   $("#aaGo").onclick = () => {
     if (!guard()) return;
     const fresh = autoAssignPlan(); // someone may have assigned some meanwhile
+    if (isMarketing()) { // Marketing can't edit leads: the database assigns them (unowned leads only, Sales Reps only)
+      const moves = fresh.moves.filter(([r]) => !byId("leads", r.id)?.owner).map(([r, u]) => ({ id: r.id, owner: u }));
+      if (!window.HEX_ASSIGN_LEADS) { toast("Auto-assign isn't available here", true); return; }
+      $("#aaGo").disabled = true;
+      window.HEX_ASSIGN_LEADS(moves).then(n => { closeModal(); toast(`Assigned ${n} lead${n === 1 ? "" : "s"} to ${new Set(moves.map(x => x.owner)).size} reps`); }, e => { $("#aaGo") && ($("#aaGo").disabled = false); toast(e.message || "Couldn't assign the leads", true); });
+      return;
+    }
     let done = 0;
     for (const [r, u] of fresh.moves) {
       const cur = byId("leads", r.id); if (!cur || cur.owner) continue;
@@ -4009,31 +4476,99 @@ function setCompany() {
       ${inp("webFormEndpoint", "Web form endpoint (optional: leave blank to use this site)", "https://your-crm.vercel.app/api/web-form", "w")}
     </div>${isAdmin() ? `<div style="display:flex;justify-content:flex-end;margin-top:14px;gap:8px"><button class="btn" data-act="sampleInvoice">${ic("eye")}Preview an invoice</button><button class="btn pri" data-act="saveCompany">Save settings</button></div>` : ""}</div></div></div>`;
 }
+const permExpSet = () => S.permExpanded || (S.permExpanded = new Set());
+const permRoleVal = () => (["Admin", ...PERM_ROLES].includes(S.permRole) ? S.permRole : "Admin");
+const permSource = () => (S.permDirty && S.permDraft ? S.permDraft : S.settings);
+function ensurePermDraft() {
+  if (S.permDirty && S.permDraft) return S.permDraft;
+  const ra = {};
+  for (const r of PERM_ROLES) {
+    ra[r] = {};
+    for (const t of ACCESS_TREE) for (const s of t.subs) ra[r][s.k] = { ...permCrud(r, s.k, S.settings) };
+  }
+  S.permDraft = { roleAccess: ra, rolePerms: clone(S.settings.rolePerms || {}) };
+  return S.permDraft;
+}
+function renderPermMatrix() {
+  // Only an Admin can grant or remove permissions via checking/unchecking the UI checkboxes.
+  if (!isAdmin()) return "";
+  const selRole = permRoleVal();
+  const isAdmSel = selRole === "Admin";
+  const exp = permExpSet();
+  const src = permSource();
+  const allExpanded = ACCESS_TREE.every(t => exp.has(t.k));
+  const dirty = !!S.permDirty;
+  const cell = (k, op, on, indet, dis, label) =>
+    `<td class="pmCell"><input type="checkbox" class="permChk" data-change="permDraft" data-r="${esc(selRole)}" data-k="${esc(k)}" data-op="${op}" ${on ? "checked" : ""} ${indet ? 'data-indet="1"' : ""} ${dis ? "disabled" : ""} aria-label="${esc(selRole)} ${esc(op)} access for ${esc(label)}"></td>`;
+  const rows = ACCESS_TREE.map(t => {
+    const isExp = exp.has(t.k);
+    const parentCells = isAdmSel
+      ? PERM_OPS.map(([op]) => cell(t.k, op, true, false, true, t.l)).join("")
+      : (() => {
+          const subPerms = t.subs.map(s => permCrud(selRole, s.k, src));
+          return PERM_OPS.map(([op]) => {
+            const all = subPerms.every(p => p[op]);
+            const some = subPerms.some(p => p[op]);
+            return cell(t.k, op, all, some && !all, t.subs.every(s => lockedOps(selRole, s.k).includes(op)), t.l);
+          }).join("");
+        })();
+    const childRows = isExp ? t.subs.map(s => {
+      const cells = isAdmSel
+        ? PERM_OPS.map(([op]) => cell(s.k, op, true, false, true, s.l)).join("")
+        : (() => {
+            const p = permCrud(selRole, s.k, src);
+            return PERM_OPS.map(([op]) => cell(s.k, op, p[op], false, lockedOps(selRole, s.k).includes(op), s.l)).join("");
+          })();
+      return `<tr class="permSub" data-parent="${esc(t.k)}"><td class="pmName"><span class="pmSubLbl">${esc(s.l)}</span></td>${cells}</tr>`;
+    }).join("") : "";
+    return `<tr class="permParent" data-tab="${esc(t.k)}"><td class="pmName"><button type="button" class="permExp" data-act="permToggle" data-k="${esc(t.k)}" aria-expanded="${isExp}" aria-label="${isExp ? "Collapse" : "Expand"} ${esc(t.l)}">${isExp ? "▾" : "▸"}</button><b>${esc(t.l)}</b><span class="pmCnt">${t.subs.length}</span></td>${parentCells}</tr>${childRows}`;
+  }).join("");
+  return `<div class="card"><div class="cardH"><h3>User &amp; Role Access Management</h3>${dirty ? `<span class="pill amber">Unsaved changes</span>` : ""}<span class="sp"></span>
+      <label class="pmRoleLbl"><span>Role</span><select class="viewSel" data-change="permRole" aria-label="Select role">${["Admin", ...PERM_ROLES].map(r => `<option value="${esc(r)}" ${r === selRole ? "selected" : ""}>${esc(r)}</option>`).join("")}</select></label>
+      <button type="button" class="btn sm" data-act="permExpandAll">${allExpanded ? "Collapse all" : "Expand all"}</button>
+      <button type="button" class="btn sm" data-act="permCancel" ${dirty ? "" : "disabled"}>Cancel</button>
+      <button type="button" class="btn sm pri" data-act="permSave" ${dirty ? "" : "disabled"}>Save Changes</button></div>
+    <div class="cardB"><div class="tblWrap"><table class="items permTbl permMatrix">
+      <thead>
+        <tr><th rowspan="2" class="pmNameH">Tab / Submodule</th><th colspan="4" class="grpH">${esc(selRole.toUpperCase())}</th></tr>
+        <tr>${PERM_OPS.map(([, l]) => `<th class="pmOp">${esc(l)}</th>`).join("")}</tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table></div>
+    <div class="permBar">
+      <p class="hint" style="margin:0;flex:1">${isAdmSel ? "Admin always has full View, Create, Edit, and Delete access. Select Manager or Sales Rep from the Role dropdown to check or uncheck permissions." : `Only an Admin can grant or remove permissions for <b>${esc(selRole)}</b> by checking and unchecking the boxes above. Greyed-out boxes are changes this role can never make. Unchecking View on all submodules hides the parent tab automatically.`}</p>
+      <button type="button" class="btn" data-act="permCancel" ${dirty ? "" : "disabled"}>Cancel</button>
+      <button type="button" class="btn pri" data-act="permSave" ${dirty ? "" : "disabled"}>Save Changes</button>
+    </div></div></div>`;
+}
 function setUsers() {
   const st = S.settings;
-  return `<div class="grid2"><div class="card"><div class="cardH"><h3>Users & roles</h3><span class="pill">${(st.users || []).length}</span></div><div class="cardB users">
+  return `<div class="usersStack"><div class="card"><div class="cardH"><h3>Users & roles</h3><span class="pill">${(st.users || []).length}</span></div><div class="cardB users">
     ${(st.users || []).map(u => `<div class="u">${avatar(u)}<span class="sp">${esc(u)}${u === S.me ? ' <span class="pill blue">You</span>' : ""}${profileLine(u)}</span>
       ${isAdmin() && window.HEX_SETPROFILE ? `<button class="iconBtn" data-act="editProfile" data-v="${esc(u)}" aria-label="Languages and states" title="Languages and states">${ic("edit")}</button>` : ""}
-      <select data-change="setRole" data-u="${esc(u)}" ${isAdmin() ? "" : "disabled"} aria-label="Role">${ROLES.map(r => `<option ${r === roleOf(u) ? "selected" : ""}>${r}</option>`).join("")}</select>
+      <select data-change="setRole" data-u="${esc(u)}" ${isAdmin() && u !== S.me ? "" : "disabled"} aria-label="Role">${ROLES.map(r => `<option ${r === roleOf(u) ? "selected" : ""}>${r}</option>`).join("")}</select>
+      <select class="uStatus${isUserActive(u) ? "" : " off"}" data-change="setUserStatus" data-u="${esc(u)}" ${isAdmin() ? "" : "disabled"} aria-label="Auto-assign status"><option value="Active" ${isUserActive(u) ? "selected" : ""}>Active</option><option value="Inactive" ${!isUserActive(u) ? "selected" : ""}>Inactive</option></select>
       <span class="muted" style="font-size:12px;width:80px;text-align:right">${MOD_KEYS.reduce((s, m) => s + S.data[m].filter(r => r.owner === u).length, 0)} records</span>
-      ${isAdmin() && window.HEX_RESETPW && u !== S.me ? `<button class="iconBtn" data-act="resetPw" data-v="${esc(u)}" aria-label="Reset password" title="Reset password">${ic("lock")}</button>` : ""}${isAdmin() && (st.users || []).length > 1 ? `<button class="iconBtn" data-act="delUser" data-v="${esc(u)}" aria-label="Remove user">${ic("trash")}</button>` : ""}</div>`).join("")}
+      ${isAdmin() && window.HEX_RESETPW && u !== S.me ? `<button class="iconBtn" data-act="resetPw" data-v="${esc(u)}" aria-label="Reset password" title="Reset password">${ic("lock")}</button>` : ""}${isAdmin() && (st.users || []).length > 1 && u !== S.me ? `<button class="iconBtn" data-act="delUser" data-v="${esc(u)}" aria-label="Remove user">${ic("trash")}</button>` : ""}</div>`).join("")}
     ${isAdmin() && window.HEX_INVITE ? `<div class="noteBox" style="margin-top:10px;flex-wrap:wrap"><input id="newUser" class="q" style="flex:1;min-width:160px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Full name"><input id="newEmail" type="email" class="q" style="flex:1;min-width:180px;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Work email"><select id="newRole" style="border:1px solid var(--line);border-radius:7px">${ROLES.map(r => `<option ${r === "Sales Rep" ? "selected" : ""}>${r}</option>`).join("")}</select><div class="newProfile">${langPicker("newLangs")}${statePicker("newStates")}<button class="btn pri" data-act="inviteUser">${ic("send")}Invite</button></div></div><p class="hint">Languages and the states they cover are needed for every new user. You get a temporary password to give them; they choose their own when they first sign in.</p>` : ""}
     ${isAdmin() && !window.HEX_INVITE ? `<div class="noteBox" style="margin-top:10px"><input id="newUser" class="q" style="flex:1;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px" placeholder="Full name of a teammate"><select id="newRole" style="border:1px solid var(--line);border-radius:7px">${ROLES.map(r => `<option ${r === "Sales Rep" ? "selected" : ""}>${r}</option>`).join("")}</select><button class="btn" data-act="addUser">${ic("plus")}Add</button></div>` : ""}</div></div>
-    <div class="card"><div class="cardH"><h3>What each role can do</h3></div><div class="cardB">
-      <table class="items"><thead><tr><th></th><th>Admin</th><th>Manager</th><th>Sales Rep</th></tr></thead><tbody>
-      ${[["See everyone's records", 1, 1, 0], ["Edit & delete others' records", 1, 1, 0], ["Automation, templates, targets", 1, 1, 0], ["Products & campaigns", 1, 1, 0], ["Pipelines", 1, 1, 0], ["Company, users, roles, fields", 1, 0, 0]].map(([l, a, b, c]) => `<tr><td>${l}</td>${[a, b, c].map(x => `<td>${x ? "✅" : "—"}</td>`).join("")}</tr>`).join("")}</tbody></table>
-      <p class="hint">Sales Reps see only the leads, contacts, accounts, deals, quotes, invoices, cases and activities they own. They can use products and campaigns but not change them. Each person signs in with their own email and password, and these rules are enforced by the database, not just the screen.</p></div></div></div>`;
+    ${renderPermMatrix()}</div>`;
 }
 function setPipelines() {
-  const can = isManagerUp();
-  return `<div class="ph"><div class="muted">Run different sales processes side by side — e.g. direct sales and partner/channel deals — each with its own stages.</div><span class="sp"></span>${can ? `<button class="btn pri" data-act="editPipe">${ic("plus")}New Pipeline</button>` : ""}</div>
-    <div class="card">${pipelines().map(p => { const n = S.data.deals.filter(d => pipeIdOf(d) === p.id); const open = n.filter(isOpenDeal); return `<div class="wf">${ic("deals")}<div class="body"><div class="t">${esc(p.name)} ${p.id === pipelines()[0].id ? `<span class="pill">Default</span>` : ""}</div>
+  const canCr = isManagerUp() && canCreateSub("settings.pipelines");
+  const canEd = isManagerUp() && canEditSub("settings.pipelines");
+  const canDl = canDeleteSub("settings.pipelines");
+  return `<div class="ph"><div class="muted">Run different sales processes side by side — e.g. direct sales and partner/channel deals — each with its own stages.</div><span class="sp"></span>${canCr ? `<button class="btn pri" data-act="editPipe">${ic("plus")}New Pipeline</button>` : ""}</div>
+    <div class="card">${pipelines().map(p => {
+    const n = S.data.deals.filter(d => pipeIdOf(d) === p.id); const open = n.filter(isOpenDeal); return `<div class="wf">${ic("deals")}<div class="body"><div class="t">${esc(p.name)} ${p.id === pipelines()[0].id ? `<span class="pill">Default</span>` : ""}</div>
       <div class="pipeStages">${p.stages.map((x, i) => `<span class="pill" style="background:${STAGE_PALETTE[i % STAGE_PALETTE.length]}22;color:${STAGE_PALETTE[i % STAGE_PALETTE.length]}">${esc(x.name)} · ${Number(x.prob) || 0}%</span>`).join("<span class='muted'>›</span>")}<span class="muted">›</span>${pill("Closed Won")}${pill("Closed Lost")}</div>
       <div class="rule" style="margin-top:6px">${n.length} deals · ${open.length} open worth ${money(open.reduce((s, d) => s + (Number(d.amount) || 0), 0), 1)}</div></div>
-      ${can ? `<button class="btn sm" data-act="editPipe" data-id="${esc(p.id)}">${ic("edit")}Edit</button>${pipelines().length > 1 && isAdmin() ? `<button class="iconBtn" data-act="delPipe" data-id="${esc(p.id)}" aria-label="Delete pipeline">${ic("trash")}</button>` : ""}` : ""}</div>`; }).join("")}</div>`;
+      ${canEd ? `<button class="btn sm" data-act="editPipe" data-id="${esc(p.id)}">${ic("edit")}Edit</button>` : ""}${pipelines().length > 1 && canDl ? `<button class="iconBtn" data-act="delPipe" data-id="${esc(p.id)}" aria-label="Delete pipeline">${ic("trash")}</button>` : ""}</div>`;
+  }).join("")}</div>`;
 }
 function pipeForm(pid) {
   if (!guard() || !needRole(isManagerUp)) return;
+  if (pid ? !canEditSub("settings.pipelines") : !canCreateSub("settings.pipelines")) { toast("You don't have permission to modify pipelines.", true); return; }
   const ex = pid ? pipeById(pid) : null;
   const p = ex ? clone(ex) : { id: "", name: "Partner / Channel Sales", stages: [{ name: "Partner Registered", prob: 10 }, { name: "Joint Discovery", prob: 30 }, { name: "Solution Proposed", prob: 60 }, { name: "Commercials Agreed", prob: 85 }] };
   const draw = () => {
@@ -4056,7 +4591,8 @@ function pipeForm(pid) {
     if (p.stages.some(x => /^closed/i.test(x.name))) { toast("Stage names can't start with “Closed” — those are added automatically", true); return; }
     if (new Set(p.stages.map(x => x.name)).size !== p.stages.length) { toast("Each stage needs a different name", true); return; }
     const list = clone(pipelines());
-    if (ex) { const oldNames = ex.stages.map(x => x.name); list[list.findIndex(x => x.id === ex.id)] = p;
+    if (ex) {
+      const oldNames = ex.stages.map(x => x.name); list[list.findIndex(x => x.id === ex.id)] = p;
       // deals sitting in a removed stage move to the first stage
       S.settings.pipelines = list;
       S.data.deals.filter(d => pipeIdOf(d) === p.id && isOpenDeal(d) && !p.stages.some(x => x.name === d.stage)).forEach(d => saveRecord("deals", { ...clone(d), stage: p.stages[0].name }, false));
@@ -4120,6 +4656,7 @@ function fcLabel(ms) { if (ms.length === 1) return `${MONTHS[+ms[0].slice(5) - 1
 function renderForecasts() {
   const ms = fcMonths(); const inP = d => ms.includes(String(d.closingDate || "").slice(0, 7));
   const users = isManagerUp() ? (S.settings.users || []) : [S.me];
+  const canSetTargets = isManagerUp() && (canCreateSub("forecasts.targets") || canEditSub("forecasts.targets"));
   const T = S.settings.targets || {};
   const rows = users.map(u => {
     const target = ms.reduce((s, mo) => s + (Number((T[mo] || {})[u]) || 0), 0);
@@ -4139,7 +4676,7 @@ function renderForecasts() {
   return `<div class="ph"><div><h1>Forecasts</h1><div class="muted" style="margin-top:3px">Targets vs. what's won and what's likely to close — ${esc(fcLabel(ms))}</div></div><span class="sp"></span>
       <div class="seg"><button class="${(S.fcMode || "quarter") === "month" ? "on" : ""}" data-act="fcMode" data-v="month">Month</button><button class="${(S.fcMode || "quarter") === "quarter" ? "on" : ""}" data-act="fcMode" data-v="quarter">Quarter</button></div>
       <select class="viewSel" data-change="fcKey">${periodOpts.map(([k, l]) => `<option value="${k}" ${k === cur ? "selected" : ""}>${l}</option>`).join("")}</select>
-      ${isManagerUp() ? `<button class="btn pri" data-act="setTargets">${ic("target")}Set targets</button>` : ""}</div>
+      ${canSetTargets ? `<button class="btn pri" data-act="setTargets">${ic("target")}Set targets</button>` : ""}</div>
     <div class="kpis">
       <div class="card kpi"><div class="l">Target</div><div class="v">${money(tot.target, 1)}</div><div class="s">${tot.target ? "" : "No targets set for this period"}</div></div>
       <div class="card kpi"><div class="l">Won</div><div class="v" style="color:var(--ok)">${money(tot.won, 1)}</div><div class="s">${pct(tot.won, tot.target)}% of target</div></div>
@@ -4152,6 +4689,7 @@ function renderForecasts() {
 }
 function targetsForm() {
   if (!guard() || !needRole(isManagerUp)) return;
+  if (!canCreateSub("forecasts.targets") && !canEditSub("forecasts.targets")) { toast("You don't have permission to edit sales targets.", true); return; }
   const ms = fcMonths(); const T = clone(S.settings.targets || {}); const users = S.settings.users || [];
   openModal(`<div class="mh"><h2>Sales targets · ${esc(fcLabel(ms))}</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px"><table class="items"><thead><tr><th>Salesperson</th>${ms.map(mo => `<th class="r">${MONTHS[+mo.slice(5) - 1]} ${mo.slice(0, 4)}</th>`).join("")}</tr></thead><tbody>
@@ -4167,22 +4705,22 @@ Object.assign(ACT, {
   docPreview: el => docPreview(el.dataset.m, el.dataset.id),
   docPdf: el => downloadDocPdf(el.dataset.m, el.dataset.id),
   recordPayment: el => recordPayment(el.dataset.id),
-  delPayment: el => { const r = byId("invoices", el.dataset.id); if (!r || !guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; const i = +el.dataset.i; const p = r.payments[i]; confirmBox("Delete payment?", `${esc(money(p.amount))} on ${esc(fmtDate(p.date))} will be removed and the balance updated.`, () => { const rec = clone(r); rec.payments.splice(i, 1); if (rec.status === "Paid" || rec.status === "Partially Paid") rec.status = rec.payments.length ? "Partially Paid" : "Sent"; rec.timeline = [...(rec.timeline || []), tlEntry(`Payment of ${money(p.amount)} deleted`)]; saveRecord("invoices", rec, false, { force: true }); }); },
-  markPaid: el => { const r = byId("invoices", el.dataset.id); const bal = balanceOf(r); const rec = clone(r); if (bal > 0) rec.payments = [...(rec.payments || []), { amount: bal, date: todayStr(), mode: "Other", ref: "Marked as paid", by: S.me, at: nowStr() }]; rec.status = "Paid"; saveRecord("invoices", rec, false, { force: true }); toast("Invoice marked as paid"); },
-  delAtt: el => { if (!needRole(isAdmin, "Only an Admin can delete.")) return; deleteAttachment(el.dataset.id); },
+  delPayment: el => { const r = byId("invoices", el.dataset.id); if (!r || !guard()) return; if (!canDeleteSub("invoices.payments") || (!isManagerUp() && r.owner !== S.me)) { toast("You don't have permission to delete payments.", true); return; } const i = +el.dataset.i; const p = r.payments[i]; confirmBox("Delete payment?", `${esc(money(p.amount))} on ${esc(fmtDate(p.date))} will be removed and the balance updated.`, () => { const rec = clone(r); rec.payments.splice(i, 1); if (rec.status === "Paid" || rec.status === "Partially Paid") rec.status = rec.payments.length ? "Partially Paid" : "Sent"; rec.timeline = [...(rec.timeline || []), tlEntry(`Payment of ${money(p.amount)} deleted`)]; saveRecord("invoices", rec, false, { force: true, skipPerm: true }); }); },
+  markPaid: el => { const r = byId("invoices", el.dataset.id); if (!r || !guard()) return; if (!canEdit("invoices", r) && !canEditSub("invoices.payments")) { toast("You don't have permission to update invoices.", true); return; } const bal = balanceOf(r); const rec = clone(r); if (bal > 0) rec.payments = [...(rec.payments || []), { amount: bal, date: todayStr(), mode: "Other", ref: "Marked as paid", by: S.me, at: nowStr() }]; rec.status = "Paid"; saveRecord("invoices", rec, false, { force: true, skipPerm: true }); toast("Invoice marked as paid"); },
+  delAtt: el => { if (!guard() || !isAdmin()) { toast("Only an Admin can delete files.", true); return; } deleteAttachment(el.dataset.id); },
   tplTab: el => { S.tplTab = el.dataset.v; scheduleRender(); },
   tplNew: () => templateForm(),
   tplEdit: el => templateForm(byId("templates", el.dataset.id)),
-  tplDel: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; const t = byId("templates", el.dataset.id); confirmBox("Delete template?", `“${esc(t.name)}” will be removed for everyone.`, () => Store.del("templates", t.id)); },
+  tplDel: el => { const t = byId("templates", el.dataset.id); if (!t || !guard()) return; if (!isAdmin() || !canDeleteSub("templates." + (t.channel || "whatsapp"))) { toast("You don't have permission to delete templates.", true); return; } confirmBox("Delete template?", `“${esc(t.name)}” will be removed for everyone.`, () => Store.del("templates", t.id)); },
   tplCopy: el => { const t = byId("templates", el.dataset.id); const rec = S.tplCtx ? byId(S.tplCtx.m, S.tplCtx.id) : null; const vals = rec ? mergeValues(S.tplCtx.m, rec) : null; const body = vals ? fillTemplate(t.body, vals) : t.body; const sub = t.subject ? (vals ? fillTemplate(t.subject, vals) : t.subject) : ""; copyText(t.channel === "email" && sub ? `Subject: ${sub}\n\n${body}` : body, t.channel === "whatsapp" ? "Copied — paste it into WhatsApp" : "Copied — paste it into your email"); },
-  tplSeed: async () => { if (!guard()) return; const have = new Set(S.data.templates.map(t => t.id)); for (const t of DEFAULT_TEMPLATES) if (!have.has(t.id)) await Store.put("templates", { ...t, createdAt: nowStr(), updatedAt: nowStr(), owner: S.me }); toast("Starter templates added"); },
+  tplSeed: async () => { if (!guard() || !needRole(isAdmin, "Only an Admin can manage templates.") || !canCreateSub("templates." + (S.tplTab || "whatsapp"))) return; const have = new Set(S.data.templates.map(t => t.id)); for (const t of DEFAULT_TEMPLATES) if (!have.has(t.id)) await Store.put("templates", { ...t, createdAt: nowStr(), updatedAt: nowStr(), owner: S.me }); toast("Starter templates added"); },
   autoTab: el => { S.autoTab = el.dataset.v; scheduleRender(); },
   editAssign: el => assignForm(el.dataset.m),
   scoreMod: el => { S.scoreMod = el.dataset.v; scheduleRender(); },
   editScoring: el => scoringForm(el.dataset.m),
   wfNewForm: () => webFormForm(),
   wfEditForm: el => webFormForm(byId("webforms", el.dataset.id)),
-  wfDelForm: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; const f = byId("webforms", el.dataset.id); confirmBox("Delete web form?", `“${esc(f.name)}” stops accepting submissions. Leads already captured stay.`, () => Store.del("webforms", f.id)); },
+  wfDelForm: el => { if (!guard() || !canDeleteSub("automation.webforms")) { toast("You don't have permission to delete web forms.", true); return; } const f = byId("webforms", el.dataset.id); confirmBox("Delete web form?", `“${esc(f.name)}” stops accepting submissions. Leads already captured stay.`, () => Store.del("webforms", f.id)); },
   wfTest: el => webFormTest(el.dataset.id),
   wfEmbed: el => webFormEmbed(el.dataset.id),
   setTab: el => { S.setTab = el.dataset.v; scheduleRender(); },
@@ -4191,20 +4729,53 @@ Object.assign(ACT, {
   signatureRemove: () => { if (!guard() || !needRole(isAdmin)) return; S.settings.signature = ""; Store.saveSettings(); },
   sampleInvoice: () => { const inv = vis("invoices")[0]; if (!inv) { toast("Create an invoice first", true); return; } $$("[data-sk]").forEach(el => { S.settings[el.dataset.sk] = el.value.trim(); }); docPreview("invoices", inv.id); },
   addUser: () => { if (!guard() || !needRole(isAdmin)) return; const n = $("#newUser").value.trim(); if (!n) return; if ((S.settings.users || []).includes(n)) { toast("That user already exists", true); return; } S.settings.users = [...(S.settings.users || []), n]; S.settings.roles = { ...(S.settings.roles || {}), [n]: $("#newRole").value }; Store.saveSettings(); toast("User added"); },
-  delUser: el => { if (!guard() || !needRole(isAdmin)) return; const u = el.dataset.v; confirmBox(`Remove ${esc(u)}?`, "Their records keep their owner name; they just won't appear in owner lists or rotations.", async () => { if (window.HEX_DELUSER) { try { await window.HEX_DELUSER(u); } catch (e) { toast(`Couldn't remove ${u}: ${e.message || e}`, true); return; } } S.settings.users = S.settings.users.filter(x => x !== u); const r = { ...(S.settings.roles || {}) }; delete r[u]; S.settings.roles = r; if (S.me === u) S.me = S.settings.users[0]; Store.saveSettings(); }, "Remove"); },
+  delUser: el => { if (!guard() || !needRole(isAdmin)) return; const u = el.dataset.v; if (u === S.me) { toast("You can't remove yourself.", true); return; } confirmBox(`Remove ${esc(u)}?`, "Their records keep their owner name; they just won't appear in owner lists or rotations.", async () => { if (window.HEX_DELUSER) { try { await window.HEX_DELUSER(u); } catch (e) { toast(`Couldn't remove ${u}: ${e.message || e}`, true); return; } } S.settings.users = S.settings.users.filter(x => x !== u); const r = { ...(S.settings.roles || {}) }; delete r[u]; S.settings.roles = r; const us = { ...(S.settings.userStatus || {}) }; delete us[u]; S.settings.userStatus = us; Store.saveSettings(); }, "Remove"); },
   editPipe: el => pipeForm(el.dataset.id),
-  delPipe: el => { if (!guard() || !needRole(isAdmin, "Only an Admin can delete.")) return; const p = pipeById(el.dataset.id); const deals = S.data.deals.filter(d => pipeIdOf(d) === p.id); const dest = pipelines().find(x => x.id !== p.id); confirmBox(`Delete “${esc(p.name)}”?`, `${deals.length} deal(s) will move to “${esc(dest.name)}” (open deals go to its first stage).`, () => { S.settings.pipelines = pipelines().filter(x => x.id !== p.id); Store.saveSettings(); deals.forEach(d => saveRecord("deals", { ...clone(d), pipelineId: dest.id, stage: isOpenDeal(d) ? dest.stages[0].name : d.stage }, false)); if (S.pipe === p.id) S.pipe = dest.id; }); },
+  delPipe: el => { if (!guard() || !canDeleteSub("settings.pipelines")) { toast("You don't have permission to delete pipelines.", true); return; } const p = pipeById(el.dataset.id); const deals = S.data.deals.filter(d => pipeIdOf(d) === p.id); const dest = pipelines().find(x => x.id !== p.id); confirmBox(`Delete “${esc(p.name)}”?`, `${deals.length} deal(s) will move to “${esc(dest.name)}” (open deals go to its first stage).`, () => { S.settings.pipelines = pipelines().filter(x => x.id !== p.id); Store.saveSettings(); deals.forEach(d => saveRecord("deals", { ...clone(d), pipelineId: dest.id, stage: isOpenDeal(d) ? dest.stages[0].name : d.stage }, false, { skipPerm: true })); if (S.pipe === p.id) S.pipe = dest.id; }); },
   cfNew: () => cfForm(S.cfMod || "leads"),
   cfEdit: el => cfForm(S.cfMod || "leads", +el.dataset.i),
   cfDel: el => { if (!guard() || !needRole(isAdmin)) return; const m = S.cfMod || "leads"; const all = clone((S.settings.customFields || {})[m] || []); const f = all[+el.dataset.i]; confirmBox(`Delete field “${esc(f.l)}”?`, "The field disappears from forms and lists. Values already saved stay in the records and come back if you re-create a field with the same name.", () => { all.splice(+el.dataset.i, 1); S.settings.customFields = { ...(S.settings.customFields || {}), [m]: all }; applyCustomFields(); Store.saveSettings(); }); },
   fcMode: el => { S.fcMode = el.dataset.v; S.fcKey = null; scheduleRender(); },
   setTargets: () => targetsForm(),
+  permToggle: el => { const exp = permExpSet(); const k = el.dataset.k; if (exp.has(k)) exp.delete(k); else exp.add(k); scheduleRender(); },
+  permExpandAll: () => { const exp = permExpSet(); const all = ACCESS_TREE.every(t => exp.has(t.k)); exp.clear(); if (!all) ACCESS_TREE.forEach(t => exp.add(t.k)); scheduleRender(); },
+  permCancel: () => { S.permDraft = null; S.permDirty = false; scheduleRender(); toast("Unsaved permission changes discarded"); },
+  permSave: async () => {
+    if (!guard() || !needRole(isAdmin, "Only an Admin can configure permissions.")) return;
+    if (!S.permDirty || !S.permDraft) return;
+    const ra = {};
+    const rp = {};
+    for (const r of PERM_ROLES) {
+      ra[r] = {};
+      rp[r] = {};
+      for (const t of ACCESS_TREE) {
+        for (const s of t.subs) {
+          const p = permCrud(r, s.k, S.permDraft);
+          ra[r][s.k] = { v: !!p.v, c: !!(p.v && p.c), e: !!(p.v && p.e), d: !!(p.v && p.d) };
+        }
+        const subVals = t.subs.map(s => ra[r][s.k]);
+        rp[r][t.k] = subVals.some(x => x.v);
+      }
+    }
+    S.settings.roleAccess = ra;
+    S.settings.rolePerms = rp;
+    await Store.saveSettings();
+    S.permDraft = null;
+    S.permDirty = false;
+    scheduleRender();
+    toast("Role permissions saved");
+  },
 });
 ACT.assignInvalid = el => assignInvalid(el.dataset.id ? [el.dataset.id] : [...lvState("invalidleads").sel]);
 // header button: the ticked leads, or else every unassigned lead in the current view and filters
+ACT.openMovedLead = el => {
+  const r = byId("invalidleads", el.dataset.id);
+  if (r?.leadId && byId("leads", r.leadId)) openRecord("leads", r.leadId);
+  else toast("That lead isn't on this page yet: find it under Leads", true);
+};
 ACT.bulkAssignInvalid = () => {
   const st = lvState("invalidleads");
-  const ids = st.sel.size ? [...st.sel] : listRows("invalidleads").filter(r => r.status !== "Assigned").map(r => r.id);
+  const ids = st.sel.size ? [...st.sel] : listRows("invalidleads").filter(r => !r.leadId && r.status !== "Assigned").map(r => r.id);
   if (!ids.length) { toast("No unassigned invalid leads in this view", true); return; }
   assignInvalid(ids);
 };
@@ -4213,25 +4784,56 @@ const _recMenu = ACT.recMenu;
 ACT.recMenu = el => {
   const m = el.dataset.m, r = byId(m, el.dataset.id);
   if (noCreate(m) && r) { // no Clone: these records come only from the import
-    showMenu(el, [...(canTouch(m, r) ? [{ label: "Edit", icon: "edit", fn: () => openForm(m, r) }] : []),
-      ...(m === "invalidleads" && canAssignInvalid() ? [{ label: r.owner ? "Reassign" : "Assign to user", icon: "contacts", fn: () => assignInvalid([r.id]) }] : []),
-      ...(isAdmin() ? ["-", { label: "Delete", icon: "trash", fn: () => confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” will be permanently removed.`, () => { deleteRecord(m, r.id); S.detail = null; scheduleRender(); }) }] : [])]);
+    showMenu(el, [...(canEdit(m, r) ? [{ label: "Edit", icon: "edit", fn: () => openForm(m, r) }] : []),
+      ...(m === "invalidleads" && r.leadId ? [{ label: "Open in Leads", icon: "leads", fn: () => ACT.openMovedLead({ dataset: { id: r.id } }) }]
+        : m === "invalidleads" && canAssignInvalid() ? [{ label: "Assign to user", icon: "contacts", fn: () => assignInvalid([r.id]) }] : []),
+      ...(canDelete(m, r) ? ["-", { label: "Delete", icon: "trash", fn: () => confirmBox(`Delete this ${MODULES[m].one.toLowerCase()}?`, `“${esc(MODULES[m].title(r))}” will be permanently removed.`, () => { deleteRecord(m, r.id); S.detail = null; scheduleRender(); }) }] : [])]);
     return;
   }
   if (m === "invoices" && r) {
-    const items = [{ label: "Mark as paid", icon: "check", fn: () => ACT.markPaid({ dataset: { id: r.id } }) }, { label: "Cancel invoice", icon: "x", fn: () => confirmBox("Cancel invoice?", "The invoice stays on record with status Cancelled.", () => saveRecord("invoices", { ...clone(r), status: "Cancelled" }, false), "Cancel invoice") }];
-    showMenu(el, [...items, "-", { label: "More…", icon: "more", fn: () => setTimeout(() => _recMenu(el), 0) }]); return;
+    const canUpd = canEdit("invoices", r) || canEditSub("invoices.payments");
+    const items = canUpd ? [{ label: "Mark as paid", icon: "check", fn: () => ACT.markPaid({ dataset: { id: r.id } }) }, { label: "Cancel invoice", icon: "x", fn: () => confirmBox("Cancel invoice?", "The invoice stays on record with status Cancelled.", () => saveRecord("invoices", { ...clone(r), status: "Cancelled" }, false), "Cancel invoice") }] : [];
+    if (items.length) { showMenu(el, [...items, "-", { label: "More…", icon: "more", fn: () => setTimeout(() => _recMenu(el), 0) }]); return; }
   }
-  if (r && !canTouch(m, r)) { showMenu(el, [{ label: "Clone", icon: "copy", fn: () => { const c = clone(r); delete c.id; delete c.number; delete c.timeline; c.owner = S.me; openForm(m, null, c); } }]); return; }
+  if (r && !canEdit(m, r) && !canDelete(m, r)) {
+    if (canCreate(m) && !noCreate(m)) { showMenu(el, [{ label: "Clone", icon: "copy", fn: () => { const c = clone(r); delete c.id; delete c.number; delete c.timeline; c.owner = S.me; openForm(m, null, c); } }]); }
+    else showMenu(el, [{ label: "No actions available", icon: "lock", fn: () => { } }]);
+    return;
+  }
   _recMenu(el);
 };
 const _massDelete = ACT.massDelete;
-ACT.massDelete = el => { if (!needRole(isAdmin, "Only an Admin can delete.")) return; _massDelete(el); };
+ACT.massDelete = el => { const m = el.dataset.m; if (!canDelete(m)) { toast("You don't have permission to delete records.", true); return; } _massDelete(el); };
 Object.assign(CHANGE, {
   setPipe: el => { S.pipe = el.value; scheduleRender(); },
   attUpload: el => uploadAttachments(el),
   tplCtx: el => { const [m, id] = el.value.split(":"); S.tplCtx = el.value ? { m, id } : null; scheduleRender(); },
-  setRole: async el => { if (!guard() || !needRole(isAdmin)) { scheduleRender(); return; } const u = el.dataset.u, role = el.value; if (window.HEX_SETROLE) { try { await window.HEX_SETROLE(u, role); } catch (e) { toast(`Couldn't change the role: ${e.message || e}`, true); scheduleRender(); return; } } S.settings.roles = { ...(S.settings.roles || {}), [u]: role }; Store.saveSettings(); toast(`${u} is now ${role}`); },
+  setRole: async el => { if (!guard() || !needRole(isAdmin)) { scheduleRender(); return; } const u = el.dataset.u, role = el.value; if (u === S.me) { toast("You can't change your own role.", true); scheduleRender(); return; } if (window.HEX_SETROLE) { try { await window.HEX_SETROLE(u, role); } catch (e) { toast(`Couldn't change the role: ${e.message || e}`, true); scheduleRender(); return; } } S.settings.roles = { ...(S.settings.roles || {}), [u]: role }; Store.saveSettings(); toast(`${u} is now ${role}`); },
+  permRole: el => {
+    if (!isAdmin()) { scheduleRender(); return; }
+    S.permRole = ["Admin", ...PERM_ROLES].includes(el.value) ? el.value : "Admin";
+    scheduleRender();
+  },
+  permDraft: el => {
+    // Only an Admin can grant or remove permissions via checking/unchecking the UI checkboxes.
+    if (!guard() || !needRole(isAdmin, "Only an Admin can configure permissions.")) { scheduleRender(); return; }
+    const r = el.dataset.r, k = el.dataset.k, op = el.dataset.op, on = !!el.checked;
+    if (!PERM_ROLES.includes(r) || !["v", "c", "e", "d"].includes(op)) { scheduleRender(); return; }
+    const draft = ensurePermDraft();
+    const applySub = (subKey, val) => {
+      const cur = draft.roleAccess[r][subKey] || permCrud(r, subKey, draft);
+      const next = { ...cur, [op]: val };
+      if (op === "v" && !val) { next.c = false; next.e = false; next.d = false; }
+      if (op !== "v" && val) next.v = true;
+      draft.roleAccess[r][subKey] = next;
+    };
+    const pNode = ACCESS_MAP[k];
+    if (pNode?.subs?.length) pNode.subs.forEach(s => applySub(s.k, on));
+    else applySub(k, on);
+    S.permDirty = true;
+    scheduleRender();
+  },
+  setUserStatus: el => { if (!guard() || !needRole(isAdmin)) { scheduleRender(); return; } const u = el.dataset.u, status = el.value === "Inactive" ? "Inactive" : "Active"; const next = { ...(S.settings.userStatus || {}) }; if (status === "Inactive") next[u] = "Inactive"; else delete next[u]; S.settings.userStatus = next; Store.saveSettings(); toast(`${u} is now ${status} for auto-assign`); },
   cfMod: el => { S.cfMod = el.value; scheduleRender(); },
   fcKey: el => { S.fcKey = el.value; scheduleRender(); },
   logoUpload: async el => { const f = el.files[0]; el.value = ""; if (!f || !guard() || !needRole(isAdmin)) return; try { S.settings.logo = await readLogo(f); Store.saveSettings(); toast("Logo updated"); } catch (e) { toast("That image couldn't be read", true); } },
@@ -4245,10 +4847,11 @@ Object.assign(ACT, {
   signOut: () => window.HEX_SIGNOUT && window.HEX_SIGNOUT(),
   changePw: () => window.HEX_CHANGEPW && window.HEX_CHANGEPW(),
   accountMenu: (el, e) => accountMenu(el, e),
+  notifMenu: (el, e) => notifMenu(el, e),
   resetPw: el => window.HEX_RESETPW && window.HEX_RESETPW(el.dataset.v),
   editProfile: el => { if (needRole(isAdmin)) editProfile(el.dataset.v); },
   combo: el => openCombo(el),
-  autoAssign: () => { if (guard() && needRole(isManagerUp, "Only Managers and Admins assign leads.")) autoAssignLeads(); },
+  autoAssign: () => { if (guard() && needRole(canAutoAssign, "Only Admins, Managers and Marketing assign leads.")) autoAssignLeads(); },
   inviteUser: async el => {
     if (!guard() || !needRole(isAdmin)) return;
     const name = $("#newUser").value.trim(), email = $("#newEmail").value.trim(), role = $("#newRole").value;
@@ -4304,14 +4907,14 @@ const QUICK_SET = { leads: ["leadStatus", "rating"], deals: ["stage"], tasks: ["
 
 // step-by-step status path shown at the top of a record
 const PATHS = {
-  leads: { k: "leadStatus", steps: ["Not Contacted", "Attempted to Contact", "Contacted", "Pre-Qualified"], other: ["Contact in Future", "Not Qualified", "Junk Lead", "Lost Lead"] },
+  leads: { k: "leadStatus", steps: ["Not Contacted", "Prospecting", "Engaged", "Qualified", "Negotiation/Proposal Sent", "Closed Won"], other: ["Closed Lost", "Junk"] },
   tasks: { k: "status", steps: ["Not Started", "In Progress", "Waiting for input", "Completed"], other: ["Deferred"] },
   cases: { k: "status", steps: ["New", "On Hold", "Escalated", "Closed"], other: [] },
   quotes: { k: "stage", steps: ["Draft", "Delivered", "Negotiation", "Confirmed", "Closed Won"], other: ["On Hold", "Closed Lost"] },
   campaigns: { k: "status", steps: ["Planning", "Active", "Complete"], other: ["Inactive"] },
   proformas: { k: "status", steps: ["Draft", "Sent", "Accepted", "Converted"], other: ["Expired", "Cancelled"] },
 };
-const BAD_END = new Set(["Expired", "Cancelled", "Not Qualified", "Junk Lead", "Lost Lead", "Closed Lost", "Deferred", "Inactive"]);
+const BAD_END = new Set(["Expired", "Cancelled", "Junk", "Not Qualified", "Junk Lead", "Lost Lead", "Closed Lost", "Deferred", "Inactive"]);
 
 function optionsOf(m, k, r) {
   const f = fieldOf(m, k); if (!f) return [];
@@ -4321,18 +4924,20 @@ function optionsOf(m, k, r) {
 function pathBar(m, r) {
   const P = PATHS[m]; if (!P) return "";
   const cur = r[P.k]; const idx = P.steps.indexOf(cur); const off = idx < 0;
+  const dis = canEdit(m, r) ? "" : "disabled";
   const steps = P.steps.map((s, i) => {
     const cls = off ? "" : i < idx ? "done" : i === idx ? (s === "Closed Won" || s === "Completed" || s === "Closed" || s === "Complete" ? "won" : "cur") : "";
-    return `<button data-act="setField" data-m="${m}" data-id="${r.id}" data-k="${P.k}" data-v="${esc(s)}" class="${cls}" title="Set to ${esc(s)}">${i < idx && !off ? "✓ " : ""}${esc(s)}</button>`;
+    return `<button ${dis} data-act="setField" data-m="${m}" data-id="${r.id}" data-k="${P.k}" data-v="${esc(s)}" class="${cls}" title="Set to ${esc(s)}">${i < idx && !off ? "✓ " : ""}${esc(s)}</button>`;
   }).join("");
-  const other = P.other.length ? `<button data-act="pathOther" data-m="${m}" data-id="${r.id}" class="${off ? (BAD_END.has(cur) ? "lost" : "cur") : ""}">${off ? esc(cur || "Other") : "Other"} ▾</button>` : "";
-  const convert = m === "leads" ? `<button class="go" data-act="convertLead" data-id="${r.id}">Convert ▸</button>` : "";
+  const other = P.other.length ? `<button ${dis} data-act="pathOther" data-m="${m}" data-id="${r.id}" class="${off ? (BAD_END.has(cur) ? "lost" : "cur") : ""}">${off ? esc(cur || "Other") : "Other"} ▾</button>` : "";
+  const convert = m === "leads" && canEdit("leads", r) && canCreate("contacts") ? `<button class="go" data-act="convertLead" data-id="${r.id}">Convert ▸</button>` : "";
   return `<div class="stages path">${steps}${other}${convert}</div>`;
 }
 
 // list cells: status pills become one-click dropdowns
 function cellVal(m, r, k) {
-  if ((QUICK_SET[m] || []).includes(k) && !S.readOnly && canTouch(m, r)) return `<button class="pillBtn" data-act="quickSet" data-m="${m}" data-id="${r.id}" data-k="${k}" title="Change ${esc(fieldOf(m, k)?.l || k)}">${showVal(m, r, k)}<span class="car">▾</span></button>`;
+  if (k === "leadCreatedAt") return r[k] ? esc(fmtDate(String(r[k]).slice(0, 10))) : "—"; // lists show the date only
+  if ((QUICK_SET[m] || []).includes(k) && !S.readOnly && canEdit(m, r)) return `<button class="pillBtn" data-act="quickSet" data-m="${m}" data-id="${r.id}" data-k="${k}" title="Change ${esc(fieldOf(m, k)?.l || k)}">${showVal(m, r, k)}<span class="car">▾</span></button>`;
   return showVal(m, r, k);
 }
 function quickSetMenu(el) {
@@ -4344,23 +4949,107 @@ function quickSetMenu(el) {
 }
 function setField(m, id, k, v) {
   const r = byId(m, id); if (!r || r[k] === v || !guard()) return;
-  if (!canTouch(m, r)) { toast("You can only change your own records.", true); return; }
-  saveRecord(m, { ...clone(r), [k]: v }, false);
+  if (!canEdit(m, r)) { toast("You don't have permission to edit this record.", true); return; }
+  const next = { ...clone(r), [k]: v };
+  if (m === "leads" && k === "leadStatus") {
+    if (v === "Closed Lost") { askLostReason(next); return; }
+    next.lostReason = "";
+  }
+  saveRecord(m, next, false);
   toast(`${fieldOf(m, k)?.l || k}: ${v}`);
-  if (m === "leads" && k === "leadStatus" && v === "Pre-Qualified") setTimeout(() => toast("Qualified! Click “Convert ▸” when you're ready to create the deal."), 1600);
+  if (m === "leads" && k === "leadStatus" && v === "Qualified") setTimeout(() => toast("Qualified! Click “Convert ▸” when you're ready to create the deal."), 1600);
+}
+
+// a lead marked "Closed Lost" must say why
+function askLostReason(rec) {
+  openModal(`<div class="mh"><h2>Close lead as lost: ${esc(MODULES.leads.title(rec))}</h2><button class="iconBtn" data-act="closeModal" aria-label="Close">${ic("x")}</button></div>
+    <div class="mb" style="padding-top:14px"><div class="fg"><div class="fi w" data-fi="lostReason"><label for="lrWhy">Lost Reason <span class="req">*</span></label><textarea id="lrWhy" placeholder="Why was this lead lost?">${esc(rec.lostReason || "")}</textarea></div></div></div>
+    <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="lrGo">Mark Closed Lost</button></div>`, "sm");
+  $("#lrWhy").focus();
+  $("#lrGo").onclick = () => {
+    const why = $("#lrWhy").value.trim(); const box = $('[data-fi="lostReason"]');
+    if (!why) { if (!box.querySelector(".em")) { box.classList.add("err"); box.insertAdjacentHTML("beforeend", `<span class="em">Lost Reason is required</span>`); } $("#lrWhy").focus(); return; }
+    saveRecord("leads", { ...rec, leadStatus: "Closed Lost", lostReason: why }, false);
+    closeModal(); toast("Lead Status: Closed Lost");
+  };
+}
+
+// ---------- lead page: Lead Information is edited in place and saved with one Save button.
+// What is typed is kept (also across live refreshes) until Save; only fields that were changed are saved.
+// A Next Follow-up date given here converts the lead into a Contact with a follow-up task.
+const leadDrafts = {}; // lead id → { field: value }
+const noteDrafts = {}; // "module:id" → unsaved note text
+const noteDraft = (m, id) => noteDrafts[m + ":" + id] || "";
+const setNoteDraft = (m, id, t) => { if (t) noteDrafts[m + ":" + id] = t; else delete noteDrafts[m + ":" + id]; };
+const LI_SKIP = new Set(["counter", "phones", "auto"]);
+const sameVal = (f, a, b) => f.t === "datetime" ? String(a || "").slice(0, 16) === String(b || "").slice(0, 16) : JSON.stringify(a ?? "") === JSON.stringify(b ?? "");
+function leadInfoCard(r, sec, m = "leads") {
+  const d = leadDrafts[r.id] || {}; const cur = { ...r, ...d };
+  const dirty = Object.keys(d).length > 0;
+  const cell = f => {
+    if (LI_SKIP.has(f.t) || f.ro || f.once) return fieldView(m, r, f);
+    let html = inputFor(f, cur[f.k], `data-keep="lf_${f.k}"`, cur).replace(`id="f_${f.k}"`, `id="lf_${f.k}"`);
+    if (f.t === "select" && cur[f.k] && !(f.o || []).includes(cur[f.k])) html = html.replace("</option>", `</option><option selected>${esc(cur[f.k])}</option>`); // keep an older value
+    const hide = f.showIf && !f.showIf(cur);
+    return `<div class="fld ${f.w ? "w" : ""}" data-lf="${f.k}"${hide ? ' style="display:none"' : ""}><label class="k" for="lf_${f.k}">${esc(f.l)}${f.req || f.reqIf ? ' <span class="req">*</span>' : ""}</label><div class="v liIn">${html}</div></div>`;
+  };
+  return `<div class="card sec leadEdit" data-m="${m}" data-id="${r.id}"><div class="cardH"><h3>${esc(sec.name)}</h3></div><div class="fields">${sec.fields.map(cell).join("")}</div></div>`;
+}
+// one Save for the whole lead page (every section + the note being typed)
+const leadEditable = (m, r) => ["leads", "contacts"].includes(m) && !!r && canEdit(m, r) && !S.readOnly;
+function leadSaveBar(r, m = "leads") {
+  const dirty = Object.keys(leadDrafts[r.id] || {}).length > 0 || !!noteDraft(m, r.id).trim();
+  return `<div class="card liBar" id="leadSaveBar"><span class="liDirty" ${dirty ? "" : "hidden"}>Unsaved changes</span><span class="sp"></span>
+    <button class="btn" data-act="discardLeadInfo" data-m="${m}" data-id="${r.id}">Discard</button><button class="btn pri" data-act="saveLeadInfo" data-m="${m}" data-id="${r.id}">${ic("check")}Save</button></div>`;
+}
+function saveLeadInfo(id, m = "leads") {
+  const r = byId(m, id); if (!r || !guard()) return;
+  const word = m === "contacts" ? "Contact" : "Lead";
+  if (!canEdit(m, r)) { toast(`You don't have permission to edit this ${word.toLowerCase()}.`, true); return; }
+  const d = { ...(leadDrafts[id] || {}) };
+  for (const k of Object.keys(d)) { const f = fieldOf(m, k); if (!f || sameVal(f, d[k], r[k])) delete d[k]; }
+  const note = noteDraft(m, id).trim();
+  const next = { ...clone(r), ...d };
+  if (next.leadStatus !== "Closed Lost") next.lostReason = "";
+  // checks, shown on the field
+  $$(".leadEdit .fld.err").forEach(x => { x.classList.remove("err"); x.querySelector(".em")?.remove(); });
+  const bad = [];
+  if (m === "leads" && !String(next.fullName || "").trim()) bad.push(["fullName", "Full Name is required"]);
+  if (m === "contacts" && !String(next.lastName || "").trim()) bad.push(["lastName", "Last Name is required"]);
+  if (next.leadStatus === "Closed Lost" && !String(next.lostReason || "").trim()) bad.push(["lostReason", "Lost Reason is required"]);
+  if (next.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next.email)) bad.push(["email", "Enter a valid email address"]);
+  if (bad.length) { bad.forEach(([k, msg]) => { const box = document.querySelector(`.leadEdit [data-lf="${k}"]`); if (box) { box.style.display = ""; box.classList.add("err"); box.insertAdjacentHTML("beforeend", `<span class="em">${esc(msg)}</span>`); } }); document.querySelector(".leadEdit .fld.err :is(input, select, textarea)")?.focus(); return; }
+  if (!Object.keys(d).length && !note && next.lostReason === (r.lostReason || "")) { delete leadDrafts[id]; toast("Nothing changed"); scheduleRender(); return; }
+  if (note) { Store.put("notes", { id: uid("not"), module: m, recordId: id, text: note, by: S.me, at: nowStr() }); setNoteDraft(m, id, ""); }
+  const saved = Object.keys(d).length || next.lostReason !== (r.lostReason || "") ? saveRecord(m, next, false) : r;
+  delete leadDrafts[id];
+  if (!saved) return;
+  if (m === "leads" && d.nfd) { if (convertLeadDirect(id, d.nfd)) return; toast("Lead saved. Your role can't convert leads, so it stays in Leads.", true); scheduleRender(); return; }
+  toast(note && !Object.keys(d).length ? "Note saved" : `${word} saved`); scheduleRender();
+}
+// convert without the dialog: account matched by company (or a new one), contact, follow-up task; no deal
+function convertLeadDirect(id, nfd) {
+  const L = byId("leads", id); if (!L) return false;
+  const match = S.data.accounts.find(a => a.name && L.company && a.name.trim().toLowerCase() === L.company.trim().toLowerCase());
+  const owner = L.owner || S.me;
+  // check every step first, so a refused save can't leave the conversion half done
+  if (!canEdit("leads", L) || !canCreate("contacts") || !canCreate("tasks") || (!match && L.company && !canCreate("accounts"))) return false;
+  const c = convertLeadCore(L, { owner, accId: match ? match.id : L.company ? "__new" : "", deal: null });
+  saveRecord("tasks", { subject: `Follow up: ${MODULES.contacts.title(c)}`, dueDate: String(nfd).slice(0, 10), reminder: String(nfd).slice(0, 16), priority: "High", status: "Not Started", relatedModule: "contacts", relatedId: c.id, owner }, true, { createdMsg: "Follow-up from the lead's Next Follow-up date" });
+  toast(`Converted to a contact · follow-up ${fmtDT(nfd)}`); openRecord("contacts", c.id);
+  return true;
 }
 
 // small action buttons at the end of each list row
 function rowActs(m, r) {
   const out = [];
-  if (m === "leads") out.push(`<button class="btn sm" data-act="convertLead" data-id="${r.id}" title="Convert lead">${ic("convert")}Convert</button>`);
-  if (m === "leads") out.push(`<button class="btn sm" data-act="bump" data-m="leads" data-id="${r.id}" data-k="callAttempts" title="Log a call attempt">${ic("phonePlus")}+1</button>`);
-  if (["leads", "contacts", "accounts", "deals", "quotes", "proformas", "invoices", "cases"].includes(m)) {
+  // leads: no row buttons (Convert, call attempt, WhatsApp, Email are on the lead's own page)
+  if (["contacts", "accounts", "deals", "quotes", "proformas", "invoices", "cases"].includes(m)) {
     out.push(`<button class="iconBtn wa" data-act="${DOC_MODS.includes(m) ? "waDoc" : "waRow"}" data-m="${m}" data-id="${r.id}" title="WhatsApp" aria-label="WhatsApp">${ic("whatsapp")}</button>`);
     out.push(`<button class="iconBtn" data-act="mailRow" data-m="${m}" data-id="${r.id}" title="Email" aria-label="Email">${ic("mail")}</button>`);
   }
-  if (m === "tasks" && r.status !== "Completed") out.push(`<button class="btn sm" data-act="completeTask" data-id="${r.id}" title="Mark complete">${ic("check")}Done</button>`);
-  if (m === "invoices" && !["Paid", "Cancelled"].includes(invStatus(r))) out.push(`<button class="btn sm" data-act="recordPayment" data-id="${r.id}">${ic("rupee")}Pay</button>`);
+  if (m === "tasks" && r.status !== "Completed" && canEdit("tasks", r)) out.push(`<button class="btn sm" data-act="completeTask" data-id="${r.id}" title="Mark complete">${ic("check")}Done</button>`);
+  if (m === "invoices" && !["Paid", "Cancelled"].includes(invStatus(r)) && (canCreateSub("invoices.payments") || canEditSub("invoices.payments"))) out.push(`<button class="btn sm" data-act="recordPayment" data-id="${r.id}">${ic("rupee")}Pay</button>`);
   return out.length ? `<div class="rowActs">${out.join("")}</div>` : "";
 }
 
@@ -4368,17 +5057,17 @@ function rowActs(m, r) {
 function renderLeadsBoard() {
   const st = lvState("leads"); const rows = listRows("leads");
   const COLS = [...PATHS.leads.steps, ...PATHS.leads.other];
-  const colColor = s => ({ "Not Contacted": "#8aa4d6", "Attempted to Contact": "#c77700", "Contacted": "#4f7be0", "Pre-Qualified": "#1f9d61", "Contact in Future": "#7b4dd6" }[s] || "#d23f3f");
+  const colColor = s => ({ "Not Contacted": "#8aa4d6", Prospecting: "#c77700", Engaged: "#4f7be0", Qualified: "#1f9d61", "Negotiation/Proposal Sent": "#7b4dd6", "Closed Won": "#0f7b4a" }[s] || "#d23f3f");
   const cols = COLS.map(s => {
     const ls = rows.filter(r => (r.leadStatus || "Not Contacted") === s);
     return `<div class="kcol" data-drop="${esc(s)}"><div class="kh" style="--c:${colColor(s)}"><b>${esc(s)}</b><small>${ls.length} lead${ls.length === 1 ? "" : "s"}</small></div>
-      <div class="kbody">${ls.map(r => `<div class="kc" draggable="true" data-drag="${r.id}" data-open="leads:${r.id}">
+      <div class="kbody">${ls.map(r => `<div class="kc" draggable="${canEdit("leads", r) ? "true" : "false"}" data-drag="${r.id}" data-open="leads:${r.id}">
         <div class="nm">${esc(MODULES.leads.title(r))}</div><div class="ln"><span>${esc(r.company || "—")}</span>${(S.settings.scoring || []).some(x => x.module === "leads") ? scoreChip(scoreOf("leads", r)) : ""}</div>
         <div class="ln"><span>${esc(r.phone || r.email || "")}</span></div>
-        <div class="ln"><span>${ownerChip(r.owner)}</span>${s === "Pre-Qualified" ? `<button class="btn sm pri" data-act="convertLead" data-id="${r.id}">Convert</button>` : ""}</div></div>`).join("")}</div></div>`;
+        <div class="ln"><span>${ownerChip(r.owner)}</span>${s === "Qualified" && canEdit("leads", r) && canCreate("contacts") ? `<button class="btn sm pri" data-act="convertLead" data-id="${r.id}">Convert</button>` : ""}</div></div>`).join("")}</div></div>`;
   }).join("");
   return `${moduleHeader("leads", `<input class="q viewSel" style="font-weight:400;min-width:220px" placeholder="Search leads…" value="${esc(st.q)}" data-input="lvq" data-m="leads" data-keep="lbq">`)}
-    <div class="kb" data-board="leads:leadStatus">${cols}</div><p class="hint">Drag a card to another column to change its status. Pre-Qualified leads show a Convert button.</p>`;
+    <div class="kb" data-board="leads:leadStatus">${cols}</div><p class="hint">Drag a card to another column to change its status. Qualified leads show a Convert button. Moving a lead to Closed Lost asks for the reason.</p>`;
 }
 
 // ---------- duplicate check when creating leads, contacts and accounts
@@ -4401,7 +5090,7 @@ function findDups(m, rec) {
 
 // ---------- Home: quick actions + getting-started checklist (Admins)
 function homeQuick() {
-  return `<div class="qa">${[["leads", "Lead"], ["deals", "Deal"], ["tasks", "Task"], ["meetings", "Meeting"], ["proformas", "Proforma"], ["invoices", "Invoice"]].map(([m, l]) => `<button class="btn" data-act="create" data-m="${m}">${ic("plus")}${l}</button>`).join("")}</div>`;
+  return `<div class="qa">${[["leads", "Lead"], ["deals", "Deal"], ["tasks", "Task"], ["meetings", "Meeting"], ["proformas", "Proforma"], ["invoices", "Invoice"]].filter(([m]) => canOpen(m) && canCreate(m)).map(([m, l]) => `<button class="btn" data-act="create" data-m="${m}">${ic("plus")}${l}</button>`).join("")}</div>`;
 }
 function gettingStarted() {
   if (!isAdmin()) return "";
@@ -4518,12 +5207,14 @@ function renderItemsEditor() {
   const dSel = (v, attrs) => `<select class="dt" ${attrs}><option value="%" ${v === "%" ? "selected" : ""}>%</option><option value="amt" ${v !== "%" ? "selected" : ""}>₹</option></select>`;
   box.innerHTML = `<div class="calcHead">${ic("calc")}<b>Items & pricing calculator</b><span class="muted">Pick products or type custom items · discount per line in % or ₹ · overall discount before GST</span></div>
     <div class="tblWrap"><table class="items calc"><thead><tr><th>Item</th><th class="r" style="width:74px">Qty</th><th class="r" style="width:118px">Rate (₹)</th><th class="r" style="width:150px">Discount</th><th class="r" style="width:120px">Amount</th><th style="width:34px"></th></tr></thead><tbody>
-    ${items.map((it, i) => { const custom = !it.productId && it.name != null; return `<tr><td><select data-it="${i}" data-f="productId">${prodOpts(it.productId, custom)}</select>${custom ? `<input data-it="${i}" data-f="name" class="cname" placeholder="Item name, e.g. Installation charges" value="${esc(it.name || "")}">` : ""}<input data-it="${i}" data-f="note" class="cname inote" placeholder="Description on invoice (optional), e.g. Validity: 1 Year" value="${esc(it.note || "")}"></td>
+    ${items.map((it, i) => {
+    const custom = !it.productId && it.name != null; return `<tr><td><select data-it="${i}" data-f="productId">${prodOpts(it.productId, custom)}</select>${custom ? `<input data-it="${i}" data-f="name" class="cname" placeholder="Item name, e.g. Installation charges" value="${esc(it.name || "")}">` : ""}<input data-it="${i}" data-f="note" class="cname inote" placeholder="Description on invoice (optional), e.g. Validity: 1 Year" value="${esc(it.note || "")}"></td>
       <td><input type="number" min="0" step="any" class="r" data-it="${i}" data-f="qty" value="${esc(it.qty)}"></td>
       <td><input type="number" step="any" class="r" data-it="${i}" data-f="price" value="${esc(it.price)}"></td>
       <td><div class="dwrap"><input type="number" min="0" step="any" class="r" data-it="${i}" data-f="discount" value="${esc(it.discount || 0)}">${dSel(it.discType, `data-it="${i}" data-f="discType"`)}</div></td>
       <td class="r"><b id="amt${i}"></b><div class="muted" id="unit${i}" style="font-size:11px"></div></td>
-      <td><button type="button" class="iconBtn" data-itdel="${i}" aria-label="Remove line">${ic("trash")}</button></td></tr>`; }).join("") || `<tr><td colspan="6" class="muted" style="padding:14px">No items yet — add a product or a custom item.</td></tr>`}
+      <td><button type="button" class="iconBtn" data-itdel="${i}" aria-label="Remove line">${ic("trash")}</button></td></tr>`;
+  }).join("") || `<tr><td colspan="6" class="muted" style="padding:14px">No items yet — add a product or a custom item.</td></tr>`}
     </tbody></table></div>
     <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="btn sm" id="addLine">${ic("plus")}Add product</button><button type="button" class="btn sm" id="addCustom">${ic("plus")}Add custom item</button></div>
     <div class="calcGrid">
@@ -4591,8 +5282,10 @@ function renderItemsEditor() {
 // ---------- items + totals on the record page
 function renderItemsView(m, r) {
   const t = lineTotals(r); const g = gstSplit(r); const isInv = m === "invoices";
-  const rows = (r.items || []).map((it, i) => { const p = byId("products", it.productId); const d = lineDisc(it);
-    return `<tr><td>${i + 1}</td><td>${p ? `<a data-open="products:${p.id}">${esc(p.name)}</a>` : esc(itemName(it))}</td><td class="r">${num(it.qty)}</td><td class="r">${money(it.price)}</td><td class="r">${d ? `${money(d)}${it.discType === "%" ? ` <span class="muted">(${num(it.discount)}%)</span>` : ""}` : "—"}</td><td class="r"><b>${money(lineAmt(it))}</b></td></tr>`; }).join("");
+  const rows = (r.items || []).map((it, i) => {
+    const p = byId("products", it.productId); const d = lineDisc(it);
+    return `<tr><td>${i + 1}</td><td>${p ? (canOpen("products") ? `<a data-open="products:${p.id}">${esc(p.name)}</a>` : esc(p.name)) : esc(itemName(it))}</td><td class="r">${num(it.qty)}</td><td class="r">${money(it.price)}</td><td class="r">${d ? `${money(d)}${it.discType === "%" ? ` <span class="muted">(${num(it.discount)}%)</span>` : ""}` : "—"}</td><td class="r"><b>${money(lineAmt(it))}</b></td></tr>`;
+  }).join("");
   const tax = g.intra ? `<div><span>CGST (${g.rate / 2}%)</span><span>${money(g.cgst)}</span></div><div><span>SGST (${g.rate / 2}%)</span><span>${money(g.sgst)}</span></div>` : `<div><span>IGST (${g.rate}%)</span><span>${money(g.igst)}</span></div>`;
   const paid = paidOf(r);
   const title = (MODULES[m].fields.find(f => f.t === "items") || {}).l || "Items";
@@ -4611,6 +5304,7 @@ function payBar(r) {
 // ---------- record a full or partial payment
 function recordPayment(id) {
   const r = byId("invoices", id); if (!r || !guard()) return;
+  if (!canCreateSub("invoices.payments") && !canEditSub("invoices.payments")) { toast("You don't have permission to record payments.", true); return; }
   const total = lineTotals(r).total, paid = paidOf(r), bal = Math.max(0, balanceOf(r));
   openModal(`<div class="mh"><h2>${ic("rupee")} Receive payment · ${esc(r.number)}</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
     <div class="mb" style="padding-top:14px">
@@ -4640,7 +5334,7 @@ function recordPayment(id) {
     const fullyPaid = balanceOf(rec) <= 0.5;
     rec.status = fullyPaid ? "Paid" : "Partially Paid";
     rec.timeline = [...(rec.timeline || []), tlEntry(`${fullyPaid ? "Payment" : "Part payment"} of ${money(amt)} received (${$("#pyMode").value})${fullyPaid ? "" : ` — ${money(balanceOf(rec))} still due`}`)];
-    saveRecord("invoices", rec, false, { force: true });
+    saveRecord("invoices", rec, false, { force: true, skipPerm: true });
     const thanks = $("#pyThanks").checked;
     closeModal(); toast(fullyPaid ? "Payment saved — invoice fully paid ✓" : `Part payment saved — ${money(balanceOf(rec))} still due`);
     if (thanks) setTimeout(() => { openWhatsApp("invoices", id); const opt = [...$("#waTpl").options].find(o => /payment received/i.test(o.textContent)); if (opt) { $("#waTpl").value = opt.value; $("#waTpl").dispatchEvent(new Event("change")); } }, 150);
@@ -4678,10 +5372,10 @@ function ACT_LOG_WA(m, id, how) { logMessage(m, id, `💬 WhatsApp ${how} · ${d
 // ---------- call attempts + next follow-up
 function bumpAttempt(m, id, k) {
   const r = byId(m, id); if (!r || !guard()) return;
-  if (!canTouch(m, r)) { toast("You can only edit your own records.", true); return; }
+  if (!canEdit(m, r)) { toast("You don't have permission to edit this record.", true); return; }
   const n = (Number(r[k]) || 0) + 1;
   const rec = { ...clone(r), [k]: n, lastAttempt: nowStr() };
-  if (m === "leads" && (!r.leadStatus || r.leadStatus === "Not Contacted")) rec.leadStatus = "Attempted to Contact";
+  if (m === "leads" && (!r.leadStatus || r.leadStatus === "Not Contacted")) rec.leadStatus = "Prospecting";
   rec.timeline = [...(r.timeline || []), tlEntry(`Call attempt #${n} logged`)];
   saveRecord(m, rec, false);
   openModal(`<div class="mh"><h2>📞 Call attempt #${n} logged</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
@@ -4695,10 +5389,10 @@ function bumpAttempt(m, id, k) {
   $("#caSave").onclick = () => {
     const cur = clone(byId(m, id)); const out = $("#caOut").value; const note = $("#caNote").value.trim();
     cur.nfd = $("#caNfd").value || cur.nfd;
-    if (m === "leads" && /interested$/.test(out) && !/not/.test(out) && ["Not Contacted", "Attempted to Contact"].includes(cur.leadStatus)) cur.leadStatus = "Contacted";
-    if (m === "leads" && /not interested/.test(out)) cur.leadStatus = "Not Qualified";
+    if (m === "leads" && /interested$/.test(out) && !/not/.test(out) && ["Not Contacted", "Prospecting"].includes(cur.leadStatus)) cur.leadStatus = "Engaged";
+    if (m === "leads" && /not interested/.test(out)) { cur.leadStatus = "Closed Lost"; if (!String(cur.lostReason || "").trim()) cur.lostReason = "Not interested" + (note ? ` — ${note}` : ""); }
     saveRecord(m, cur, false);
-    Store.put("notes", { id: uid("not"), module: m, recordId: id, text: `📞 Call attempt #${n}: ${out}${note ? ` — ${note}` : ""}${cur.nfd ? `\nNext follow-up: ${fmtDT(cur.nfd)}` : ""}`, by: S.me, at: nowStr() });
+    Store.put("notes", { id: uid("not"), module: m, recordId: id, kind: "call", text: `📞 Call attempt #${n}: ${out}${note ? ` — ${note}` : ""}${cur.nfd ? `\nNext follow-up: ${fmtDT(cur.nfd)}` : ""}`, by: S.me, at: nowStr() });
     closeModal(); toast(cur.nfd ? `Follow-up set for ${fmtDT(cur.nfd)}` : "Saved");
   };
 }
@@ -4730,13 +5424,14 @@ function dueReminders() {
     out.push({ key, m, r, when, kind });
   };
   S.data.tasks.forEach(r => { if (r.owner === S.me && r.status !== "Completed" && r.reminder) add("tasks", r, String(r.reminder).slice(0, 16), "Task reminder"); });
-  S.data.leads.forEach(r => { if (r.owner === S.me && r.nfd && !["Junk Lead", "Lost Lead", "Not Qualified"].includes(r.leadStatus)) add("leads", r, String(r.nfd).slice(0, 16), "Lead follow-up"); });
+  S.data.leads.forEach(r => { if (r.owner === S.me && r.nfd && !LEAD_DONE.includes(r.leadStatus)) add("leads", r, String(r.nfd).slice(0, 16), "Lead follow-up"); });
   S.data.meetings.forEach(r => { if (r.owner === S.me && r.start) { const st0 = Date.parse(String(r.start).slice(0, 16)); if (st0 && now < st0 + 15 * 60000) add("meetings", r, localDT(new Date(st0 - 10 * 60000)), "Meeting in 10 minutes"); } });
   return out.sort((a, b) => a.when.localeCompare(b.when));
 }
 let _remShown = new Set();
 function checkReminders() {
   const list = dueReminders();
+  updateNotifBadge();
   let stack = $("#remStack"); if (!stack) { stack = document.createElement("div"); stack.id = "remStack"; stack.setAttribute("aria-live", "polite"); document.body.appendChild(stack); }
   const keys = new Set(list.map(x => x.key));
   $$(".remCard", stack).forEach(c => { if (!keys.has(c.dataset.key)) c.remove(); });
@@ -4760,10 +5455,12 @@ function remAct(card, act, btn) {
   if (act === "done") { st[key] = "done"; remSave(st); close(); setField("tasks", id, "status", "Completed"); return; }
   if (act === "call") { st[key] = "done"; remSave(st); close(); bumpAttempt("leads", id, "callAttempts"); return; }
   if (act === "snooze") {
-    showMenu(btn, [["5 minutes", 5], ["10 minutes", 10], ["30 minutes", 30], ["1 hour", 60], ["Tomorrow 10 AM", -1]].map(([l, n]) => ({ label: l, fn: () => {
+    showMenu(btn, [["5 minutes", 5], ["10 minutes", 10], ["30 minutes", 30], ["1 hour", 60], ["Tomorrow 10 AM", -1]].map(([l, n]) => ({
+      label: l, fn: () => {
       let t = Date.now() + n * 60000; if (n < 0) { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(10, 0, 0, 0); t = d.getTime(); }
       const s2 = remState(); s2[key] = t; remSave(s2); _remShown.delete(key); close(); toast(`Snoozed until ${fmtDT(localDT(new Date(t)))}`);
-    } })));
+      }
+    })));
   }
 }
 let _actx = null;
@@ -4782,7 +5479,217 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-rem]"); if (!b) return;
   const card = b.closest(".remCard"); if (card) remAct(card, b.dataset.rem, b);
 });
-setInterval(() => { if (S.mode !== "loading") checkReminders(); }, 15000);
+setInterval(() => {
+  if (S.mode !== "loading") {
+    checkReminders();
+    if (S.detail && $("#rel-notes") && !document.activeElement?.closest?.("#rel-notes, .leadEdit, .ov")) scheduleRender(); // keep note edit buttons current, not while typing
+  }
+}, 15000);
+
+// ---------- call-linked 24h note editing + header notifications
+const CALL_EDIT_WINDOW_MS = 24 * 60 * 60 * 1000;
+const CALL_DIAL_STORE = "hex.callDial.v1";
+const NOTIF_SEEN_STORE = "hex.notifSeen.v1";
+
+function parseLocalTs(s) {
+  if (!s) return NaN;
+  const t = Date.parse(String(s).trim().replace(" ", "T"));
+  return Number.isFinite(t) ? t : NaN;
+}
+function readCallDials() { try { return JSON.parse(localStorage.getItem(CALL_DIAL_STORE) || "{}"); } catch (e) { return S._callDials || {}; } }
+function markCallDial(m, id) {
+  const next = readCallDials();
+  next[`${m}:${id}`] = Date.now();
+  S._callDials = next;
+  try { localStorage.setItem(CALL_DIAL_STORE, JSON.stringify(next)); } catch (e) { }
+}
+const isCallNote = n => !!n && (n.kind === "call" || /^📞\s*Call attempt/i.test(String(n.text || "")));
+const isAuditAttachmentNote = n => !!n && (n.kind === "attachment" || /^📄\s*PDF attached:/i.test(String(n.text || "")));
+
+function lastRecordCallMs(pm, rec) {
+  if (!pm || !rec) return NaN;
+  const candidates = [];
+  const pushTs = v => { const t = typeof v === "number" ? v : parseLocalTs(v); if (Number.isFinite(t)) candidates.push(t); };
+  if (pm === "calls") pushTs(rec.callStart || rec.createdAt);
+  if (rec.lastAttempt) pushTs(rec.lastAttempt);
+  for (const c of S.data.calls || []) {
+    if (c.relatedModule === pm && c.relatedId === rec.id) pushTs(c.callStart || c.createdAt);
+  }
+  for (const n of S.data.notes || []) {
+    if (n.module === pm && n.recordId === rec.id && isCallNote(n)) pushTs(n.at);
+  }
+  const dialAt = readCallDials()[`${pm}:${rec.id}`];
+  if (Number.isFinite(dialAt)) candidates.push(dialAt);
+  const now = Date.now();
+  const valid = candidates.filter(t => t <= now + 5 * 60000);
+  return valid.length ? Math.max(...valid) : NaN;
+}
+
+function canEditCallNote(pm, rec, n) {
+  if (!pm || !rec || !n || S.readOnly || !canEdit(pm, rec)) return false;
+  if (isAuditAttachmentNote(n)) return false;
+  const now = Date.now();
+  const noteAt = parseLocalTs(n.at);
+  if (!Number.isFinite(noteAt) || noteAt > now + 5 * 60000) return false;
+  if (now - noteAt > CALL_EDIT_WINDOW_MS) return false;
+  if (pm === "calls" || isCallNote(n)) return true;
+  const callAt = lastRecordCallMs(pm, rec);
+  if (!Number.isFinite(callAt)) return false;
+  return now - callAt <= CALL_EDIT_WINDOW_MS && Math.abs(noteAt - callAt) <= CALL_EDIT_WINDOW_MS;
+}
+
+function noteEditDisabledReason(pm, rec, n) {
+  if (S.readOnly || !canEdit(pm, rec)) return "You don't have permission to edit notes on this record";
+  if (isAuditAttachmentNote(n)) return "Attachment logs cannot be edited";
+  const now = Date.now();
+  const noteAt = parseLocalTs(n.at);
+  if (Number.isFinite(noteAt) && now - noteAt > CALL_EDIT_WINDOW_MS) return "Edit disabled — 24-hour edit window has expired";
+  const callAt = lastRecordCallMs(pm, rec);
+  if (!Number.isFinite(callAt) || now - callAt > CALL_EDIT_WINDOW_MS) return "Edit enables only when making a call for this record (24h window)";
+  return "Edit disabled — 24-hour call window expired";
+}
+
+function openEditNoteModal(noteId) {
+  const n = byId("notes", noteId);
+  const pm = n?.module;
+  const rec = pm ? byId(pm, n.recordId) : null;
+  if (!n || !rec || !guard()) return;
+  if (!canEditCallNote(pm, rec, n)) { toast(noteEditDisabledReason(pm, rec, n), true); return; }
+  const leftMs = Math.max(0, CALL_EDIT_WINDOW_MS - (Date.now() - parseLocalTs(n.at)));
+  const hrs = Math.floor(leftMs / 3600000), mins = Math.floor((leftMs % 3600000) / 60000);
+  const leftLabel = hrs > 0 ? `${hrs}h ${mins}m left` : `${Math.max(1, mins)}m left`;
+  openModal(`<div class="mh"><h2>Edit note</h2><button class="iconBtn" data-act="closeModal">${ic("x")}</button></div>
+    <div class="mb" style="padding-top:14px">
+      <p class="hint" style="margin:0 0 10px">Call-linked note edit window: <b>${esc(leftLabel)}</b> (disables 24 hours after the call).</p>
+      <div class="fg"><div class="fi w"><label>Note</label><textarea id="enText" rows="5">${esc(n.text || "")}</textarea></div></div>
+    </div>
+    <div class="mf"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" id="enSave">Save changes</button></div>`, "sm");
+  $("#enSave").onclick = () => {
+    const latest = byId("notes", noteId);
+    const curRec = latest?.module ? byId(latest.module, latest.recordId) : null;
+    if (!latest || !curRec || !canEditCallNote(latest.module, curRec, latest)) {
+      closeModal();
+      toast("Edit window expired (24 hours after call).", true);
+      scheduleRender();
+      return;
+    }
+    const nextText = $("#enText").value.trim();
+    if (!nextText) { $("#enText").focus(); toast("Note text cannot be empty", true); return; }
+    Store.put("notes", { ...clone(latest), text: nextText, editedAt: nowStr(), editedBy: S.me });
+    closeModal();
+    toast("Note updated");
+  };
+}
+
+function notifSeenState() { try { return JSON.parse(localStorage.getItem(NOTIF_SEEN_STORE) || "{}"); } catch (e) { return S._notifSeen || {}; } }
+function saveNotifSeen(st) { S._notifSeen = st; try { localStorage.setItem(NOTIF_SEEN_STORE, JSON.stringify(st)); } catch (e) { } }
+
+function collectNotifications() {
+  if (S.mode === "loading") return [];
+  const items = []; const seenIds = new Set(); const today = todayStr(); const rem = remState(); const seen = notifSeenState();
+  for (const x of dueReminders()) {
+    const uidKey = `${x.m}:${x.r.id}:${x.when}`;
+    seenIds.add(`${x.m}:${x.r.id}`);
+    const sub = x.m === "leads" ? [x.r.company, x.r.phone || x.r.mobile].filter(Boolean).join(" · ") : relatedLabel(x.r);
+    items.push({ key: uidKey, m: x.m, id: x.r.id, kind: x.kind, title: MODULES[x.m].title(x.r), sub, when: x.when, due: true, unread: !seen[uidKey] });
+  }
+  for (const t of S.data.tasks || []) {
+    if (t.owner === S.me && t.status !== "Completed" && String(t.dueDate || "").slice(0, 10) === today && !seenIds.has(`tasks:${t.id}`)) {
+      const k = `tasks:${t.id}:${t.dueDate}`;
+      if (rem[k] === "done") continue;
+      seenIds.add(`tasks:${t.id}`);
+      items.push({ key: k, m: "tasks", id: t.id, kind: "Task due today", title: MODULES.tasks.title(t), sub: relatedLabel(t), when: t.dueDate, due: false, unread: !seen[k] });
+    }
+  }
+  for (const l of S.data.leads || []) {
+    if (l.owner !== S.me || LEAD_DONE.includes(l.leadStatus) || seenIds.has(`leads:${l.id}`)) continue;
+    if (String(l.nfd || "").slice(0, 10) === today) {
+      const k = `leads:${l.id}:${String(l.nfd).slice(0, 16)}`;
+      if (rem[k] === "done") continue;
+      seenIds.add(`leads:${l.id}`);
+      items.push({ key: k, m: "leads", id: l.id, kind: "Follow-up today", title: MODULES.leads.title(l), sub: [l.company, l.phone].filter(Boolean).join(" · "), when: l.nfd, due: false, unread: !seen[k] });
+    } else if (String(leadAssignDate(l) || "").slice(0, 10) === today && l.leadStatus === "Not Contacted") {
+      const k = `leadnew:${l.id}:${today}`;
+      if (rem[k] === "done") continue;
+      seenIds.add(`leads:${l.id}`);
+      items.push({ key: k, m: "leads", id: l.id, kind: "Lead assigned today", title: MODULES.leads.title(l), sub: [l.company, l.phone].filter(Boolean).join(" · "), when: leadAssignDate(l), due: false, unread: !seen[k] });
+    }
+  }
+  for (const mt of S.data.meetings || []) {
+    if (mt.owner === S.me && String(mt.start || "").slice(0, 10) === today && !seenIds.has(`meetings:${mt.id}`)) {
+      const k = `meetings:${mt.id}:${String(mt.start).slice(0, 16)}`;
+      if (rem[k] === "done") continue;
+      seenIds.add(`meetings:${mt.id}`);
+      items.push({ key: k, m: "meetings", id: mt.id, kind: "Meeting today", title: MODULES.meetings.title(mt), sub: relatedLabel(mt), when: mt.start, due: false, unread: !seen[k] });
+    }
+  }
+  return items.sort((a, b) => (b.due ? 1 : 0) - (a.due ? 1 : 0) || String(b.when || "").localeCompare(String(a.when || "")));
+}
+
+function updateNotifBadge() {
+  const btn = $("#notifBtn"), badge = $("#notifBadge");
+  if (!btn || !badge) return;
+  const items = collectNotifications();
+  const unread = items.filter(x => x.unread).length;
+  btn.classList.toggle("hasUnread", unread > 0);
+  btn.title = unread ? `${unread} notification${unread === 1 ? "" : "s"}` : "Notifications";
+  badge.hidden = unread === 0;
+  badge.textContent = unread > 99 ? "99+" : String(unread);
+}
+
+let notifDone = null;
+function notifMenu(anchor, ev) {
+  if (notifDone) { const open = $("#menu")?.dataset.for === "notif"; notifDone(); if (open) return; }
+  if (acctDone) acctDone();
+  closeMenu();
+  const items = collectNotifications();
+  const m = document.createElement("div");
+  m.className = "menu notifMenu"; m.id = "menu"; m.dataset.for = "notif"; m.setAttribute("role", "menu");
+  const listHtml = items.length
+    ? items.map((x, i) => `<button role="menuitem" class="notifItem ${x.due ? "due" : ""}" data-ni="${i}">
+        <span class="notifTop"><span class="notifKind">${esc(x.kind)}</span><span>${esc(x.when ? (x.when.length > 10 ? fmtDT(x.when) : fmtDate(x.when)) : "")}</span></span>
+        <span class="notifTitle">${esc(x.title)}</span>
+        ${x.sub ? `<span class="notifSub">${esc(x.sub)}</span>` : ""}
+      </button>`).join("")
+    : `<div class="notifEmpty">No notifications right now.</div>`;
+  m.innerHTML = `<div class="notifHead"><b>Notifications (${items.length})</b>${items.some(x => x.unread) ? `<button type="button" class="notifClear" data-nc="seen">Mark all read</button>` : ""}</div>
+    <div class="notifList">${listHtml}</div>`;
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, window.innerWidth - m.offsetWidth - 10)) + "px";
+  m.style.top = (r.bottom + 6) + "px";
+  anchor.setAttribute("aria-expanded", "true");
+  const done = () => { if ($("#menu") === m) closeMenu(); else m.remove(); anchor.setAttribute("aria-expanded", "false"); document.removeEventListener("click", off); document.removeEventListener("keydown", onKey); notifDone = null; };
+  notifDone = done;
+  const off = e => { if (!m.contains(e.target) && !anchor.contains(e.target)) done(); };
+  const onKey = e => { if (e.key === "Escape") { done(); anchor.focus(); } };
+  m.addEventListener("click", e => {
+    const cl = e.target.closest("[data-nc]");
+    if (cl) {
+      const seen = notifSeenState();
+      items.forEach(x => { seen[x.key] = 1; });
+      saveNotifSeen(seen);
+      updateNotifBadge();
+      done();
+      return;
+    }
+    const itEl = e.target.closest("[data-ni]");
+    if (!itEl) return;
+    const x = items[+itEl.dataset.ni];
+    if (x) {
+      const seen = notifSeenState();
+      seen[x.key] = 1;
+      saveNotifSeen(seen);
+      updateNotifBadge();
+      done();
+      openRecord(x.m, x.id);
+    }
+  });
+  document.addEventListener("keydown", onKey);
+  setTimeout(() => document.addEventListener("click", off), 0);
+  if (ev && ev.detail === 0) m.querySelector("button")?.focus();
+}
+
 
 Object.assign(ACT, {
   waDoc: el => waDoc(el.dataset.m, el.dataset.id),
@@ -5060,7 +5967,7 @@ function cellIn(m, f, cell, ctx) {
 // ---------- the import wizard
 function importCsv(m) { bulkImport(m); }
 function bulkImport(m) {
-  if (!isManagerUp()) { toast("Only Managers and Admins can import.", true); return; }
+  if (!canImportMod(m)) { toast(`You don't have permission to import ${MODULES[m].label.toLowerCase()}.`, true); return; }
   if (noCreate(m)) { toast(`${MODULES[m].label} come only from the Google Sheet import`, true); return; }
   if (!guard()) return;
   const M = MODULES[m];
@@ -5143,7 +6050,8 @@ function bulkCheck() {
     const rec = {}; const errs = []; const id = idCol >= 0 ? String(row[idCol]?.v ?? "").trim() : "";
     const old = id ? byId(m, id) : null;
     if (id && !old) errs.push(`Record ID “${id}” isn't in the CRM (clear it to add as new)`);
-    if (old && !canTouch(m, old)) errs.push("You can't edit this record (it belongs to someone else)");
+    if (old && !canEdit(m, old)) errs.push("You don't have permission to edit this record");
+    if (!old && !canCreate(m)) errs.push("You don't have permission to create records");
     for (const [ci, k] of used) {
       const f = fieldOf(m, k); const r = cellIn(m, f, row[ci], ctx);
       if (r.err) errs.push(r.err); else { rec[k] = r.v; if (r.newAccount) newAccts.add(r.newAccount); }
@@ -5230,28 +6138,35 @@ async function bulkRun(ready) {
 // ---------- menus + settings card
 function bulkMenu(el, m) {
   const st = lvState(m); const sel = st.sel.size;
+  const imp = !DOC_MODS.includes(m) && !noCreate(m) && canImportMod(m);
+  const exp = canExportMod(m);
   showMenu(el, [
-    ...(DOC_MODS.includes(m) || noCreate(m) || !isManagerUp() ? [] : [{ label: "Bulk import from Excel / CSV…", icon: "upload", fn: () => bulkImport(m) }, { label: "Download blank template (Excel)", icon: "download", fn: () => downloadTemplate(m, "xlsx") }, { label: "Download blank template (CSV)", icon: "download", fn: () => downloadTemplate(m, "csv") }, "-"]),
-    { label: `Export this view to Excel (${listRows(m).length})`, icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") },
-    { label: "Export this view to CSV", icon: "download", fn: () => exportRows(m, listRows(m), "csv") },
-    ...(sel ? [{ label: `Export ${sel} selected to Excel`, icon: "download", fn: () => exportRows(m, S.data[m].filter(r => st.sel.has(r.id)), "xlsx") }] : []),
+    ...(imp ? [{ label: "Bulk import from Excel / CSV…", icon: "upload", fn: () => bulkImport(m) }, { label: "Download blank template (Excel)", icon: "download", fn: () => downloadTemplate(m, "xlsx") }, { label: "Download blank template (CSV)", icon: "download", fn: () => downloadTemplate(m, "csv") }, ...(exp ? ["-"] : [])] : []),
+    ...(exp ? [
+      { label: `Export this view to Excel (${listRows(m).length})`, icon: "download", fn: () => exportRows(m, listRows(m), "xlsx") },
+      { label: "Export this view to CSV", icon: "download", fn: () => exportRows(m, listRows(m), "csv") },
+      ...(sel ? [{ label: `Export ${sel} selected to Excel`, icon: "download", fn: () => exportRows(m, S.data[m].filter(r => st.sel.has(r.id)), "xlsx") }] : []),
+    ] : []),
   ]);
 }
 function bulkCard() {
-  const opts = MOD_KEYS.filter(k => !noCreate(k)).map(k => `<option value="${k}" ${k === (S.bulkMod || "leads") ? "selected" : ""}>${esc(MODULES[k].label)}</option>`).join("");
+  const mods = MOD_KEYS.filter(k => !noCreate(k) && canOpen(k) && (canImportMod(k) || canExportMod(k)));
+  if (!mods.length) return "";
+  const cur = mods.includes(S.bulkMod) ? S.bulkMod : mods[0];
+  const opts = mods.map(k => `<option value="${k}" ${k === cur ? "selected" : ""}>${esc(MODULES[k].label)}</option>`).join("");
   return `<div class="card" style="margin-top:14px"><div class="cardH"><h3>${ic("upload")} Bulk import & export</h3></div><div class="cardB">
     <p class="hint" style="margin-top:0">Add or update hundreds of records at once. Download a template, fill it in Excel or Google Sheets, and upload it — every row is checked before anything is saved.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select id="bkMod" style="width:auto">${opts}</select>
-      ${isManagerUp() ? `<button class="btn pri" data-act="bkGo" data-v="import">${ic("upload")}Bulk import…</button>` : ""}<button class="btn" data-act="bkGo" data-v="tplx">${ic("download")}Excel template</button><button class="btn" data-act="bkGo" data-v="tplc">CSV template</button><button class="btn" data-act="bkGo" data-v="expx">${ic("download")}Export all to Excel</button></div></div></div>`;
+      ${mods.some(canImportMod) ? `<button class="btn pri" data-act="bkGo" data-v="import">${ic("upload")}Bulk import…</button>` : ""}<button class="btn" data-act="bkGo" data-v="tplx">${ic("download")}Excel template</button><button class="btn" data-act="bkGo" data-v="tplc">CSV template</button><button class="btn" data-act="bkGo" data-v="expx">${ic("download")}Export all to Excel</button></div></div></div>`;
 }
 Object.assign(ACT, {
-  bulkMenu: el => bulkMenu(el, el.dataset.m),
+  bulkMenu: el => { const m = el.dataset.m; if (canImportMod(m) || canExportMod(m)) bulkMenu(el, m); },
   bkGo: el => {
     const m = $("#bkMod").value; S.bulkMod = m;
-    if (el.dataset.v === "import") bulkImport(m);
-    if (el.dataset.v === "tplx") { if (DOC_MODS.includes(m)) toast("Quotes, proformas and invoices can't be bulk imported", true); else downloadTemplate(m, "xlsx"); }
-    if (el.dataset.v === "tplc") { if (DOC_MODS.includes(m)) toast("Quotes, proformas and invoices can't be bulk imported", true); else downloadTemplate(m, "csv"); }
-    if (el.dataset.v === "expx") exportRows(m, vis(m), "xlsx");
+    if (el.dataset.v === "import") { bulkImport(m); return; }
+    if (el.dataset.v === "tplx") { if (!canImportMod(m)) toast("You don't have import permission for this module.", true); else if (DOC_MODS.includes(m)) toast("Quotes, proformas and invoices can't be bulk imported", true); else downloadTemplate(m, "xlsx"); return; }
+    if (el.dataset.v === "tplc") { if (!canImportMod(m)) toast("You don't have import permission for this module.", true); else if (DOC_MODS.includes(m)) toast("Quotes, proformas and invoices can't be bulk imported", true); else downloadTemplate(m, "csv"); return; }
+    if (el.dataset.v === "expx") { if (!canExportMod(m)) toast("You don't have export permission for this module.", true); else exportRows(m, vis(m), "xlsx"); }
   },
 });
 
