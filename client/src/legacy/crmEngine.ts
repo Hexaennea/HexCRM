@@ -116,6 +116,7 @@ const IP = {
   more: "M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM19 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z",
   list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
   kanban: "M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z",
+  clock: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2",
   cal: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
   convert: "M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3",
   copy: "M20 9h-9a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1",
@@ -245,7 +246,7 @@ const MODULES = {
       F("accountId", "Account Name", "lookup", { lk: "accounts" }), F("title", "Title"), F("department", "Department"),
       F("email", "Email", "email"), F("phone", "Phone", "phone", { reqNew: 1 }), F("mobile", "Mobile", "phone"),
       F("phones", "More Phone Numbers", "phones", { w: 1 }),
-      F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("nfd", "Next Follow-up (NFD)", "datetime", { ro: 1 }),
+      F("leadSource", "Lead Source", "select", { o: LEAD_SOURCES }), F("nfd", "Next Follow-up (NFD)", "datetime"),
       F("leadStatus", "Lead Status", "select", { o: LEAD_STATUSES }),
       F("lostReason", "Lost Reason", "textarea", { w: 1, showIf: r => r.leadStatus === "Closed Lost", reqIf: r => r.leadStatus === "Closed Lost" }),
       F("owner", "Contact Owner", "owner"),
@@ -581,7 +582,7 @@ function plainVal(m, r, k) {
 }
 // display html of a value
 function showVal(m, r, k, link = true) {
-  if (k === "_title") return link ? `<a data-open="${m}:${r.id}">${esc(MODULES[m].title(r))}</a>` : esc(MODULES[m].title(r));
+  if (k === "_title") return link ? `<a data-open="${r._m || m}:${r.id}">${esc(MODULES[m].title(r))}</a>` : esc(MODULES[m].title(r));
   const f = fieldOf(m, k); let v = getVal(m, r, k);
   if (m === "invoices" && k === "status") v = invStatus(r);
   if (!f) return esc(v);
@@ -741,7 +742,15 @@ function saveRecord(m, rec, isNew, opts = {}) {
   const extra = runWorkflows(m, rec, old, isNew);
   Store.put(m, rec);
   extra.forEach(fn => fn());
+  if (m === "contacts" && old && rec.nfd && String(rec.nfd).slice(0, 16) !== String(old.nfd || "").slice(0, 16)) syncContactFollowUp(rec);
   return rec;
+}
+// a contact's Next Follow-up date moves its open "Follow up" task (the pop-up reminder), or adds one
+function syncContactFollowUp(c) {
+  const when = String(c.nfd).slice(0, 16);
+  const t = S.data.tasks.find(t => t.relatedModule === "contacts" && t.relatedId === c.id && /^Follow up: /.test(t.subject || "") && t.status !== "Completed");
+  if (t) { if (t.reminder !== when && canEdit("tasks", t)) saveRecord("tasks", { ...clone(t), dueDate: when.slice(0, 10), reminder: when }, false); return; }
+  if (canCreate("tasks")) saveRecord("tasks", { subject: `Follow up: ${MODULES.contacts.title(c)}`, dueDate: when.slice(0, 10), reminder: when, priority: "High", status: "Not Started", relatedModule: "contacts", relatedId: c.id, owner: c.owner || S.me }, true, { createdMsg: "Follow-up from the contact's Next Follow-up date" });
 }
 function deleteRecord(m, id) {
   const rec = byId(m, id);
@@ -814,6 +823,54 @@ const canAssignInvalid = () => isAdmin() || isMarketing();
 const canAutoAssign = () => isAdmin() || isMarketing() || (isManagerUp() && (canCreateSub("leads.assign") || canEditSub("leads.assign"))); // "Auto-assign today's leads"
 const canSeeInvalid = () => isAdmin() || isMarketing() || (isManagerUp() && canViewSub("leads.invalid")); // reps work the moved lead in Leads
 const MARKETING_ROUTES = ["leads", "invalidleads"];
+// ---- Reminders page: follow-ups due today and overdue (open leads + leads converted to contacts)
+function fuAll() {
+  const leads = vis("leads").filter(r => r.nfd && !LEAD_DONE.includes(r.leadStatus)).map(r => ({ m: "leads", r, nfd: String(r.nfd), name: MODULES.leads.title(r), status: r.leadStatus || "—" }));
+  const cons = fuContacts().map(c => ({ m: "contacts", r: c, nfd: c.nfd, name: c.fullName, status: "Converted to Contact" }));
+  return [...leads, ...cons].filter(x => /^\d{4}-\d\d-\d\d/.test(x.nfd));
+}
+const fuDue = () => { const t = todayStr(); return fuAll().filter(x => x.nfd.slice(0, 10) <= t); };
+function remItems() {
+  // every follow-up the user can see: open leads with a date, "Follow up" tasks (pending or done), contacts with a date but no task
+  const now = localDT(new Date()), items = [];
+  // same rule as the Leads page: overdue = the date is before today (a follow-up later today, or earlier today, is "today")
+  const st = (when, done) => done ? "Completed" : String(when).slice(0, 10) < todayStr() ? "Overdue" : "Pending";
+  vis("leads").filter(r => r.nfd && !LEAD_DONE.includes(r.leadStatus)).forEach(r => items.push({ m: "leads", id: r.id, title: `Follow up: ${MODULES.leads.title(r)}`, desc: [`Lead · ${r.leadStatus || "—"}`, r.phone].filter(Boolean).join(" · "), when: String(r.nfd), status: st(r.nfd), owner: r.owner }));
+  const withTask = new Set();
+  vis("tasks").filter(t => /^Follow up: /.test(t.subject || "") && (t.reminder || t.dueDate)).forEach(t => {
+    const rel = t.relatedModule && byId(t.relatedModule, t.relatedId); if (t.relatedModule === "contacts") withTask.add(t.relatedId);
+    const when = String(rel && t.relatedModule === "contacts" && rel.nfd && t.status !== "Completed" ? rel.nfd : t.reminder || t.dueDate);
+    items.push({ m: rel ? t.relatedModule : "tasks", id: rel ? rel.id : t.id, title: t.subject, desc: [rel ? `${MODULES[t.relatedModule].one}${rel.phone ? " · " + rel.phone : ""}` : "Task", t.description].filter(Boolean).join(" · "), when, status: st(when, t.status === "Completed"), owner: t.owner });
+  });
+  vis("contacts").filter(c => c.nfd && !withTask.has(c.id)).forEach(c => items.push({ m: "contacts", id: c.id, title: `Follow up: ${MODULES.contacts.title(c)}`, desc: ["Contact", c.phone].filter(Boolean).join(" · "), when: String(c.nfd), status: st(c.nfd), owner: c.owner }));
+  return items.filter(x => /^\d{4}-\d\d-\d\d/.test(x.when));
+}
+function renderReminders() {
+  const t = todayStr();
+  const all = remItems().filter(x => x.status === "Overdue" || x.when.slice(0, 10) === t)
+    .map(x => (x.status !== "Overdue" && x.when.slice(0, 10) === t ? { ...x, day: "today" } : x));
+  const tab = ["all", "today", "overdue", "completed"].includes(S.remTab) ? S.remTab : "all", q = (S.remQ || "").trim().toLowerCase();
+  const n = k => all.filter(x => x.status === k).length;
+  let rows = all.filter(x => tab === "all" || (tab === "today" ? x.day === "today" : x.status.toLowerCase() === tab));
+  if (q) rows = rows.filter(x => [x.title, x.desc, x.owner].join(" ").toLowerCase().includes(q));
+  // overdue: newest first; pending: soonest first; completed: latest first
+  const rank = { Overdue: 0, Pending: 1, Completed: 2 };
+  rows.sort((a, b) => rank[a.status] - rank[b.status] || (a.status === "Pending" ? a.when.localeCompare(b.when) : b.when.localeCompare(a.when)));
+  const PER = 25, pages = Math.max(1, Math.ceil(rows.length / PER)), pg = Math.min(S.remPage || 0, pages - 1);
+  const page = rows.slice(pg * PER, pg * PER + PER);
+  const kpi = (cls, icon, num, label) => `<div class="remK ${cls}"><span class="remI">${ic(icon)}</span><div><b>${num}</b><span>${label}</span></div></div>`;
+  const stIcon = { Pending: "clock", Overdue: "bell", Completed: "check" };
+  const tabs = [["all", "All"], ["today", "Today"], ["overdue", "Overdue"], ["completed", "Completed"]];
+  const body = page.map((x, i) => `<tr data-row="${x.m}:${x.id}"><td class="remN">${pg * PER + i + 1}</td><td><a data-open="${x.m}:${x.id}">${esc(x.title)}</a>${isManagerUp() && x.owner ? `<div class="muted remO">${esc(x.owner)}</div>` : ""}</td><td class="remD">${esc(x.desc || "—")}</td>
+    <td><div class="remW">${ic("cal")}${esc(fmtDate(x.when.slice(0, 10)))}</div>${x.when.length > 10 ? `<div class="remW">${ic("clock")}${esc(fmtDT(x.when).split(", ").pop())}</div>` : ""}</td>
+    <td><span class="remS ${x.status.toLowerCase()}">${ic(stIcon[x.status])}${x.status}</span></td></tr>`).join("");
+  return `<div class="remPage"><div class="ph"><div><h1>Reminders</h1><div class="muted" style="margin-top:3px">Today's follow-ups and overdue follow-ups</div></div></div>
+    <div class="remKpis">${kpi("tot", "cal", all.length, "Total Reminders")}${kpi("pend", "clock", all.filter(x => x.day === "today").length, "Today's Follow-ups")}${kpi("over", "bell", n("Overdue"), "Overdue")}${kpi("done", "check", n("Completed"), "Completed Today")}</div>
+    <div class="remBar"><div class="remTabs">${tabs.map(([k, l]) => `<button class="${tab === k ? "on" : ""}" data-act="remTab" data-v="${k}">${l}</button>`).join("")}</div>
+      <label class="remQ">${ic("search")}<input placeholder="Search reminders…" value="${esc(S.remQ || "")}" data-input="remq" data-keep="remq"></label></div>
+    <div class="card remCardT">${page.length ? `<div class="tblWrap"><table class="t remT"><thead><tr><th class="nos">#</th><th class="nos">Title</th><th class="nos">Description</th><th class="nos">Date &amp; Time</th><th class="nos">Status</th></tr></thead><tbody>${body}</tbody></table></div>` : `<div class="cardB muted" style="padding:28px;text-align:center">No reminders here.</div>`}
+    <div class="remFoot"><span class="muted">Showing ${rows.length ? pg * PER + 1 : 0} – ${pg * PER + page.length} of ${rows.length} reminders</span><span class="sp"></span>${pages > 1 ? `<button class="btn sm" data-act="remPage" data-v="${pg - 1}" ${pg ? "" : "disabled"}>‹</button><span class="muted">${pg + 1} / ${pages}</span><button class="btn sm" data-act="remPage" data-v="${pg + 1}" ${pg < pages - 1 ? "" : "disabled"}>›</button>` : ""}</div></div></div>`;
+}
 // Role-Based Tab & Submodule Access Management (UI in Settings -> Users & roles).
 // Only an Admin can give or remove permissions via checking and unchecking the UI checkboxes.
 // Stored in S.settings.roleAccess = { role: { key: { v, c, e, d } } } and mirrored to
@@ -1038,7 +1095,7 @@ function renderNav() {
   document.body.classList.toggle("role-marketing", isMarketing());
   const groups = [
     [null, [["home", "Home", "home"]]],
-    ["Sales", [["leads", "Leads", "leads", cnt("leads")], ["contacts", "Contacts", "contacts", cnt("contacts")], ["accounts", "Accounts", "accounts", cnt("accounts")], ["deals", "Deals", "deals", cnt("deals")], ["activities", "Activities", "activities", openTasks]]],
+    ["Sales", [["leads", "Leads", "leads", cnt("leads")], ["contacts", "Contacts", "contacts", cnt("contacts")], ["accounts", "Accounts", "accounts", cnt("accounts")], ["deals", "Deals", "deals", cnt("deals")], ["activities", "Activities", "activities", openTasks], ["reminders", "Reminders", "bell", remItems().filter(x => x.status === "Overdue" || (x.status === "Pending" && x.when.slice(0, 10) === todayStr())).length || null]]],
     ["Inventory", [["products", "Products", "products", cnt("products")], ["quotes", "Quotes", "quotes", cnt("quotes")], ["proformas", "Proformas", "proformas", cnt("proformas")], ["invoices", "Invoices", "invoices", cnt("invoices")]]],
     ["Marketing & Support", [["campaigns", "Campaigns", "campaigns", cnt("campaigns")], ["cases", "Cases", "cases", cnt("cases")]]],
     ["Insights & Setup", [["reports", "Reports", "reports"], ["forecasts", "Forecasts", "target"], ["templates", "Templates", "chat"], ["automation", "Automation", "automation"], ["settings", "Settings", "settings"]]],
@@ -1069,6 +1126,7 @@ function renderPage() {
     case "settings": return renderSettings();
     case "templates": return renderTemplates();
     case "forecasts": return renderForecasts();
+    case "reminders": return renderReminders();
     case "noaccess": return `<div class="card empty"><b>No modules are open to your role</b>Ask an Admin to give your role access in Settings → Users &amp; Roles.</div>`;
     default: if (MODULES[S.route]) return (!canViewSub(modSubKey(S.route)) && S.route !== "leads") ? `<div class="card empty"><b>Access restricted</b>You don't have View permission for ${esc(MODULES[S.route].label)}.</div>` : renderModule(S.route);
   }
@@ -1154,23 +1212,75 @@ function lvState(m) {
   if (!S.lv[m]) S.lv[m] = { view: MODULES[m].views[0][0], q: "", sort: MODULES[m].sort || ["updatedAt", -1], page: 0, sel: new Set(), flt: {} };
   return S.lv[m];
 }
+// Next Follow-up on Leads also lists leads already converted to contacts (Save with an NFD converts),
+// shown as rows that open the contact. Their date is the contact's NFD or its open "Follow up" task.
+const FU_VIEWS = new Set(["fuToday", "fuOver", "fuNext"]);
+function fuContacts() {
+  return vis("contacts").map(c => {
+    const tasks = S.data.tasks.filter(t => t.relatedModule === "contacts" && t.relatedId === c.id && /^Follow up: /.test(t.subject || ""));
+    const open = tasks.filter(t => t.status !== "Completed").sort((a, b) => String(a.reminder || a.dueDate).localeCompare(String(b.reminder || b.dueDate)))[0];
+    if (tasks.length && !open) return null; // follow-up done
+    const nfd = c.nfd || (open ? (open.reminder || open.dueDate) : "");
+    if (!nfd) return null;
+    return { ...c, _m: "contacts", fullName: MODULES.contacts.title(c), nfd: String(nfd), leadStatus: "Converted to Contact" };
+  }).filter(Boolean);
+}
+const usesFuContacts = (m, st) => m === "leads" && (FU_VIEWS.has(st.view) || !!(nfdRange(st.nfd) && nfdRange(st.nfd) !== "none"));
+// ---- list search: every word must match some field (name, phone, email, status, follow-up date, owner…);
+// "field:value" looks in one field only, e.g. status:engaged  phone:98846  nfd:24/12/2026  owner:radhi  "two words"
+const SEARCH_ALIAS = { name: "_title", phone: "phone", mobile: "phone", mob: "phone", email: "email", mail: "email", status: "leadStatus", nfd: "nfd", followup: "nfd", "follow-up": "nfd", fu: "nfd", owner: "owner", source: "leadSource", state: "state", city: "city", ad: "adName", adname: "adName", company: "company", rating: "rating", stage: "stage", created: "leadCreatedAt" };
+const SEARCH_TYPES = ["text", "textarea", "email", "phone", "phones", "lookup", "select", "auto", "date", "datetime", "user", "url"];
+const _sf = {};
+const searchFieldsOf = m => _sf[m] || (_sf[m] = MODULES[m].fields.filter(f => SEARCH_TYPES.includes(f.t) || f.k === "owner"));
+const digitsOf = v => String(v || "").replace(/\D/g, "");
+function searchText(m, r, f) {
+  const v = getVal(m, r, f.k); if (v == null || v === "") return "";
+  if (f.t === "date" || f.t === "datetime") {
+    const d = String(v).slice(0, 10), [y, mo, da] = d.split("-");
+    return [fmtDT(v), fmtDate(d), d, `${da}/${mo}/${y}`, `${da}-${mo}-${y}`, `${da}.${mo}.${y}`, `${+da}/${+mo}/${y}`].join(" ");
+  }
+  const t = String(plainVal(m, r, f.k));
+  return f.t === "phone" || f.t === "phones" ? t + " " + digitsOf(t) : t;
+}
+function parseSearch(q) {
+  const out = [], re = /([a-z][\w-]*):("([^"]*)"|\S+)|"([^"]*)"|(\S+)/gi; let x;
+  while ((x = re.exec(q))) {
+    if (x[1]) out.push({ key: x[1].toLowerCase(), val: (x[3] ?? x[2]).toLowerCase() });
+    else out.push({ key: "", val: (x[4] ?? x[5]).toLowerCase() });
+  }
+  return out.filter(t => t.val);
+}
+function fieldForKey(m, key) {
+  const k = SEARCH_ALIAS[key] || key;
+  if (k === "_title") return "_title";
+  const fs = searchFieldsOf(m);
+  return (fs.find(f => f.k.toLowerCase() === k.toLowerCase()) || fs.find(f => f.l.toLowerCase().replace(/[^a-z]/g, "").startsWith(key.replace(/[^a-z]/g, ""))) || {}).k || null;
+}
+function searchMatch(m, r, terms) {
+  const cache = {};
+  const text = k => cache[k] ?? (cache[k] = (k === "_title" ? MODULES[m].title(r) : searchText(m, r, fieldOf(m, k))).toLowerCase());
+  return terms.every(t => {
+    const dig = /^[+\d][\d\s()-]{2,}$/.test(t.val) ? digitsOf(t.val) : "";
+    const hit = k => { const s = text(k); return s.includes(t.val) || (dig.length >= 3 && s.includes(dig)); };
+    if (t.key) { const k = fieldForKey(m, t.key); if (k) return hit(k); }
+    return hit("_title") || searchFieldsOf(m).some(f => hit(f.k));
+  });
+}
 function listRows(m, ignoreView, noSort) {
   const st = lvState(m); const M = MODULES[m];
   const viewFn = (M.views.find(v => v[0] === st.view) || M.views[0])[2];
   const q = st.q.trim().toLowerCase();
-  const qKeys = q ? M.fields.filter(f => ["text", "email", "phone", "lookup", "select", "auto"].includes(f.t)).map(f => f.k) : [];
+  const terms = q ? parseSearch(q) : [];
   const flt = Object.entries(st.flt).filter(([, set]) => set.size);
   const dr = dateRange(st.date), dk = dateKeyOf(m);
   const nr = hasNfdFilter(m) ? nfdRange(st.nfd) : null;
-  let rows = vis(m).filter(r => {
+  const pool = usesFuContacts(m, st) ? [...vis(m), ...fuContacts()] : vis(m);
+  let rows = pool.filter(r => {
     if (!ignoreView && !viewFn(r)) return false;
     for (const [k, set] of flt) if (!set.has(String(r[k] ?? ""))) return false;
     if (dr) { const d = String(r[dk] || r.createdAt || "").slice(0, 10); if (!d || (dr[0] && d < dr[0]) || (dr[1] && d > dr[1])) return false; }
     if (nr) { const d = String(r.nfd || "").slice(0, 10); if (nr === "none") { if (d) return false; } else if (!d || (nr[0] && d < nr[0]) || (nr[1] && d > nr[1])) return false; }
-    if (q) {
-      const hay = [M.title(r), ...qKeys.map(k => plainVal(m, r, k))].join(" ").toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
+    if (terms.length && !searchMatch(m, r, terms)) return false;
     return true;
   });
   if (noSort) return rows;
@@ -1213,7 +1323,7 @@ function viewPicker(m) {
   if (open) {
     const rows = vis(m);
     list = `<div class="fpop vpop" role="listbox" aria-label="List view">${M.views.map(([k, l, fn]) => {
-      const n = rows.filter(fn).length;
+      const n = (m === "leads" && FU_VIEWS.has(k) ? [...rows, ...fuContacts()] : rows).filter(fn).length;
       return `<button class="vopt ${k === cur[0] ? "on" : ""}" role="option" aria-selected="${k === cur[0]}" data-act="pickView" data-m="${m}" data-v="${k}"><span class="vck">${k === cur[0] ? ic("check") : ""}</span><span class="vl">${esc(l)}</span><span class="n">${n}</span></button>`;
     }).join("")}</div><div class="fscrim" data-act="viewOpen" data-m=""></div>`;
   }
@@ -1298,7 +1408,10 @@ function renderFilters(m) {
   let nfdDrop = "";
   if (hasNfdFilter(m)) {
     const nt = nfdText(st.nfd);
-    const nfdBody = NFD_PRESETS.map(([v, l]) => `<button class="dopt ${(st.nfd?.p || "") === v ? "on" : ""}" data-act="fltNfd" data-m="${m}" data-v="${v}">${l}</button>`).join("")
+    // count beside each option (current view, search and other filters), worked out only while the menu is open
+    const nfdCount = {};
+    if (st.openFlt === "_nfd") { const keep = st.nfd; NFD_PRESETS.forEach(([v]) => { if (v && v !== "custom") { st.nfd = { p: v }; nfdCount[v] = listRows(m, false, true).length; } }); st.nfd = keep; }
+    const nfdBody = NFD_PRESETS.map(([v, l]) => `<button class="dopt ${(st.nfd?.p || "") === v ? "on" : ""}" data-act="fltNfd" data-m="${m}" data-v="${v}" style="display:flex;align-items:center;gap:12px"><span style="flex:1">${l}</span>${v in nfdCount ? `<span class="muted" style="font-size:12px;font-variant-numeric:tabular-nums">${nfdCount[v]}</span>` : ""}</button>`).join("")
       + (st.nfd?.p === "custom" ? `<div class="drng"><label>From<input type="date" value="${esc(st.nfd.from || "")}" data-change="fltNfdFrom" data-m="${m}"></label><label>To<input type="date" value="${esc(st.nfd.to || "")}" data-change="fltNfdTo" data-m="${m}"></label></div>` : "");
     nfdDrop = drop("_nfd", `${ic("cal")}${esc(nt ? `Next Follow-up: ${nt}` : "Next Follow-up")}`, 0, nfdBody, !!nt);
   }
@@ -1313,10 +1426,10 @@ function renderListBody(m) {
   const pages = Math.max(1, Math.ceil(rows.length / PER)); if (st.page >= pages) st.page = pages - 1;
   const pageRows = rows.slice(st.page * PER, st.page * PER + PER);
   [...st.sel].forEach(id => { if (!byId(m, id)) st.sel.delete(id); });
-  const allSel = pageRows.length && pageRows.every(r => st.sel.has(r.id));
+  const allSel = pageRows.some(r => !r._m) && pageRows.every(r => r._m || st.sel.has(r.id));
   const th = M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent", "score"].includes(f.t); const on = st.sort[0] === k; return `<th class="${n ? "num" : ""}" data-act="sort" data-m="${m}" data-k="${k}">${esc(colLabel(m, k))} ${on ? (st.sort[1] > 0 ? "▲" : "▼") : ""}</th>`; }).join("");
   const nameCol = M.cols.includes("_title") ? "_title" : M.cols[0];
-  const body = pageRows.map(r => `<tr class="${st.sel.has(r.id) ? "sel" : ""}" data-row="${m}:${r.id}"><td class="cb"><input type="checkbox" data-change="selRow" data-m="${m}" data-id="${r.id}" ${st.sel.has(r.id) ? "checked" : ""} aria-label="Select"></td>${M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent"].includes(f.t); return `<td class="${n ? "num" : ""}">${k === nameCol ? `<div class="nameCell">${cellVal(m, r, k)}${rowActs(m, r)}</div>` : cellVal(m, r, k)}</td>`; }).join("")}</tr>`).join("");
+  const body = pageRows.map(r => `<tr class="${st.sel.has(r.id) ? "sel" : ""}" data-row="${r._m || m}:${r.id}"><td class="cb">${r._m ? "" : `<input type="checkbox" data-change="selRow" data-m="${m}" data-id="${r.id}" ${st.sel.has(r.id) ? "checked" : ""} aria-label="Select">`}</td>${M.cols.map(k => { const f = fieldOf(m, k); const n = f && ["currency", "number", "percent"].includes(f.t); return `<td class="${n ? "num" : ""}">${k === nameCol ? `<div class="nameCell">${cellVal(m, r, k)}${rowActs(m, r)}</div>` : cellVal(m, r, k)}</td>`; }).join("")}</tr>`).join("");
   const mass = st.sel.size ? `<div class="massbar">${st.sel.size} selected <span style="flex:1"></span>
       ${m === "invalidleads" ? (canAssignInvalid() ? `<button class="btn sm pri" data-act="assignInvalid">${ic("contacts")}Assign to user</button>` : "") : (canEdit(m, null) ? `<button class="btn sm" data-act="massUpdate" data-m="${m}">${ic("edit")}Mass update</button>
       <button class="btn sm" data-act="massOwner" data-m="${m}">Change owner</button>` : "")}
@@ -1324,7 +1437,7 @@ function renderListBody(m) {
       ${canDelete(m) ? `<button class="btn sm danger" data-act="massDelete" data-m="${m}">${ic("trash")}Delete</button>` : ""}
       <button class="btn sm ghost" data-act="clearSel" data-m="${m}">Clear</button></div>` : "";
   return `<div class="lv"><div class="card">
-    <div class="lvBar"><input class="q" placeholder="Search ${esc(M.label.toLowerCase())}…" value="${esc(st.q)}" data-input="lvq" data-m="${m}" data-keep="lvq-${m}">
+    <div class="lvBar"><input class="q" placeholder="Search name, phone, email, status, follow-up date…" title="Every word must match. Search one field with field:value, e.g. status:engaged · phone:98846 · nfd:24/12/2026 · owner:radhi · email:gmail" value="${esc(st.q)}" data-input="lvq" data-m="${m}" data-keep="lvq-${m}">
       ${renderFilters(m)}
       <span class="meta">${rows.length} record${rows.length === 1 ? "" : "s"}</span></div>
     ${mass}
@@ -2051,6 +2164,8 @@ function renderSearch() {
 
 // ---------- event wiring
 const ACT = {
+  remTab: el => { S.remTab = el.dataset.v; S.remPage = 0; scheduleRender(); },
+  remPage: el => { S.remPage = Math.max(0, +el.dataset.v); scheduleRender(); },
   closeModal: () => closeModal(),
   create: el => openForm(el.dataset.m),
   edit: el => openForm(el.dataset.m, byId(el.dataset.m, el.dataset.id)),
@@ -2064,7 +2179,7 @@ const ACT = {
   viewOpen: el => { const m = el.dataset.m || null; S.viewOpen = S.viewOpen === m ? null : m; scheduleRender(); },
   pickView: el => { const st = lvState(el.dataset.m); st.view = el.dataset.v; st.page = 0; st.sel.clear(); S.viewOpen = null; scheduleRender(); },
   fltOpen: el => { const st = lvState(el.dataset.m); const k = el.dataset.k || null; st.openFlt = st.openFlt === k ? null : k; scheduleRender(); },
-  fltNfd: el => { const st = lvState(el.dataset.m); const v = el.dataset.v; st.nfd = v ? { ...(st.nfd || {}), p: v } : null; if (v) st.sort = ["nfd", -1]; if (v !== "custom") st.openFlt = null; st.page = 0; st.sel.clear(); scheduleRender(); },
+  fltNfd: el => { const st = lvState(el.dataset.m); const v = el.dataset.v; st.nfd = v ? { ...(st.nfd || {}), p: v } : null; if (v) { st.sort = ["nfd", -1]; st.view = "all"; } if (v !== "custom") st.openFlt = null; st.page = 0; st.sel.clear(); scheduleRender(); },
   fltDate: el => { const st = lvState(el.dataset.m); const v = el.dataset.v; st.date = v ? { ...(st.date || {}), p: v } : null; if (v !== "custom") st.openFlt = null; st.page = 0; st.sel.clear(); scheduleRender(); },
   clearSel: el => { lvState(el.dataset.m).sel.clear(); scheduleRender(); },
   massDelete: el => { const m = el.dataset.m; const st = lvState(m); if (!guard()) return; if (!canDelete(m)) { toast("You don't have permission to delete records.", true); return; } confirmBox(`Delete ${st.sel.size} ${MODULES[m].label.toLowerCase()}?`, "This permanently removes the selected records and their notes.", () => { [...st.sel].forEach(id => deleteRecord(m, id)); toast(`Deleted ${st.sel.size} records`); st.sel.clear(); }); },
@@ -2127,7 +2242,7 @@ const CHANGE = {
   setView: el => { const st = lvState(el.dataset.m); st.view = el.value; st.page = 0; st.sel.clear(); scheduleRender(); },
   flt: el => { const st = lvState(el.dataset.m); const set = st.flt[el.dataset.k] || (st.flt[el.dataset.k] = new Set()); el.checked ? set.add(el.value) : set.delete(el.value); st.page = 0; scheduleRender(); },
   selRow: el => { const st = lvState(el.dataset.m); el.checked ? st.sel.add(el.dataset.id) : st.sel.delete(el.dataset.id); scheduleRender(); },
-  selAll: el => { const m = el.dataset.m; const st = lvState(m); const rows = listRows(m).slice(st.page * 25, st.page * 25 + 25); rows.forEach(r => el.checked ? st.sel.add(r.id) : st.sel.delete(r.id)); scheduleRender(); },
+  selAll: el => { const m = el.dataset.m; const st = lvState(m); const rows = listRows(m).slice(st.page * 25, st.page * 25 + 25); rows.filter(r => !r._m).forEach(r => el.checked ? st.sel.add(r.id) : st.sel.delete(r.id)); scheduleRender(); },
   doneTask: el => { const r = byId("tasks", el.dataset.id); if (r) { if (!guard() || !canEdit("tasks", r)) { el.checked = false; toast("You don't have permission to update tasks.", true); return; } saveRecord("tasks", { ...clone(r), status: "Completed" }, false); toast("Task completed"); } },
   wfToggle: el => { const w = byId("workflows", el.dataset.id); if (!guard() || !canEditAuto() || !canEditSub("automation.workflows")) { el.checked = !el.checked; toast("You don't have permission to change workflow rules.", true); return; } Store.put("workflows", { ...clone(w), active: el.checked, updatedAt: nowStr() }); toast(el.checked ? "Rule activated" : "Rule deactivated"); },
 };
@@ -2154,6 +2269,7 @@ function wire() {
   let qT;
   document.addEventListener("input", e => {
     const el = e.target;
+    if (el.dataset.input === "remq") { S.remQ = el.value; S.remPage = 0; clearTimeout(qT); qT = setTimeout(scheduleRender, 120); }
     if (el.dataset.input === "lvq") { const st = lvState(el.dataset.m); st.q = el.value; st.page = 0; clearTimeout(qT); qT = setTimeout(scheduleRender, 120); }
   });
   $("#gsearch").addEventListener("input", () => { searchSel = 0; renderSearch(); });
@@ -2180,7 +2296,7 @@ function wire() {
     const id = e.dataTransfer.getData("text/plain"); const r = byId(bm, id); const st = col.dataset.drop;
     if (r && r[bk] !== st) { if (!canEdit(bm, r)) { toast("You don't have permission to change this record.", true); return; } if (bm === "leads" && bk === "leadStatus") { setField(bm, id, bk, st); return; } saveRecord(bm, { ...clone(r), [bk]: st }, false); toast(`Moved to ${st}`); }
   });
-  window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (h && (MODULES[h] || ["home", "activities", "reports", "automation", "settings", "templates", "forecasts"].includes(h)) && h !== S.route) go(h); });
+  window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (h && (MODULES[h] || ["home", "activities", "reports", "automation", "settings", "templates", "forecasts", "reminders"].includes(h)) && h !== S.route) go(h); });
 }
 function afterRender() {
   $$('.permChk[data-indet="1"]').forEach(el => { el.indeterminate = true; });
@@ -2287,7 +2403,7 @@ async function boot() {
   // the signed-in person from the first frame: before the settings load, the placeholder "Me" counted as Admin
   if (window.HEX_USER) S.me = window.HEX_USER.name;
   const h = location.hash.slice(1);
-  if (h && (MODULES[h] || ["home", "activities", "reports", "automation", "settings", "templates", "forecasts"].includes(h))) S.route = h;
+  if (h && (MODULES[h] || ["home", "activities", "reports", "automation", "settings", "templates", "forecasts", "reminders"].includes(h))) S.route = h;
   if (["tasks", "meetings", "calls"].includes(S.route)) { S.actTab = S.route; S.route = "activities"; }
   render();
   let db = null;
@@ -4937,6 +5053,7 @@ function pathBar(m, r) {
 // list cells: status pills become one-click dropdowns
 function cellVal(m, r, k) {
   if (k === "leadCreatedAt") return r[k] ? esc(fmtDate(String(r[k]).slice(0, 10))) : "—"; // lists show the date only
+  if (r._m) return showVal(m, r, k); // a converted lead's row: display only
   if ((QUICK_SET[m] || []).includes(k) && !S.readOnly && canEdit(m, r)) return `<button class="pillBtn" data-act="quickSet" data-m="${m}" data-id="${r.id}" data-k="${k}" title="Change ${esc(fieldOf(m, k)?.l || k)}">${showVal(m, r, k)}<span class="car">▾</span></button>`;
   return showVal(m, r, k);
 }
@@ -5066,7 +5183,7 @@ function renderLeadsBoard() {
         <div class="ln"><span>${esc(r.phone || r.email || "")}</span></div>
         <div class="ln"><span>${ownerChip(r.owner)}</span>${s === "Qualified" && canEdit("leads", r) && canCreate("contacts") ? `<button class="btn sm pri" data-act="convertLead" data-id="${r.id}">Convert</button>` : ""}</div></div>`).join("")}</div></div>`;
   }).join("");
-  return `${moduleHeader("leads", `<input class="q viewSel" style="font-weight:400;min-width:220px" placeholder="Search leads…" value="${esc(st.q)}" data-input="lvq" data-m="leads" data-keep="lbq">`)}
+  return `${moduleHeader("leads", `<input class="q viewSel" style="font-weight:400;min-width:220px" placeholder="Search name, phone, status, follow-up…" value="${esc(st.q)}" data-input="lvq" data-m="leads" data-keep="lbq">`)}
     <div class="kb" data-board="leads:leadStatus">${cols}</div><p class="hint">Drag a card to another column to change its status. Qualified leads show a Convert button. Moving a lead to Closed Lost asks for the reason.</p>`;
 }
 
