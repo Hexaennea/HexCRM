@@ -52,6 +52,11 @@
   display: none;
 }
 
+/* in the PDF a page is only as tall as its content; the sheet itself is A4 */
+.hxinv.hx-print .hx-page {
+  min-height: 0;
+}
+
 /* ---------- header */
 .hxinv .hx-head {
   display: grid;

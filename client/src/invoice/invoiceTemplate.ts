@@ -227,10 +227,23 @@ async function whenReady(el: HTMLElement): Promise<void> {
   } catch { /* falls back to Georgia */ }
 }
 
+/** Bottom of the lowest visible element on the page, in px from the page top. */
+function contentEnd(page: HTMLElement): number {
+  const top = page.getBoundingClientRect().top;
+  let end = 0;
+  page.querySelectorAll<HTMLElement>("*").forEach(el => {
+    const r = el.getBoundingClientRect();
+    if (r.height > 0 && r.width > 0) end = Math.max(end, r.bottom - top);
+  });
+  return Math.ceil(Math.min(page.scrollHeight, end || page.scrollHeight));
+}
+
 /** Where to cut a tall page so no row is split: bottoms of [data-brk] blocks. */
 function cutPoints(page: HTMLElement): number[] {
   const top = page.getBoundingClientRect().top;
-  const total = page.scrollHeight;
+  // where the content really ends (not the page's empty bottom padding), so a page that fits
+  // is never cut into a second, blank sheet
+  const total = contentEnd(page);
   const marks = [...page.querySelectorAll<HTMLElement>("[data-brk]")]
     .map(el => Math.ceil(el.getBoundingClientRect().bottom - top))
     .sort((a, b) => a - b);
@@ -269,9 +282,11 @@ export async function invoicePdfBytes(d: InvoiceData): Promise<Uint8Array> {
     for (const page of [...host.querySelectorAll<HTMLElement>(".hx-page")]) {
       const cuts = cutPoints(page);
       const canvas = await html2canvas(page, { scale, backgroundColor: "#ffffff", useCORS: true, logging: false, windowWidth: A4_W });
-      const edges = [0, ...cuts, page.scrollHeight];
+      const end = Math.min(page.scrollHeight, contentEnd(page) + 8);
+      const edges = [0, ...cuts, end];
       for (let i = 0; i < edges.length - 1; i++) {
-        const y0 = edges[i], y1 = Math.min(edges[i + 1], page.scrollHeight);
+        const y0 = edges[i], y1 = Math.min(edges[i + 1], end);
+        if (y1 - y0 < 2) continue; // nothing left to print: no blank sheet
         const h = Math.max(1, y1 - y0);
         const slice = document.createElement("canvas");
         slice.width = canvas.width;

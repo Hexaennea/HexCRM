@@ -610,3 +610,37 @@ table.items input.permChk:indeterminate::before{width:7px;height:0;border-left:0
 .notifEmpty{padding:22px 14px;text-align:center;font-size:13px;color:var(--ink3)}
 .note .h .iconBtn:disabled{opacity:.32;cursor:not-allowed;background:transparent}
 .noteEdited{font-size:11.5px;color:var(--ink3);font-style:italic}
+
+/* ---------- Reminders page (same type as the Leads list: Lato, 13.5px table, uppercase headers) */
+.remKpis { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:14px; margin:16px 0 18px; }
+.remK { display:flex; align-items:center; gap:12px; padding:14px 16px; border-radius:var(--r); border:1px solid var(--line); background:var(--panel); box-shadow:var(--shadow); }
+.remK b { display:block; font-size:20px; font-weight:900; line-height:1.15; color:var(--ink); }
+.remK span:not(.remI) { font-size:12px; font-weight:700; color:var(--ink3); text-transform:uppercase; letter-spacing:.5px; }
+.remI { width:40px; height:40px; border-radius:50%; display:grid; place-items:center; flex:none; }
+.remI svg { width:20px; height:20px; }
+.remK.tot .remI { background:var(--priSoft); color:var(--pri); }
+.remK.pend .remI { background:var(--warnSoft); color:var(--warn); }
+.remK.over .remI { background:var(--badSoft); color:var(--bad); }
+.remK.done .remI { background:var(--okSoft); color:var(--ok); }
+.remBar { display:flex; align-items:center; gap:10px; margin-bottom:12px; flex-wrap:wrap; }
+.remTabs { display:flex; gap:6px; }
+.remTabs button { height:32px; padding:0 12px; border:1px solid var(--line); border-radius:7px; background:#fff; color:var(--ink2); font:inherit; font-size:13px; font-weight:700; cursor:pointer; }
+.remTabs button.on { border-color:var(--pri); background:var(--priSoft); color:var(--pri); }
+.remQ { margin-left:auto; display:flex; align-items:center; gap:6px; height:32px; border:1px solid var(--line); border-radius:7px; padding:0 10px; background:#fff; min-width:220px; flex:0 1 260px; }
+.remQ:focus-within { border-color:var(--pri); }
+.remQ svg { width:14px; height:14px; color:var(--ink3); }
+.remQ input { border:0; outline:0; font:inherit; font-size:14px; flex:1; background:none; color:var(--ink); }
+.remN { width:40px; color:var(--ink3); }
+.remD { color:var(--ink2); }
+.remO { font-size:12px; color:var(--ink3); }
+.remW { display:flex; align-items:center; gap:5px; white-space:nowrap; }
+.remW svg { width:13px; height:13px; color:var(--ink3); }
+.remW + .remW { color:var(--ink2); font-size:12.5px; }
+.remS { display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:700; padding:2px 9px; border-radius:20px; white-space:nowrap; }
+.remS svg { width:12px; height:12px; }
+.remS.pending { background:var(--warnSoft); color:var(--warn); }
+.remS.overdue { background:var(--badSoft); color:var(--bad); }
+.remS.completed { background:var(--okSoft); color:var(--ok); }
+.remFoot { display:flex; align-items:center; gap:10px; padding:10px 12px; border-top:1px solid var(--line2); font-size:13px; }
+.remFoot .sp { flex:1; }
+@media (max-width: 900px) { .remKpis { grid-template-columns:repeat(2, minmax(0, 1fr)); } .remQ { margin-left:0; flex:1; } }
